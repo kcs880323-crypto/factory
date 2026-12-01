@@ -9,7 +9,7 @@
 // 카드와 같은 기준: 진척율 = manualProgress, 마감 임박 = 종료일까지 0~3일, 경과 = 종료일 지남.
 // 새로고침 (2026-11-21): 위젯의 새로고침 단추와 10분마다 자동 새로고침(화면이 켜져 있을 때). 앱을 열지 않고 보이지 않는 웹 화면으로 읽는데
 // AJ GA HUB 는 로그인을 저장하지 않아 그 화면은 늘 로그아웃 상태다 → 앱 화면에서 로그인한 것을 이 폰 앱 안(localStorage)에 시각만 적어 두고,
-// 그 뒤 7일 안에는 로그인 화면이 아니어도 읽는다 (7일이 지나면 앱을 열어 한 번 로그인해야 다시 갱신). 적는 것은 시각뿐(이름·비밀번호 없음).
+// 그 뒤 30일 안에는 로그인 화면이 아니어도 읽는다 (30일이 지나면 앱을 열어 한 번 로그인해야 다시 갱신). 적는 것은 시각뿐(이름·비밀번호 없음).
 // 요금 줄이기 (2026-12-01 찰스님 "진행 중 과업만 읽게, 30분으로"): Firestore 는 받아 온 문서 수만큼 '읽기'로 센다 (하루 5만 건 무료,
 // GA Ops 프로젝트 전체가 같이 씀). 예전엔 tasks 전체(최대 1500개)를 받아 폰에서 '진행 중'만 골랐다 → 이제 서버에 status == "진행 중" 인
 // 것만 묻는다 (runQuery — 읽기 전용, 필요한 칸만, 300개까지). 자동 새로고침은 30분마다 (화면이 켜져 있을 때).
@@ -34,13 +34,14 @@ async function () {
     try { if (JSON.parse(localStorage.getItem(k)).access_token) loggedIn = true; } catch (e) { /* 건너뜀 */ }
   }
   const SEEN = "urlapp_gaops_login_at";
-  const KEEP_MS = 7 * 86400000;
+  const KEEP_MS = 30 * 86400000; // 30일 (2026-12-01: 7일이면 앱을 자주 안 열 때 새로고침이 멈춰 보였다)
   const nowMs = Date.now();
   if (loggedIn) {
     localStorage.setItem(SEEN, String(nowMs));
   } else {
     const seen = Number(localStorage.getItem(SEEN) || 0);
-    if (!(seen > nowMs - KEEP_MS && seen <= nowMs)) return null; // 로그인한 적이 없거나 7일이 지남: 앱을 열어 로그인할 때까지 바꾸지 않음
+    // 로그인한 적이 없거나 30일이 지남: 줄을 바꾸지 않고, 앱 밖 새로고침은 바로 끝내며 위젯에 이유를 보인다 (예전엔 45초 동안 '새로고침 중…')
+    if (!(seen > nowMs - KEEP_MS && seen <= nowMs)) return { skip: "앱을 열면 바로 업데이트돼요" };
   }
   const fail = (why) => ({ title: TITLE, rows: [], note: `GA Ops 연결 실패 (${why})` });
 

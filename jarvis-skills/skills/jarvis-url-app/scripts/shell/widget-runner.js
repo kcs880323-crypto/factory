@@ -6,6 +6,7 @@
 // 넘겨받는다 → 사이트의 요약을 그대로 쓰면서 줄을 덧붙일 수 있다.
 //   돌려줄 값: {title: "...", rows: [{label, value, tone: "pos"|"neg"|""}] (기본 최대 4줄, 스크립트의
 //   "// urlapp:rows N" 으로 8줄까지), note: "...", alt: {같은 모양}} 또는 null(갱신 안 함)
+//   또는 {skip: "이유"} (지금은 줄 것이 없음 — 앱 밖 새로고침은 바로 끝내고 위젯 아래 줄에 이유를 보인다)
 //   alt 는 두 번째 위젯(스크립트에 "// urlapp:alt-label 이름" 이 있으면 위젯 목록에 따로 생김)이 그린다.
 //   두 번째 위젯의 줄 수는 "// urlapp:alt-rows N" (4줄 이하면 처음 크기 3×2, 넘으면 3×3).
 //   넘겨 보는 목록("// urlapp:alt-scroll")은 카드 목록으로 그린다: 줄에 sub(카드 둘째 줄)·group(묶음 제목 줄, 예: '28. 금')을 둘 수 있다.
@@ -54,6 +55,8 @@
       return (site || fn)();
     }).then(function (d) {
       if (!d || typeof d !== "object") { retryLater(); return; }
+      // {skip: "이유"}: 지금은 줄 것이 없다 (예: 로그인 필요). 앱 밖 새로고침은 기다리지 않고 바로 끝내고 이유를 위젯에 보인다
+      if (d.skip) { if (typeof bridge.skip === "function") bridge.skip(token, clip(d.skip, 40)); retryLater(); return; }
       var out = shape(d, MAX_ROWS);
       if (d.alt && typeof d.alt === "object") out.alt = shape(d.alt, ALT_ROWS);
       if (Array.isArray(d.notify)) {

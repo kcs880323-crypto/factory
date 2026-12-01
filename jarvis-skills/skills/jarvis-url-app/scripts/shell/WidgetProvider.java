@@ -216,9 +216,16 @@ public class WidgetProvider extends AppWidgetProvider {
     }
 
     /** 새로고침이 끝났다. 실패면 그 시각을 남긴다 (성공이면 save 가 이미 저장했다). */
+    /** 앱 밖 새로고침에서 스크립트가 {skip: 이유} 를 돌려줌 → 이유를 기억 (곧 noteRefresh(false) 가 이어 불린다). */
+    static void noteSkip(Context ctx, String why) {
+        String w = why == null ? "" : why.replaceAll("[\\p{Cntrl}]+", " ").trim();
+        if (w.length() > 40) w = w.substring(0, 40);
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("refresh_skip", w).apply();
+    }
+
     static void noteRefresh(Context ctx, boolean ok) {
         SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("refreshing_at");
-        if (ok) e.remove("refresh_failed_at");
+        if (ok) e.remove("refresh_failed_at").remove("refresh_skip");
         else e.putLong("refresh_failed_at", System.currentTimeMillis());
         e.apply();
         refresh(ctx);
@@ -420,12 +427,14 @@ public class WidgetProvider extends AppWidgetProvider {
             note = (data != null && at > 0 ? (ko ? "업데이트 " : "Updated ") + when + " · " : "")
                     + (ko ? "새로고침 중…" : "Refreshing…");
         } else if (data == null) {
-            note = failed > 0 ? (ko ? "새로고침 못 함 — 앱을 열어 로그인해 주세요" : "Couldn't refresh — open the app and log in")
+            String why = p.getString("refresh_skip", "");
+            note = failed > 0 ? (!why.isEmpty() ? why : ko ? "새로고침 못 함 — 앱을 열어 로그인해 주세요" : "Couldn't refresh — open the app and log in")
                     : (ko ? "앱을 열고 로그인하면 여기에 요약이 보여요" : "Open the app (and log in) to fill this widget");
         } else {
             String extra = data.optString("note", "");
+            String why = p.getString("refresh_skip", "");
             note = (extra.isEmpty() ? "" : extra + " · ") + (ko ? "업데이트 " : "Updated ") + when
-                    + (failed > at ? (ko ? " · 새로고침 실패 " : " · refresh failed ") + hm.format(new Date(failed)) : "");
+                    + (failed > at ? (!why.isEmpty() ? " · " + why : (ko ? " · 새로고침 실패 " : " · refresh failed ") + hm.format(new Date(failed))) : "");
         }
         v.setTextViewText(id(res, pkg, "w_note"), note);
         if (integer(res, pkg, name + "_oneline", 0) == 1) { // 가로 한 줄 모양: 줄이 있으면 그 줄, 없으면 안내 글

@@ -41,6 +41,7 @@ public class WidgetRefreshJob extends JobService {
     static final int JOB = 7201;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static boolean running; // 한 번에 하나만 (메인 스레드에서만 바꾼다)
+    private static long runningSince;
 
     /** 예비: 작업 예약으로 새로 고치기 (인터넷이 되면). */
     static void enqueue(Context ctx) {
@@ -67,10 +68,11 @@ public class WidgetRefreshJob extends JobService {
      * 이미 하나가 돌고 있으면 새로 시작하지 않고 done 만 부른다.
      */
     static void runNow(Context ctx, long timeoutMs, Runnable done) {
-        if (running) {
-            done.run();
+        if (running && android.os.SystemClock.elapsedRealtime() - runningSince < timeoutMs + 15_000) {
+            done.run(); // 앞의 새로고침이 아직 도는 중 (그것이 끝나면 위젯이 바뀐다)
             return;
         }
+        running = false; // 앞의 것이 끝맺지 못하고 끊겼으면 (프로세스·웹 화면 문제) 붙잡지 않고 새로 시작
         String widgetJs = asset(ctx, "urlapp-widget.js");
         JSONObject cfg;
         try {
@@ -101,13 +103,16 @@ public class WidgetRefreshJob extends JobService {
             return;
         }
         running = true;
+        runningSince = android.os.SystemClock.elapsedRealtime();
         final boolean[] finished = {false};
+        final boolean[] skipped = {false};
         final Runnable[] finish = new Runnable[2]; // [0] 실패로 끝, [1] 성공으로 끝
         java.util.function.Consumer<Boolean> end = ok -> {
             if (finished[0]) return;
             finished[0] = true;
             MAIN.removeCallbacks(finish[0]);
             running = false;
+            if (!ok && !skipped[0]) WidgetProvider.noteSkip(ctx, ""); // 이유 없는 실패(시간 초과 등)에 옛 이유가 남지 않게
             WidgetProvider.noteRefresh(ctx, ok);
             try {
                 web.stopLoading();
@@ -140,6 +145,15 @@ public class WidgetRefreshJob extends JobService {
                 }
                 WidgetProvider.save(ctx, json);
                 MAIN.post(finish[1]);
+            }
+
+            /** 위젯 스크립트가 '지금은 줄 것이 없다'(예: 로그인 필요)고 함: 45초를 기다리지 않고 바로 끝내고 이유를 위젯에. */
+            @JavascriptInterface
+            public void skip(String t, String why) {
+                if (!token.equals(t)) return;
+                skipped[0] = true;
+                WidgetProvider.noteSkip(ctx, why);
+                MAIN.post(finish[0]);
             }
         }, "UrlAppBridge");
         web.setWebViewClient(new WebViewClient() {

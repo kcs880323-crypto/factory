@@ -444,13 +444,17 @@ function check(label, cond, detail) {
   await ga.goto(base + "aj/");
   await ga.waitForFunction(() => window.__siteLoaded === 1);
   await ga.evaluate((tok) => {
-    window.__w = []; window.__runs = 0;
-    window.UrlAppBridge = { widget: (t, j) => { if (t === tok) window.__w.push(JSON.parse(j)); } };
+    window.__w = []; window.__runs = 0; window.__skip = [];
+    window.UrlAppBridge = { widget: (t, j) => { if (t === tok) window.__w.push(JSON.parse(j)); },
+      skip: (t, why) => { if (t === tok) window.__skip.push(why); } };
   }, TOKEN);
   const gaAsset = RUNNER.replace(SLOT, "(\n" + GAOPS.trim().replace(/;\s*$/, "") + "\n)");
   await ga.evaluate(gaAsset.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
   await ga.waitForTimeout(500);
   check("GA Ops: AJ GA HUB 로그인 전에는 아무 요청도 안 함", g.signUp + g.list.length === 0, g);
+  const skip0 = await ga.evaluate(() => ({ s: window.__skip.slice(), w: window.__w.length }));
+  check("GA Ops: 로그인 표시가 없으면 기다리지 않고 바로 '건너뜀'(이유: 앱을 열면 바로 업데이트) — 위젯 줄은 안 바꿈",
+    skip0.s[0] === "앱을 열면 바로 업데이트돼요" && skip0.w === 0, skip0);
   // 실제 AJ GA HUB 처럼 세션을 저장하지 않고(persistSession: false) 화면에 "로그아웃" 버튼만 나타난다.
   // 수동으로 다시 돌리지 않아도 10초 재시도로 채워져야 한다.
   const loginAt = Date.now();
