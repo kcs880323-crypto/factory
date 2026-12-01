@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 29,
- "version_name": "1.29",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v29.bin",
- "sha256": "a4f8a933a1ec2575d51e41c9478bd66dfbaea1832a48ecff4649dea1ca1b115d",
- "size": 2296835,
- "notes": "알람이 울릴 때 갤럭시 워치도 같이 진동 (워치에서 끄기/5분 뒤 가능 — 워치 앱도 1.29로)",
- "published_at": "2026-11-28 04:22",
+ "version_code": 30,
+ "version_name": "1.30",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v30.bin",
+ "sha256": "41cff89ac7de3998ea80f89b9bf1e048a1675f4375ea1ccdd39591a4fd1af3a2",
+ "size": 2305027,
+ "notes": "차량 블루투스(스포티지 등)에 연결되면 운전 모드 자동 켜기, 끊어지면 끄기 (앱 아이콘 길게 누르기 → 차량 블루투스에서 설정)",
+ "published_at": "2026-12-01 04:11",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "a3d7f3fa556384d54bef98134b2c23b0a7fd6f2ca0636ba79841933eda322222"
+ "apk_sha256": "ad2aa422f896b11276fb27f01d9fb5a9b72246ac32a317e84c7f50908aad75eb"
 }
