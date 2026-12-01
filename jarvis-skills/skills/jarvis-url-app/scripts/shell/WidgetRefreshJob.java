@@ -4,6 +4,9 @@ package app.jarvis.urlapp;
 // 보이지 않는 웹 화면으로 사이트를 열어(앱과 같은 로그인 쿠키) 위젯 스크립트를 돌리고, 받은 요약을 저장한다.
 // 사이트를 벗어나는 이동은 막고, 정한 시간 안에 요약을 못 받으면(로그인이 풀렸거나 인터넷이 없음) 그만둔다.
 // 위젯 스크립트에 "// urlapp:refresh-min N" 이 있는 앱만 쓴다.
+// "// urlapp:refresh-offline [주소…]" 가 있으면 사이트를 열지 않는다 (2026-12-01 GA HUB: 새로고침마다 Cloud Run 이 깨어나 요금):
+// 앱 안에서 만든 빈 페이지를 사이트와 같은 출처(loadDataWithBaseURL — 네트워크 요청 없음, 같은 localStorage)로 열어 스크립트만 돌리고,
+// 그 화면에서 나가는 요청 중 사이트 서버·Gemini 는 막고 허락 목록(있으면) 밖도 막는다 (RefreshWindow.offlineAllowed).
 //
 // 보통은 위젯의 단추·자동 알람을 받은 WidgetProvider 가 그 자리에서 runNow() 로 바로 돌린다 (goAsync, 45초 안에 끝냄).
 // 작업 예약(JobScheduler)은 삼성 등의 절전이 한참 미루거나 도중에 끝내서 "새로고침 중…"이 남을 수 있어 예비로만 둔다.
@@ -84,6 +87,9 @@ public class WidgetRefreshJob extends JobService {
             return;
         }
         final JSONArray hosts = cfg.optJSONArray("hosts");
+        final boolean offline = cfg.optBoolean("widget_offline", false);
+        final String[] siteHosts = strings(hosts);
+        final String[] allow = strings(cfg.optJSONArray("widget_offline_hosts"));
         final String token = randomToken();
         final String script = widgetJs.replace("\"__URLAPP_TOKEN__\"", JSONObject.quote(token));
         final WebView web;
@@ -143,12 +149,37 @@ public class WidgetRefreshJob extends JobService {
             }
 
             @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (offline && !RefreshWindow.offlineAllowed(u.getScheme(), u.getHost(), siteHosts, allow)) {
+                    return new android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Blocked by widget refresh",
+                            new java.util.HashMap<>(), new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                return null;
+            }
+
+            @Override
             public void onPageFinished(WebView v, String u) {
-                if (!finished[0] && own(Uri.parse(u), hosts)) v.evaluateJavascript(script, null); // 위젯 실행기 + 사이트별 위젯 스크립트
+                // 위젯 실행기 + 사이트별 위젯 스크립트 (사이트를 열지 않는 때는 앱이 만든 빈 페이지에서)
+                if (!finished[0] && (offline || own(Uri.parse(u), hosts))) v.evaluateJavascript(script, null);
             }
         });
         MAIN.postDelayed(finish[0], timeoutMs);
-        web.loadUrl(url);
+        Uri start = Uri.parse(url);
+        if (offline && start.getScheme() != null && start.getEncodedAuthority() != null) {
+            String origin = start.getScheme() + "://" + start.getEncodedAuthority() + "/";
+            web.loadDataWithBaseURL(origin, "<!doctype html><html><head><meta charset=\"utf-8\"><title>widget</title></head>"
+                    + "<body></body></html>", "text/html", "utf-8", origin);
+        } else {
+            web.loadUrl(url);
+        }
+    }
+
+    private static String[] strings(JSONArray a) {
+        if (a == null) return new String[0];
+        String[] out = new String[a.length()];
+        for (int i = 0; i < out.length; i++) out[i] = a.optString(i);
+        return out;
     }
 
     private static boolean own(Uri u, JSONArray hosts) {

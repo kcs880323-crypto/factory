@@ -13,7 +13,14 @@
 // 요금 줄이기 (2026-12-01 찰스님 "진행 중 과업만 읽게, 30분으로"): Firestore 는 받아 온 문서 수만큼 '읽기'로 센다 (하루 5만 건 무료,
 // GA Ops 프로젝트 전체가 같이 씀). 예전엔 tasks 전체(최대 1500개)를 받아 폰에서 '진행 중'만 골랐다 → 이제 서버에 status == "진행 중" 인
 // 것만 묻는다 (runQuery — 읽기 전용, 필요한 칸만, 300개까지). 자동 새로고침은 30분마다 (화면이 켜져 있을 때).
+// Cloud Run 요금 (2026-12-01 GA HUB 관리 Claude 의 부탁): 예전 자동 새로고침은 보이지 않는 웹 화면으로 AJ GA HUB 페이지 전체를 열어
+// (HTML·favicon·서비스 워커) 새로 고칠 때마다 Cloud Run 이 깨어났다 → 이제 사이트를 열지 않는다(refresh-offline: 앱 안 빈 페이지,
+// 같은 출처라 로그인 시각·토큰은 그대로). 이 스크립트가 쓰는 Google 주소 셋만 허락 — 사이트 서버·Gemini 로는 요청이 나갈 수 없다.
+// 자동 새로고침은 평일 08:00~20:00 에만 30분마다 (밤·주말 멈춤), 위젯의 새로고침 단추·앱 열기는 언제나 바로.
 // urlapp:refresh-min 30
+// urlapp:refresh-offline firestore.googleapis.com identitytoolkit.googleapis.com securetoken.googleapis.com
+// urlapp:refresh-hours 8-20
+// urlapp:refresh-days mon-fri
 async function () {
   const PROJECT = "__PARAM_GAOPS_PROJECT__";
   const KEY = "__PARAM_GAOPS_API_KEY__";

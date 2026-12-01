@@ -86,7 +86,8 @@ public class WidgetProvider extends AppWidgetProvider {
             refresh(ctx); // 남아 있던 "새로고침 중…"도 여기서 지워진다
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             boolean screenOn = pm == null || pm.isInteractive();
-            if (screenOn && anyPlaced(ctx)) runNow(ctx); // 화면이 꺼져 있으면 건너뛴다 (배터리)
+            // 화면이 꺼져 있으면 건너뛴다 (배터리), 정한 요일·시간 밖이면 건너뛴다 (예: 평일 8~20시만 — 사이트 서버·요금)
+            if (screenOn && anyPlaced(ctx) && autoAllowed(ctx, System.currentTimeMillis())) runNow(ctx);
             return;
         }
         if (ACTION_REDRAW.equals(action)) {
@@ -119,6 +120,23 @@ public class WidgetProvider extends AppWidgetProvider {
             cfg = new JSONObject();
         }
         return cfg;
+    }
+
+    /** 자동 새로고침을 해도 되는 때인지 (설정의 widget_refresh_hours·widget_refresh_days, 없으면 늘). 단추·앱 열기는 상관없음. */
+    static boolean autoAllowed(Context ctx, long now) {
+        JSONObject c = config(ctx);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(now);
+        return RefreshWindow.allowed(RefreshWindow.isoDay(cal.get(java.util.Calendar.DAY_OF_WEEK)),
+                cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE),
+                ints(c.optJSONArray("widget_refresh_hours")), ints(c.optJSONArray("widget_refresh_days")));
+    }
+
+    private static int[] ints(JSONArray a) {
+        if (a == null) return null;
+        int[] out = new int[a.length()];
+        for (int i = 0; i < out.length; i++) out[i] = a.optInt(i);
+        return out;
     }
 
     /** 설정의 widget_refresh_min (분). 없으면 0. */

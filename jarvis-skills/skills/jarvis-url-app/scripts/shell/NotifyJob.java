@@ -84,7 +84,8 @@ public class NotifyJob extends JobService {
             // 스크립트가 돌려준 notify 도 알림으로 띄운다 — 화면이 꺼져 있어도 15분마다.
             android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
             main.post(() -> {
-                if (config(app).optInt("widget_refresh_min", 0) > 0 || hasWidget(app)) {
+                if ((config(app).optInt("widget_refresh_min", 0) > 0 || hasWidget(app))
+                        && WidgetProvider.autoAllowed(app, System.currentTimeMillis())) { // 정한 요일·시간 밖이면 건너뜀
                     WidgetRefreshJob.runNow(app, 45_000, () -> jobFinished(p, false));
                 } else {
                     jobFinished(p, false);

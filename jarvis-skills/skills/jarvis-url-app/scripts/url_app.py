@@ -115,6 +115,12 @@ WIDGET_ALT_SCROLL_RE = re.compile(r"^\s*//\s*urlapp:alt-scroll\s*$", re.M)
 WIDGET_ALT_SIZES_RE = re.compile(r"^\s*//\s*urlapp:alt-sizes[ \t]+([^\n]+?)\s*$", re.M)
 ALT_SCROLL_ROWS = 40  # 카드 목록: 할 일 30개 + 날짜 묶음 제목 줄
 WIDGET_REFRESH_RE = re.compile(r"^\s*//\s*urlapp:refresh-min\s+(\d+)\s*$", re.M)
+# 사이트를 열지 않는 새로고침 (뒤에 허락할 데이터 주소들, 빈칸으로) · 자동 새로고침 시간·요일 (2026-12-01 GA HUB 요금)
+WIDGET_OFFLINE_RE = re.compile(r"^\s*//\s*urlapp:refresh-offline(?:[ \t]+([^\n]*?))?\s*$", re.M)
+WIDGET_HOURS_RE = re.compile(r"^\s*//\s*urlapp:refresh-hours[ \t]+([^\n]+?)\s*$", re.M)
+WIDGET_DAYS_RE = re.compile(r"^\s*//\s*urlapp:refresh-days[ \t]+([^\n]+?)\s*$", re.M)
+DAY_NAMES = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7,
+             "월": 1, "화": 2, "수": 3, "목": 4, "금": 5, "토": 6, "일": 7}
 WIDGET_LABEL_RE = re.compile(r"^\s*//\s*urlapp:(label|alt-label)[ \t]+(\S[^\n]*?)\s*$", re.M)
 ICON_TOOL = HERE / "UrlAppIcon.java"
 SHELL_CLASS = "app.jarvis.urlapp.MainActivity"
@@ -1520,6 +1526,57 @@ def widget_refresh_min(script_text):
     return n
 
 
+def widget_refresh_plan(script_text):
+    """위젯 자동 새로고침의 방식·때 (스크립트의 지시):
+      // urlapp:refresh-offline [주소 …]  사이트를 열지 않고 앱 안 빈 페이지(같은 출처)에서 스크립트만 — 사이트 서버(Cloud Run 등)를
+                                         깨우지 않는다. 주소를 적으면 그 주소들로만 요청이 나간다 (Gemini·사이트 서버는 늘 막힘)
+      // urlapp:refresh-hours 8-20        08:00~19:59 에만 자동 (단추·앱 열기는 언제나)
+      // urlapp:refresh-days mon-fri      그 요일에만 자동 (mon-fri, 1-5, 월,수,금 …)
+    → (offline, 허락 주소 목록, [시작, 끝] 또는 None, 요일 목록 또는 None)"""
+    text = script_text or ""
+    m = WIDGET_OFFLINE_RE.search(text)
+    offline = m is not None
+    allow = []
+    for h in (m.group(1) or "").split() if m else []:
+        h = h.strip().lower()
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+", h):
+            raise Fail(f"urlapp:refresh-offline 의 주소가 이상합니다 (호스트 이름만, 예: firestore.googleapis.com): {h}")
+        if h not in allow:
+            allow.append(h)
+    hours = None
+    m = WIDGET_HOURS_RE.search(text)
+    if m:
+        hm = re.fullmatch(r"(\d{1,2})\s*-\s*(\d{1,2})", m.group(1))
+        if not hm or not (0 <= int(hm.group(1)) <= 23 and 1 <= int(hm.group(2)) <= 24) or int(hm.group(1)) == int(hm.group(2)):
+            raise Fail(f"urlapp:refresh-hours 는 '시작-끝' 시각입니다 (예: 8-20): {m.group(1)}")
+        hours = [int(hm.group(1)), int(hm.group(2))]
+    days = None
+    m = WIDGET_DAYS_RE.search(text)
+    if m:
+        out = []
+        for part in re.split(r"[,\s]+", m.group(1).strip().lower()):
+            if not part:
+                continue
+            rng = part.split("-")
+            try:
+                nums = [int(x) if x.isdigit() else DAY_NAMES[x] for x in rng]
+            except KeyError:
+                raise Fail(f"urlapp:refresh-days 요일을 모르겠습니다: {part} (mon-fri, 1-5, 월,수,금 …)")
+            if len(nums) == 1:
+                rng_days = nums
+            elif len(nums) == 2 and nums[0] <= nums[1]:
+                rng_days = list(range(nums[0], nums[1] + 1))
+            else:
+                raise Fail(f"urlapp:refresh-days 범위가 이상합니다: {part}")
+            for d in rng_days:
+                if not 1 <= d <= 7:
+                    raise Fail(f"urlapp:refresh-days 는 1(월)~7(일)입니다: {part}")
+                if d not in out:
+                    out.append(d)
+        days = sorted(out) or None
+    return offline, allow, hours, days
+
+
 def widget_labels(script_text):
     """위젯 목록에 보일 이름: "// urlapp:label 이름"(첫 위젯), "// urlapp:alt-label 이름"(두 번째 위젯, 있으면 생김)."""
     out = {"label": None, "alt-label": None}
@@ -2618,6 +2675,7 @@ def cmd_build(args):
         widget_label = widget_alt_label = None
         widget_text = ""
         widget_refresh = 0
+        refresh_plan = (False, [], None, None)
         if opt["widget"] and opt["widget"] != "none":
             ws = Path(opt["widget"]).expanduser()
             if not ws.is_file():
@@ -2631,6 +2689,7 @@ def cmd_build(args):
             widget_js = widget_asset(widget_text, opt["widget_param"] or [])
             widget_n = widget_rows(widget_text)
             widget_refresh = widget_refresh_min(widget_text)
+            refresh_plan = widget_refresh_plan(widget_text)
             widget_label, widget_alt_label = widget_labels(widget_text)
 
         widget_sizes = parse_widget_sizes(opt["widget_sizes"]) if widget_js else []
@@ -2765,6 +2824,13 @@ def cmd_build(args):
                "fullscreen": bool(opt["fullscreen"]), "keep_awake": bool(opt["keep_awake"]), "dark": opt["dark"],
                "live": bool(opt["live"]), "mic": bool(opt["mic"]), "notify": bool(opt["notify"]), "accent": accent, "widget_refresh_min": widget_refresh if widget_js else 0,
                "alarms": bool(opt["alarms"]), "car_bt": car_bt}
+        if widget_js and refresh_plan[0]:
+            cfg["widget_offline"] = True
+            cfg["widget_offline_hosts"] = refresh_plan[1]
+        if widget_js and refresh_plan[2]:
+            cfg["widget_refresh_hours"] = refresh_plan[2]
+        if widget_js and refresh_plan[3]:
+            cfg["widget_refresh_days"] = refresh_plan[3]
         if hotword:
             cfg["hotword"] = hotword
         if watch:
@@ -2893,7 +2959,15 @@ def cmd_build(args):
             kinds += f" ('{widget_alt_label}'" + (": 넘겨 보는 목록" if alt_scroll else "") + (
                 (", 크기별: " if alt_scroll else ": 크기별: ") + ", ".join(f"{w}×{h}" for w, h in alt_sizes) if alt_sizes else "") + ")"
         if widget_refresh:
-            kinds += f", 새로고침 단추 + 화면이 켜져 있을 때 {widget_refresh}분마다 자동 새로고침"
+            when = ""
+            if refresh_plan[3]:
+                when += "".join("월화수목금토일"[d - 1] for d in refresh_plan[3]) + "요일 "
+            if refresh_plan[2]:
+                when += f"{refresh_plan[2][0]:02d}~{refresh_plan[2][1]:02d}시 "
+            kinds += f", 새로고침 단추 + 화면이 켜져 있을 때 {when}{widget_refresh}분마다 자동 새로고침"
+            if refresh_plan[0]:
+                kinds += (" (사이트를 열지 않음 — 앱 안 빈 페이지에서 스크립트만, 사이트 서버·Gemini 요청 차단"
+                          + (f", 허락한 주소만: {' '.join(refresh_plan[1])}" if refresh_plan[1] else "") + ")")
         if opt["mic"]:
             kinds += ", 마이크 단추(음성 대화)"
         say(f"  홈 화면 위젯: 있음{kinds} (설치 후 홈 화면을 길게 눌러 '위젯'에서 이 앱을 고른다. 앱을 열 때마다 새로 읽는다)")
@@ -3301,7 +3375,8 @@ def cmd_selftest(args):
                   and "layout/urlapp_widget_alt" not in res5)
             w6 = site / "w6.js"
             w6.write_text("// urlapp:rows 6\n// urlapp:label 전체 & '요약'\n// urlapp:alt-label 카드 사용\n// urlapp:alt-rows 4\n"
-                          "// urlapp:refresh-min 10\n"
+                          "// urlapp:refresh-min 10\n// urlapp:refresh-offline firestore.googleapis.com securetoken.googleapis.com\n"
+                          "// urlapp:refresh-hours 8-20\n// urlapp:refresh-days mon-fri\n"
                           "async function (site) { return null; }", encoding="utf-8")
             build(base + "/widget6", "--no-fetch", "--widget", str(w6))
             rec56 = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/widget6"))
@@ -3372,6 +3447,16 @@ def cmd_selftest(args):
                   cfg56.get("widget_refresh_min") == 10 and cfg5.get("widget_refresh_min") == 0
                   and "app.jarvis.urlapp.WidgetRefreshJob" in mf56 and "id/w_refresh" in res56
                   and "drawable/urlapp_widget_refresh" in res56, (cfg56.get("widget_refresh_min"), cfg5.get("widget_refresh_min")))
+            check("빌드 5-6: refresh-offline·hours·days → 사이트를 열지 않는 새로고침(허락 주소), 평일 8~20시만 (기본 위젯은 없음)",
+                  cfg56.get("widget_offline") is True
+                  and cfg56.get("widget_offline_hosts") == ["firestore.googleapis.com", "securetoken.googleapis.com"]
+                  and cfg56.get("widget_refresh_hours") == [8, 20] and cfg56.get("widget_refresh_days") == [1, 2, 3, 4, 5]
+                  and "widget_offline" not in cfg5 and "widget_refresh_hours" not in cfg5
+                  and widget_refresh_plan("// urlapp:refresh-days 월,수,금\n// urlapp:refresh-hours 22-6")[2:] == ([22, 6], [1, 3, 5])
+                  and raises(lambda: widget_refresh_plan("// urlapp:refresh-hours 8-8"))
+                  and raises(lambda: widget_refresh_plan("// urlapp:refresh-days fri-mon"))
+                  and raises(lambda: widget_refresh_plan("// urlapp:refresh-offline https://x.com/a")),
+                  {k: cfg56.get(k) for k in ("widget_offline", "widget_offline_hosts", "widget_refresh_hours", "widget_refresh_days")})
             wr = site / "wr.js"
             wr.write_text("// urlapp:refresh-min 2\nasync function () { return null; }", encoding="utf-8")
             check("새로고침 간격이 5~1440 분 밖이면 거부", raises(lambda: build(base + "/widgetr", "--no-fetch", "--widget", str(wr))))
