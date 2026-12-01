@@ -497,6 +497,25 @@ def parse_start_tab(value):
     return out
 
 
+CAR_BT_DEFAULT = "sportage|스포티지|kia|기아|hyundai|현대|genesis|제네시스|car|auto"  # shell/CarBt.java 의 DEFAULT_PATTERN 과 같게
+
+
+def parse_car_bt(value):
+    """--car-bt: 차로 볼 블루투스 기기 이름 패턴 ('a|b|c'). 'default' 면 기본, 없거나 'none' 이면 '' (기능 없음)."""
+    if not value or value == "none":
+        return ""
+    if value == "default":
+        value = CAR_BT_DEFAULT
+    out = []
+    for part in re.split(r"[|,]", str(value)):
+        t = re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]+", " ", part)).strip().lower()
+        if t and len(t) <= 30 and t not in out:
+            out.append(t)
+    if not out or len(out) > 20:
+        raise Fail("--car-bt 는 기기 이름 낱말 1~20개입니다 (예: 'sportage|스포티지|kia' 또는 'default').")
+    return "|".join(out)
+
+
 def short_title(title):
     t = clean_text(title, 200)
     for sep in (" | ", " - ", " — ", " – ", " · ", " :: "):
@@ -741,7 +760,7 @@ def android_string(s):
 
 def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widget_label=False, widget_alt=False,
                  view_hosts=(), update=False, widget_extra_sizes=0, mic=False, notify=False, hotword=False,
-                 voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False):
+                 voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False, car=False):
     """cards: None(없음) | "intent"(MacroDroid 가 보내 줌) | "listener"(앱이 직접 알림 읽기).
     widget_label: 첫 위젯에 따로 이름(@string/widget_name)이 있는지. widget_alt: 두 번째 위젯(@string/widget_alt_name)."""
     orient = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(orientation)
@@ -900,6 +919,20 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />"""
+    # --car-bt: 차량 블루투스 → 운전 모드. 연결된 블루투스 기기 이름(안드로이드 12+ '근처 기기' 권한 — 처음 한 번 묻고, 없으면
+    # 소리 장치 이름으로), 설정 창(바로가기 '차량 블루투스', 내보내지 않음)
+    if car:
+        card_perm += ('\n    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />'
+                      '\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />')
+        card_parts += f"""
+        <activity
+            android:name="app.jarvis.urlapp.CarSettingsActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:taskAffinity="{app_id}.car"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:label="@string/sc_car" />"""
     # --mic: 마이크 권한(앱이 처음 쓸 때 묻는다)과 폰의 음성 인식·읽어 주기 서비스를 찾는 허락 (안드로이드 11+)
     queries = ""
     if mic:
@@ -1024,7 +1057,7 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
 """
 
 
-def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=False, mic=False, hotword=None):
+def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=False, mic=False, hotword=None, car=False):
     def w(rel, text):
         p = res / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1041,6 +1074,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_update">업데이트 확인</string>
     <string name="sc_mic">마이크 모드</string>
     <string name="sc_hotword">{android_string(hotword or "호출어")}</string>
+    <string name="sc_car">차량 블루투스</string>
+    <string name="sc_car_long">차량 블루투스 · 운전 모드 자동 전환</string>
 </resources>
 """)
     w("values-en/strings.xml", """<?xml version="1.0" encoding="utf-8"?>
@@ -1053,6 +1088,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_update">Check for update</string>
     <string name="sc_mic">Voice mode</string>
     <string name="sc_hotword">Wake word</string>
+    <string name="sc_car">Car Bluetooth</string>
+    <string name="sc_car_long">Car Bluetooth · driving mode</string>
 </resources>
 """)
     w("values/colors.xml", f"""<?xml version="1.0" encoding="utf-8"?>
@@ -1113,17 +1150,24 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
             android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CardPauseActivity" />
     </shortcut>
 """
+    # '차량 블루투스' (--car-bt): 운전 모드 자동 전환 설정 창 (자동 켜기·근처 기기 권한·차로 쓸 기기)
+    car_shortcut = """    <shortcut android:shortcutId="car" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_car" android:shortcutLongLabel="@string/sc_car_long">
+        <intent android:action="app.jarvis.urlapp.action.CAR"
+            android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CarSettingsActivity" />
+    </shortcut>
+"""
     # 런처는 바로가기를 4개까지 보여 준다 → 필요한 것부터 (호출어가 있으면 '브라우저에서 열기'가 빠진다)
     picks = [("mic", "sc_mic", "MIC", mic), ("hotword", "sc_hotword", "HOTWORD", bool(hotword)),
-             ("pause", "sc_pause", "PAUSE", cards == "listener"),
+             ("pause", "sc_pause", "PAUSE", cards == "listener"), ("car", "sc_car", "CAR", car),
              ("cards", "sc_cards", "CARDS", cards), ("update", "sc_update", "UPDATE", update),
              ("home", "sc_home", "HOME", True), ("browser", "sc_browser", "BROWSER", True)]
     picks = [x for x in picks if x[3]][:4]
-    order = ["pause", "mic", "hotword", "home", "browser", "cards", "update"]  # 보이는 순서는 예전과 같게 (사용 중지는 가장 먼저 — 급할 때 쓴다)
+    order = ["pause", "mic", "hotword", "car", "home", "browser", "cards", "update"]  # 보이는 순서는 예전과 같게 (사용 중지는 가장 먼저 — 급할 때 쓴다)
     picks.sort(key=lambda x: order.index(x[0]))
     w("xml/shortcuts.xml", '<?xml version="1.0" encoding="utf-8"?>\n'
       '<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n'
-      + "".join(pause_shortcut.format(pkg=app_id) if sid == "pause"
+      + "".join(pause_shortcut.format(pkg=app_id) if sid == "pause" else car_shortcut.format(pkg=app_id) if sid == "car"
                 else shortcut.format(sid=sid, label=label, action=action, pkg=app_id, cls=SHELL_CLASS)
                 for sid, label, action, _ in picks)
       + "</shortcuts>\n")
@@ -2508,11 +2552,11 @@ def save_registry(home, reg):
 
 EXPLICIT_KEYS = ("name", "icon", "icon_color", "accent", "widget", "widget_param", "cards", "cards_via", "color", "bg", "orientation", "external", "allow_host", "desktop",
                  "fullscreen", "keep_awake", "dark", "id", "update_url", "live", "widget_style", "mic", "widget_sizes", "notify",
-                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms")
+                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt")
 DEFAULTS = {"orientation": "auto", "external": "browser", "allow_host": [], "desktop": False,
             "fullscreen": False, "keep_awake": False, "dark": "auto", "live": False, "widget_style": "auto", "mic": False, "notify": False,
             "update_encrypt": False, "hotword": False, "hotword_phrase": [], "voice_icon": False, "voice_icon_name": None, "watch": False,
-            "start_tab": None, "alarms": False}
+            "start_tab": None, "alarms": False, "car_bt": None}
 
 
 def cmd_build(args):
@@ -2593,6 +2637,7 @@ def cmd_build(args):
         alt_scroll, alt_sizes = widget_alt_options(widget_text) if (widget_js and widget_alt_label) else (False, [])
 
         watch = bool(opt["watch"])  # 워치 앱 (타일 + 음성 질문)
+        car_bt = parse_car_bt(opt["car_bt"])  # 차량 블루투스 → 운전 모드 (이름 패턴, '' 이면 없음)
 
         # 대화 창 아이콘 (--voice-icon): 빅스비 빠른 명령어로 부르는 길 (위젯 마이크와 같은 창이라 --mic 필요)
         voice_icon = None
@@ -2677,7 +2722,7 @@ def cmd_build(args):
             icon_from = "글자 아이콘" + (" (그림이 64px 보다 작거나 읽을 수 없는 형식이라)" if src else "")
         write_resources(res, app_id, name, theme, bg, icon_info["icon_bg"], cards=(cards_via or True) if cards_cfg else False,
                         update=bool(update_url),
-                        mic=bool(opt["mic"]), hotword=hotword["phrases"][0] if hotword else None)
+                        mic=bool(opt["mic"]), hotword=hotword["phrases"][0] if hotword else None, car=bool(car_bt))
         if hotword:
             (res / "drawable").mkdir(exist_ok=True)
             (res / "drawable" / "urlapp_hotword.xml").write_text(HOTWORD_ICON, encoding="utf-8")
@@ -2719,7 +2764,7 @@ def cmd_build(args):
                "desktop": bool(opt["desktop"]),
                "fullscreen": bool(opt["fullscreen"]), "keep_awake": bool(opt["keep_awake"]), "dark": opt["dark"],
                "live": bool(opt["live"]), "mic": bool(opt["mic"]), "notify": bool(opt["notify"]), "accent": accent, "widget_refresh_min": widget_refresh if widget_js else 0,
-               "alarms": bool(opt["alarms"])}
+               "alarms": bool(opt["alarms"]), "car_bt": car_bt}
         if hotword:
             cfg["hotword"] = hotword
         if watch:
@@ -2759,7 +2804,8 @@ def cmd_build(args):
                                                                   hotword=bool(hotword), voice_icon=bool(voice_icon),
                                                                   watch=watch,
                                                                   widget_alt_extra=max(0, len(alt_sizes) - 1),
-                                                                  widget_alt_scroll=alt_scroll, alarms=bool(opt["alarms"])),
+                                                                  widget_alt_scroll=alt_scroll, alarms=bool(opt["alarms"]),
+                                                                  car=bool(car_bt)),
                                                      encoding="utf-8")
 
         say("APK 만드는 중")
@@ -2853,6 +2899,10 @@ def cmd_build(args):
         say(f"  홈 화면 위젯: 있음{kinds} (설치 후 홈 화면을 길게 눌러 '위젯'에서 이 앱을 고른다. 앱을 열 때마다 새로 읽는다)")
     if opt["notify"]:
         say("  앱 알림: 있음 (사이트의 /urlapp-notify.json 을 15분마다, 웹 알림 → 폰 알림. 안드로이드 13+ 은 처음 열 때 권한을 묻는다)")
+    if car_bt:
+        say(f"  차량 블루투스 → 운전 모드: 있음 (이름 패턴 '{car_bt}' 또는 설정 창에서 고른 기기에 연결되면 사이트의 "
+            "window.setCarMode(true, false), 끊어지면 false — 앱을 열어 둘 때·열 때. 바로가기 '차량 블루투스', "
+            "안드로이드 12+ 는 '근처 기기' 권한을 처음 한 번 묻는다)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3609,7 +3659,7 @@ def cmd_selftest(args):
             check("알림만 있는 앱에는 알람 부품·정확한 알람 권한이 없음", "AlarmService" not in mfe and "USE_EXACT_ALARM" not in mfe
                   and cfge.get("alarms") is False, cfge.get("alarms"))
             # --alarms: 사이트의 알람을 정각에 (시계 앱처럼 진동·끄기/5분 뒤)
-            build(base + "/alarm", "--no-fetch", "--alarms")
+            build(base + "/alarm", "--no-fetch", "--alarms", "--car-bt", "default")
             reca = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/alarm"))
             mfa = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", reca["apk"]], tmp_home, "xmltree")
             resa = run([tp["aapt2"], "dump", "resources", reca["apk"]], tmp_home, "resources")
@@ -3644,6 +3694,16 @@ def cmd_selftest(args):
                   and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexa for c in ("AlarmService", "AlarmSync", "AlarmPlan",
                                                                               "AlarmActivity", "AlarmReceiver$Boot")),
                   [svc_a[:300], rx_a[:200], act_a[:200]])
+            car_a = block(mfa, "app.jarvis.urlapp.CarSettingsActivity")
+            sca = run([tp["aapt2"], "dump", "xmltree", "--file", "res/xml/shortcuts.xml", reca["apk"]], tmp_home, "xmltree")
+            check("차량 블루투스(--car-bt default): 근처 기기 권한(12+)·옛 블루투스 권한(maxSdk 30)·설정 창(내보내지 않음)·"
+                  "바로가기 '차량 블루투스'·패턴 설정, 없는 앱엔 블루투스 권한 없음",
+                  "android.permission.BLUETOOTH_CONNECT" in perms_a and "android.permission.BLUETOOTH" in perms_a
+                  and re.search(r'permission\.BLUETOOTH"[^\n]*\n\s+A: [^\n]*maxSdkVersion\(0x[0-9a-f]+\)=(?:\(type 0x10\)0x1e|30)', mfa)
+                  is not None and re.search(no_exp, car_a) is not None
+                  and "app.jarvis.urlapp.CarSettingsActivity" in sca and '"car"' in sca
+                  and cfga.get("car_bt") == CAR_BT_DEFAULT and b"Lapp/jarvis/urlapp/CarBt;" in dexa
+                  and "BLUETOOTH_CONNECT" not in mfe and cfge.get("car_bt") == "", (car_a[:300], cfga.get("car_bt")))
             keyfile = tmp_home / "update-keys" / (ide + ".key")
             check("암호화 업데이트: 열쇠 파일(나만 읽기)과 앱 안 열쇠가 같음", keyfile.is_file()
                   and (os.name == "nt" or (keyfile.stat().st_mode & 0o077) == 0)
@@ -3842,6 +3902,10 @@ def build_parser():
                    help="앱을 열 때 사이트의 이 탭(단추 글자)을 한 번 눌러 준다 — 주소로 탭을 고를 수 없는 사이트용 "
                         "(예: '변동지출', 폰·태블릿에서 글자가 다르면 '변동지출|변동지출 관리'). 앱을 처음 열 때와 10분 넘게 나가 있다 "
                         "돌아올 때. 'none' 이면 끈다")
+    b.add_argument("--car-bt", dest="car_bt",
+                   help="차량 블루투스에 연결되면 사이트의 window.setCarMode(true, false)(운전 모드), 끊어지면 false 를 부른다. "
+                        "값은 차로 볼 기기 이름 패턴 ('default' = " + "sportage|스포티지|kia|기아|hyundai|현대|genesis|제네시스|car|auto"
+                        + ", 또는 'a|b|c' — 4자 이하 영문은 낱말 단위, 대소문자 무시), 'none' 이면 끈다")
     b.add_argument("--alarms", action=argparse.BooleanOptionalAction, default=None,
                    help="사이트의 알람(/urlapp-alarms.json: {alarms:[{id, label, fire_ms}]})을 폰의 정각 알람으로 — 앱이 꺼져 있거나 "
                         "화면이 꺼져 있어도 시계 앱처럼 강한 반복 진동 + 알림(끄기 / 5분 뒤). 끄기·미루기는 POST /api/alarms 로 사이트에도 알린다")

@@ -129,6 +129,15 @@ public class MainActivity extends Activity {
 
     // 알림 (--notify 로 만든 앱만): 웹 알림(Notification)을 폰 알림으로 (assets/urlapp-notify.js), 15분마다 사이트 알림 확인(NotifyJob)
     private static final int REQ_NOTIFY = 42;
+    // 차량 블루투스 → 운전 모드 (--car-bt): 이 화면이 살아 있는 동안의 상태
+    private static final int REQ_CAR_BT = 43;
+    private Boolean carLast;        // 마지막으로 본 '차 연결' (null = 아직 안 봄)
+    private boolean carAutoOn;      // 앱이 운전 모드를 켰음 (끊어지면 끈다 — 사용자가 직접 켠 것은 건드리지 않음)
+    private boolean carPageInit;    // 새 페이지가 열림 → 차가 연결돼 있으면 켠다
+    private boolean carEverOn;      // 이 화면에서 한 번이라도 켰음 (페이지를 다시 열면 조용히 다시 켠다)
+    private boolean carAsking;
+    private android.content.BroadcastReceiver carRx;
+    private Object carAudio;        // AudioDeviceCallback (안드로이드 6+)
     private String notifyJs;
     private boolean notifyAsking;
     private final HashMap<String, PendingFile> pendingFiles = new HashMap<>();
@@ -424,6 +433,10 @@ public class MainActivity extends Activity {
                 pageReady = !mainFrameError && url != null && isOwnHost(Uri.parse(url).getHost());
                 if (pageReady && micPending) startMicMode();
                 if (pageReady) clickStartTab(url, false);
+                if (pageReady && CarBt.enabled(MainActivity.this)) { // 새 페이지: 이미 차에 연결돼 있으면 운전 모드
+                    carPageInit = true;
+                    v.postDelayed(MainActivity.this::carCheck, 1200);
+                }
             }
 
             @Override
@@ -779,6 +792,121 @@ public class MainActivity extends Activity {
         injectSpeech(url);
     }
 
+    // ---------- 차량 블루투스 → 운전 모드 (--car-bt) ----------
+
+    /** 연결된 블루투스를 보고, 바뀌었으면 사이트의 window.setCarMode(on, silent) 를 부른다 (앱이 앞에 있고 사이트가 열려 있을 때만). */
+    private void carCheck() {
+        if (!CarBt.enabled(this) || web == null || !pageReady || !resumed) return;
+        CarBt.connected(this, (names, addrs) -> {
+            if (web == null || !pageReady || !resumed) return;
+            boolean car = CarBt.isCar(names, addrs, CarBt.pattern(this), CarBt.chosen(this));
+            if (carPageInit) { // 새 페이지 (앱을 열 때·다시 읽을 때)
+                carPageInit = false;
+                if (car) setCarMode(true, carEverOn); // 처음엔 안내와 함께, 다시 읽은 페이지면 조용히
+                carLast = car;
+                return;
+            }
+            if (carLast == null || car != carLast) {
+                if (car) setCarMode(true, false);
+                else if (carAutoOn) setCarMode(false, false); // 앱이 켠 것만 끈다
+                carLast = car;
+            }
+        });
+    }
+
+    private void setCarMode(boolean on, boolean silent) {
+        carAutoOn = on;
+        if (on) carEverOn = true;
+        callCarMode(on, silent, 0);
+    }
+
+    /** 사이트의 setCarMode 가 아직 준비 안 됐으면 1.5초 간격으로 5번까지 다시. */
+    private void callCarMode(boolean on, boolean silent, int tries) {
+        String u = web == null ? null : web.getUrl();
+        if (u == null || !isOwnHost(Uri.parse(u).getHost())) return;
+        web.evaluateJavascript("(function(){if(typeof window.setCarMode==='function'){window.setCarMode(" + on + "," + silent
+                + ");return 'ok';}return 'none';})()", v -> {
+            if (v != null && v.contains("none") && tries < 5 && web != null) {
+                web.postDelayed(() -> callCarMode(on, silent, tries + 1), 1500);
+            }
+        });
+    }
+
+    /** 앱이 앞에 있는 동안: 블루투스 연결·해제와 소리 장치가 바뀌면 다시 본다 (프로필이 붙는 데 1~2초 걸린다). */
+    private void carStartWatching() {
+        if (carRx != null) return;
+        carRx = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context c, Intent i) {
+                if (web != null) web.postDelayed(MainActivity.this::carCheck, 1800);
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter();
+        f.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
+        f.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        f.addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED");
+        f.addAction("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED");
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(carRx, f, android.content.Context.RECEIVER_EXPORTED); // 시스템(블루투스)이 보낸다
+            else registerReceiver(carRx, f);
+        } catch (RuntimeException e) {
+            carRx = null;
+        }
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            android.media.AudioDeviceCallback cb = new android.media.AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added) {
+                    if (web != null) web.postDelayed(MainActivity.this::carCheck, 800);
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removed) {
+                    if (web != null) web.postDelayed(MainActivity.this::carCheck, 800);
+                }
+            };
+            if (am != null) {
+                am.registerAudioDeviceCallback(cb, null);
+                carAudio = cb;
+            }
+        } catch (RuntimeException ignored) {
+            // 소리 장치 알림 없이 (블루투스 방송만)
+        }
+    }
+
+    private void carStopWatching() {
+        if (carRx != null) {
+            try {
+                unregisterReceiver(carRx);
+            } catch (RuntimeException ignored) {
+                // 이미 풀림
+            }
+            carRx = null;
+        }
+        if (carAudio != null) {
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) am.unregisterAudioDeviceCallback((android.media.AudioDeviceCallback) carAudio);
+            } catch (RuntimeException ignored) {
+                // 이미 풀림
+            }
+            carAudio = null;
+        }
+    }
+
+    /** '근처 기기' 권한 (안드로이드 12+): 처음 한 번만 묻는다. 거절해도 소리 장치 이름으로 대부분 알아본다 (설정: 바로가기 '차량 블루투스'). */
+    private void carAskOnce() {
+        if (Build.VERSION.SDK_INT < 31 || !resumed || !CarBt.enabled(this) || CarBt.permitted(this)) return;
+        if (carAsking || notifyAsking || micAsking) {
+            if (web != null) web.postDelayed(this::carAskOnce, 4000);
+            return;
+        }
+        if (CarBt.prefs(this).getBoolean("asked", false)) return;
+        CarBt.prefs(this).edit().putBoolean("asked", true).apply();
+        carAsking = true;
+        requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT}, REQ_CAR_BT);
+    }
+
     /** 네이티브 알람: 사이트가 window.urlappSyncAlarms() 로 '알람을 고쳤으니 다시 읽어 달라'고 할 때. 읽기만 한다. */
     private final class AlarmBridge {
         @JavascriptInterface
@@ -908,6 +1036,11 @@ public class MainActivity extends Activity {
                 micAsking = true;
                 requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             }
+            return;
+        }
+        if (code == REQ_CAR_BT) {
+            carAsking = false;
+            carCheck();
             return;
         }
         if (code != REQ_MIC) return;
@@ -1402,6 +1535,11 @@ public class MainActivity extends Activity {
             WidgetProvider.refresh(this);      // 혹시 남아 있는 "새로고침 중…"을 지운다
         }
         if (AppUpdater.enabled(this)) AppUpdater.check(this, false); // 새 버전 확인 (6시간에 한 번, 새 버전이면 묻는다)
+        if (CarBt.enabled(this) && web != null) {
+            carStartWatching();
+            web.postDelayed(this::carCheck, 600);       // 나가 있는 동안 차에 타거나 내렸으면
+            web.postDelayed(this::carAskOnce, 4000);    // '근처 기기' 권한: 처음 한 번 (알림 권한을 먼저 묻는다)
+        }
         if (AlarmSync.enabled(this)) {
             AlarmSync.requestSync(this, "앱 열기", 0); // 알람 목록을 읽어 정각 예약 (서버의 /urlapp-alarms.json)
             NotifyJob.schedule(this);                   // 앱을 안 열어도 15분마다 다시 읽기
@@ -1489,6 +1627,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         pausedAt = SystemClock.elapsedRealtime();
         resumed = false;
+        carStopWatching();
         HotwordService.hold("app", false);
         if (voice != null && (chat == null || !chat.active())) voice.cancelListening(true); // 위에 대화 창이 떠도 사이트가 마이크를 붙잡지 않게
         if (web != null) web.onPause();
