@@ -415,9 +415,15 @@ function check(label, cond, detail) {
       body: JSON.stringify({ id_token: "anon-id-2", refresh_token: "anon-refresh-2", expires_in: "3600" }) }); });
   await ga.route("https://firestore.googleapis.com/**", (route) => {
     const req = route.request();
-    g.list.push({ url: req.url(), method: req.method(), auth: req.headers()["authorization"] });
+    if (req.method() === "OPTIONS") {
+      return route.fulfill({ status: 204, headers: { ...cors, "Access-Control-Allow-Headers": "authorization, content-type",
+        "Access-Control-Allow-Methods": "POST, GET" } });
+    }
+    let body = null;
+    try { body = JSON.parse(req.postData() || "null"); } catch (e) { body = null; }
+    g.list.push({ url: req.url(), method: req.method(), auth: req.headers()["authorization"], body });
     if (g.fail403) return route.fulfill({ status: 403, contentType: "application/json", headers: cors, body: "{}" });
-    route.fulfill({ status: 200, contentType: "application/json", headers: cors, body: JSON.stringify({ documents: [
+    const all = [
       doc("에너지모니터링배포", "진행 중", ymd(2), 0, "최성훈", "높음"),
       doc("사무용품 정리", "진행 중", ymd(10), 40, "김창수"),
       doc("소방 점검", "진행 중", ymd(-1), 80, "이영희"),
@@ -425,7 +431,15 @@ function check(label, cond, detail) {
       doc("완료된 일", "종료", ymd(1), 100, "A"),
       doc("준비 중인 일", "준비", ymd(1), 0, "B"),
       doc("다섯째 진행", "진행 중", ymd(20), 5, "C"),
-    ] }) });
+    ];
+    // 진짜 Firestore 처럼: 쿼리의 status == 값에 맞는 문서만 돌려준다 (그만큼만 '읽기')
+    const f = body && body.structuredQuery && body.structuredQuery.where && body.structuredQuery.where.fieldFilter;
+    const want = f && f.field && f.field.fieldPath === "status" && f.op === "EQUAL" ? f.value.stringValue : null;
+    const hits = all.filter((d) => want == null || d.fields.status.stringValue === want);
+    g.returned = (g.returned || 0) + hits.length;
+    route.fulfill({ status: 200, contentType: "application/json", headers: cors,
+      body: JSON.stringify(hits.length ? hits.map((d) => ({ document: d, readTime: "2026-12-01T00:00:00Z" }))
+        : [{ readTime: "2026-12-01T00:00:00Z" }]) });
   });
   await ga.goto(base + "aj/");
   await ga.waitForFunction(() => window.__siteLoaded === 1);
@@ -447,9 +461,14 @@ function check(label, cond, detail) {
   await ga.waitForTimeout(2500); // 자기 로그인(POST) 때문에 다시 돌지 않는지
   const gw = await ga.evaluate(() => ({ w: __w, n: __w.length }));
   check("GA Ops: 익명 로그인 1번, 자기 요청으로 반복하지 않음", g.signUp === 1 && gw.n === 1, { g, n: gw.n });
-  check("GA Ops: 읽기는 GET, 필요한 칸만, 토큰 사용", g.list.length === 1 && g.list[0].method === "GET"
-    && g.list[0].auth === "Bearer anon-id-1" && g.list[0].url.includes("/projects/fake-project/databases/(default)/documents/tasks?")
-    && g.list[0].url.includes("mask.fieldPaths=manualProgress") && g.list[0].url.includes("key=FAKE_WEB_KEY"), g.list[0]);
+  const q0 = g.list[0] && g.list[0].body && g.list[0].body.structuredQuery;
+  check("GA Ops: '진행 중'만 서버에 묻는 쿼리 (runQuery, status == 진행 중, 필요한 칸만, 300개까지, 토큰) — 받은 문서 = 진행 중 5개",
+    g.list.length === 1 && g.list[0].method === "POST" && g.list[0].auth === "Bearer anon-id-1"
+    && g.list[0].url.includes("/projects/fake-project/databases/(default)/documents:runQuery?key=FAKE_WEB_KEY")
+    && q0 && q0.from[0].collectionId === "tasks" && q0.limit === 300
+    && q0.where.fieldFilter.field.fieldPath === "status" && q0.where.fieldFilter.op === "EQUAL"
+    && q0.where.fieldFilter.value.stringValue === "진행 중"
+    && q0.select.fields.map((x) => x.fieldPath).includes("manualProgress") && g.returned === 5, g.list[0]);
   const w0 = gw.w[0];
   check("GA Ops: 제목에 진행 중 건수 (종료·준비 제외)", w0.title === "GA Ops 진행 중 과업 5건", w0.title);
   check("GA Ops: 급한 순, 과업명 · 담당자, D-값 · 진척율", JSON.stringify(w0.rows.map((r) => [r.label, r.value, r.tone]))

@@ -10,7 +10,10 @@
 // 새로고침 (2026-11-21): 위젯의 새로고침 단추와 10분마다 자동 새로고침(화면이 켜져 있을 때). 앱을 열지 않고 보이지 않는 웹 화면으로 읽는데
 // AJ GA HUB 는 로그인을 저장하지 않아 그 화면은 늘 로그아웃 상태다 → 앱 화면에서 로그인한 것을 이 폰 앱 안(localStorage)에 시각만 적어 두고,
 // 그 뒤 7일 안에는 로그인 화면이 아니어도 읽는다 (7일이 지나면 앱을 열어 한 번 로그인해야 다시 갱신). 적는 것은 시각뿐(이름·비밀번호 없음).
-// urlapp:refresh-min 10
+// 요금 줄이기 (2026-12-01 찰스님 "진행 중 과업만 읽게, 30분으로"): Firestore 는 받아 온 문서 수만큼 '읽기'로 센다 (하루 5만 건 무료,
+// GA Ops 프로젝트 전체가 같이 씀). 예전엔 tasks 전체(최대 1500개)를 받아 폰에서 '진행 중'만 골랐다 → 이제 서버에 status == "진행 중" 인
+// 것만 묻는다 (runQuery — 읽기 전용, 필요한 칸만, 300개까지). 자동 새로고침은 30분마다 (화면이 켜져 있을 때).
+// urlapp:refresh-min 30
 async function () {
   const PROJECT = "__PARAM_GAOPS_PROJECT__";
   const KEY = "__PARAM_GAOPS_API_KEY__";
@@ -66,26 +69,27 @@ async function () {
     localStorage.setItem(AUTH, JSON.stringify(auth));
   }
 
-  // 2) tasks 읽기 (필요한 칸만, 읽기 전용 GET)
+  // 2) '진행 중' 과업만 읽기 — 서버가 고른 것만 받는다 (읽기 = 진행 중 과업 수). runQuery 는 POST 지만 읽기 전용이다.
   const fields = ["title", "status", "priority", "manualProgress", "dueDate", "mainAssigneeName"];
-  const base = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/tasks`;
-  const docs = [];
-  let pageToken = "";
-  for (let page = 0; page < 5; page++) {
-    const q = new URLSearchParams({ pageSize: "300", key: KEY });
-    fields.forEach((f) => q.append("mask.fieldPaths", f));
-    if (pageToken) q.set("pageToken", pageToken);
-    const r = await fetch(`${base}?${q}`, { headers: { Authorization: `Bearer ${auth.idToken}` } });
-    if (r.status === 401 || r.status === 403) {
-      localStorage.removeItem(AUTH); // 다음에 새로 로그인
-      return fail(`읽기 ${r.status}`);
-    }
-    if (!r.ok) return fail(`읽기 ${r.status}`);
-    const j = await r.json();
-    (j.documents || []).forEach((d) => docs.push(d.fields || {}));
-    if (!j.nextPageToken) break;
-    pageToken = j.nextPageToken;
+  const root = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
+  const r = await fetch(`${root}:runQuery?key=${encodeURIComponent(KEY)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${auth.idToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: "tasks" }],
+      select: { fields: fields.map((f) => ({ fieldPath: f })) },
+      where: { fieldFilter: { field: { fieldPath: "status" }, op: "EQUAL", value: { stringValue: "진행 중" } } },
+      limit: 300,
+    } }),
+  });
+  if (r.status === 401 || r.status === 403) {
+    localStorage.removeItem(AUTH); // 다음에 새로 로그인
+    return fail(`읽기 ${r.status}`);
   }
+  if (!r.ok) return fail(`읽기 ${r.status}`);
+  const res = await r.json();
+  const docs = [];
+  (Array.isArray(res) ? res : []).forEach((x) => { if (x && x.document) docs.push(x.document.fields || {}); });
 
   // 3) 진행 중만, 급한 순 (경과 → 마감 가까운 순 → 종료일 없음, 같으면 우선순위 높음 먼저)
   const val = (f) => (!f ? undefined : "stringValue" in f ? f.stringValue : "integerValue" in f ? Number(f.integerValue)
