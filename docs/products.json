@@ -1249,5 +1249,59 @@
       "added": "2026-11-18",
       "no": 1
     }
+  ],
+  "packs": [
+    {
+      "slug": "kitchen-5",
+      "space": "kitchen",
+      "title": "주방 싱크대·냉장고 죽은 공간 기발템 BEST 5",
+      "note": "주방 안 쓰는 틈새를 수납장으로 바꾸는 5가지",
+      "url": "https://charlesitem.vercel.app/?pack=kitchen-5",
+      "disclosure": "쿠팡 파트너스 및 네이버 브랜드 커넥트 활동의 일환으로 일정액의 수수료를 제공받습니다.",
+      "ai_notice": "영상 내 일부 동작 시연은 AI로 제작되었으며, 제품 정보는 공식 상품 기준입니다.",
+      "updated": "2026-12-04",
+      "items": [
+        {
+          "title": "루비바 냄새차단 스테인리스 걸이형 슬라이딩 쓰레기통 주방 싱크대 무타공 벽걸이 휴지통 활성탄, 1개",
+          "url": "https://link.coupang.com/a/jbRERlcUDc",
+          "category": "kitchen",
+          "price": 33330,
+          "added": "2026-12-04",
+          "image": "https://img4a.coupangcdn.com/image/vendor_inventory/dad2/8c47f67f2d1a362290c28785a2ff264086a4e72330291db834f56a9c4237.png"
+        },
+        {
+          "title": "키먼스 다용도 길이조절 언더선반 주방 수납 확장 걸이형 정리대, 1개, 화이트",
+          "url": "https://link.coupang.com/a/jbREUaVGc8",
+          "category": "kitchen",
+          "price": 19000,
+          "added": "2026-12-04",
+          "image": "https://img4a.coupangcdn.com/image/vendor_inventory/image_audit/prod/e82c123d-17ea-447b-af69-4cdb44af822a_fixing_v2.png"
+        },
+        {
+          "title": "써니머스 무타공 냄비뚜껑 정리대 스테인리스 접착식 조리도구 수납, 1개, 실버",
+          "url": "https://link.coupang.com/a/jbREXHuOmO",
+          "category": "kitchen",
+          "price": 13100,
+          "added": "2026-12-04",
+          "image": "https://img4a.coupangcdn.com/image/vendor_inventory/94a1/ece23c6e6f1f4092a86cf0b7b78ca3dc75100a521b7c1d917d57878b0345.png"
+        },
+        {
+          "title": "캔 음료 디스펜서 회전 트레이 냉장고 정리 선반 음료수 자…",
+          "url": "https://link.coupang.com/a/jbRE0lxTt6",
+          "category": "kitchen",
+          "price": 12900,
+          "added": "2026-12-04",
+          "image": "https://t1a.coupangcdn.com/thumbnails/remote/212x212ex/image/vendor_inventory/image_audit/stage/manual/9cbc8f6659378e57769738770772b43a399f5bf54958ccbb894fcc15885c_1763429152086.png"
+        },
+        {
+          "title": "코넷 이동식 틈새 선반 슬립 수납 트롤리, 화이트, 5단",
+          "url": "https://link.coupang.com/a/jbRE2WwL5o",
+          "category": "kitchen",
+          "price": 16900,
+          "added": "2026-12-04",
+          "image": "https://img5c.coupangcdn.com/image/vendor_inventory/e6ee/f1be2bc8cf3757c2a5740a8c0aee5b081d3aa9af1b61c69c5adb70d54b5f.png"
+        }
+      ]
+    }
   ]
 }
