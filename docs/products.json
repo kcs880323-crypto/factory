@@ -1304,6 +1304,58 @@
   ],
   "packs": [
     {
+      "slug": "winter-5",
+      "space": "winter",
+      "title": "겨울 틈새 방한·결로·보풀 기발템 BEST 5",
+      "note": "겨울 집안 자잘한 스트레스 끝내는 5가지",
+      "url": "https://charlesitem.vercel.app/?pack=winter-5",
+      "disclosure": "쿠팡 파트너스 및 네이버 브랜드 커넥트 활동의 일환으로 일정액의 수수료를 제공받습니다.",
+      "ai_notice": "영상 내 일부 동작 시연은 AI로 제작되었으며, 제품 정보는 공식 상품 기준입니다.",
+      "updated": "2026-12-04",
+      "items": [
+        {
+          "title": "션베이 자석 무타공 두껀운 방한 현관 외풍차단 겨울 보온 방풍 비닐 커튼, 1개",
+          "url": "https://link.coupang.com/a/jbXUPaKLJY",
+          "category": "winter",
+          "price": 19500,
+          "added": "2026-12-04",
+          "image": "https://image4.coupangcdn.com/image/vendor_inventory/image_audit/stage/manual/d9a31365e435244ed0a74665a490f847111d096dfe9fbe31c485d329adc4_1793083508078.png"
+        },
+        {
+          "title": "문틈막이 외풍차단 현관 바람막이 방문 틈새 문풍지 부착형 완화용 문하단",
+          "url": "https://link.coupang.com/a/jbXUSewfCu",
+          "category": "winter",
+          "price": 13160,
+          "added": "2026-12-04",
+          "image": "https://img4a.coupangcdn.com/image/vendor_inventory/0179/4faf0ba9a3a032e43e5dd1d650eb3afb62bc4d5a4f298de0f6eab3a3e419.jpg"
+        },
+        {
+          "title": "결로수분흡수쿠션 신형 결로방지 물흡수 간단설치…",
+          "url": "https://link.coupang.com/a/iZi4xV0j3A",
+          "category": "winter",
+          "price": 23800,
+          "added": "2026-12-04",
+          "image": "https://t3c.coupangcdn.com/thumbnails/remote/212x212ex/image/vendor_inventory/340d/dfa7210fae764521b4801edf0133fa904904ec3736ca97b358432275d86d.jpg"
+        },
+        {
+          "title": "딱포미 물없이 붙는 창문 단열 뽁뽁이 더블 7중 1 x 5 m 블라인드, 1개",
+          "url": "https://link.coupang.com/a/jbXUU3vjSS",
+          "category": "winter",
+          "price": 34900,
+          "added": "2026-12-04",
+          "image": "https://image6.coupangcdn.com/image/rs_quotation_api/t2kjsgno/2761e609ee154b82a7df891b7773f999.jpg"
+        },
+        {
+          "title": "4면 타이머 위마망 접이식 발난로 사무실 히팅패드 가정용 온열기 전기 발 히터",
+          "url": "https://link.coupang.com/a/jbXUXNuIWO",
+          "category": "winter",
+          "price": 39000,
+          "added": "2026-12-04",
+          "image": "https://img2c.coupangcdn.com/image/vendor_inventory/aed3/1e8935930adcdeaa0e0a2094d3b9d79847c91060116025614dfb13537534.jpg"
+        }
+      ]
+    },
+    {
       "slug": "kitchen-5",
       "space": "kitchen",
       "title": "주방 싱크대·냉장고 죽은 공간 기발템 BEST 5",
