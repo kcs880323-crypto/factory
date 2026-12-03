@@ -42,6 +42,9 @@
   /* 대가성 문구: 공정위 지침 — 페이지 첫 부분, 본문과 구분되는 상자 */
   .disclosure { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
   .disclosure p { margin: 10px 0 0; background: var(--band-bg); color: var(--band-fg); font-size: 13.5px; line-height: 1.5; border-radius: 12px; padding: 10px 14px; }
+  .pack-notice { background: var(--band-bg); color: var(--band-fg); border-radius: 12px; padding: 8px 14px; margin: 4px 0 12px; font-size: 13px; line-height: 1.5; }
+  .pack-notice p { margin: 4px 0; }
+  .pack-note { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
   .disclosure b { background: var(--sun); color: #1F2A5A; font-weight: 600; font-size: 12px; border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
 
   .profile { text-align: center; padding: 26px 0 10px; }
@@ -128,7 +131,10 @@
   (function () {
     var PARTNER_HOSTS = ['link.coupang.com', 'coupa.ng', 'naver.me'];
     var $ = function (id) { return document.getElementById(id); };
-    var state = { items: [], q: '', open: {} };
+    var state = { items: [], q: '', open: {}, pack: null };
+    // 🏆 공간별 BEST5 묶음(?pack=<slug>) — 자비스가 products.json의 packs 칸에 올린다. 대가성·AI 고지를 묶음 위에 함께 보인다(2026-12-03).
+    var PACK_DISC = '쿠팡 파트너스 및 네이버 브랜드 커넥트 활동의 일환으로 일정액의 수수료를 제공받습니다.';
+    var PACK_AI = '영상 내 일부 동작 시연은 AI로 제작되었으며, 제품 정보는 공식 상품 기준입니다.';
 
     function isPartnerLink(u) {
       try { var url = new URL(u); return url.protocol === 'https:' && PARTNER_HOSTS.indexOf(url.hostname) !== -1; } catch (e) { return false; }
@@ -160,7 +166,27 @@
       return a;
     }
 
+    function renderPack(pk) {
+      var box = $('groups'); box.textContent = '';
+      var g = el('section', 'group'), h = el('div', 'ghead');
+      h.appendChild(el('h2', null, pk.title));
+      var all = el('button', null, '전체 추천템 보기'); all.type = 'button';
+      all.onclick = function () { state.pack = null; try { history.replaceState(null, '', location.pathname); } catch (e) {} render(); };
+      h.appendChild(all); g.appendChild(h);
+      var nb = el('div', 'pack-notice');
+      nb.appendChild(el('p', null, '[광고] ' + (pk.disclosure || PACK_DISC)));
+      nb.appendChild(el('p', null, '※ ' + (pk.ai_notice || PACK_AI)));
+      g.appendChild(nb);
+      if (pk.note) g.appendChild(el('p', 'pack-note', pk.note));
+      var grid = el('div', 'results');
+      (pk.items || []).filter(function (p) { return p && p.title && isPartnerLink(p.url); }).slice(0, 5)
+        .forEach(function (p, i) { grid.appendChild(card(Object.assign({}, p, { no: i + 1 }))); });
+      g.appendChild(grid); box.appendChild(g);
+      $('empty').hidden = true;
+    }
+
     function render() {
+      if (state.pack) { renderPack(state.pack); return; }
       var box = $('groups'); box.textContent = '';
       var q = state.q.trim().replace(/번$/, '');
       if (q) {
@@ -202,7 +228,7 @@
       });
     }
 
-    $('search').addEventListener('submit', function (e) { e.preventDefault(); state.q = $('q').value; render(); });
+    $('search').addEventListener('submit', function (e) { e.preventDefault(); state.pack = null; state.q = $('q').value; render(); });
     $('q').addEventListener('input', function () { if (!$('q').value) { state.q = ''; render(); } });
 
     fetch('products.json', { cache: 'no-store' })
@@ -220,6 +246,8 @@
         $('site-meta').textContent = items.length ? '추천템 ' + items.length + '개' + (last ? ' · ' + last.replace(/-/g, '.') + ' 업데이트' : '') : '추천 목록을 준비하고 있어요';
         var m = /^#(\d+)$/.exec(location.hash || '');
         if (m) { state.q = m[1]; $('q').value = m[1]; }
+        var pm = /[?&]pack=([a-z0-9][a-z0-9-]{1,39})(?:&|$)/.exec(location.search || '');
+        if (pm) { state.pack = (data.packs || []).filter(function (x) { return x && x.slug === pm[1] && Array.isArray(x.items); })[0] || null; }
         render();
       })
       .catch(function () {
