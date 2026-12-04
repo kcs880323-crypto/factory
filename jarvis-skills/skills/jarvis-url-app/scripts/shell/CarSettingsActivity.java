@@ -1,0 +1,177 @@
+package app.jarvis.urlapp;
+
+// 차량 블루투스 · 운전 모드 설정 (앱 아이콘을 길게 누르면 나오는 바로가기 '차량 블루투스'). 홈 화면 위에 작은 창으로 뜬다.
+//   · 자동 전환 켜기/끄기
+//   · 지금 연결된 블루투스와 '차로 인식' 여부
+//   · '근처 기기' 권한 (안드로이드 12+ — 없으면 기기 목록·이름을 못 볼 수 있어 한 번 허용받는다)
+//   · 짝지은 기기 중 '차로 쓰기' 고르기 (이름이 패턴에 맞는 기기는 자동)
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.List;
+import java.util.Set;
+
+public class CarSettingsActivity extends Activity {
+    private static final int BLUE = Color.rgb(59, 111, 217), INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139);
+    private static final int REQ = 51;
+    private LinearLayout panel;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        getWindow().setDimAmount(0.55f);
+        FrameLayout root = new FrameLayout(this);
+        root.setOnClickListener(v -> finish());
+        ScrollView scroll = new ScrollView(this);
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(20), dp(22), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(24));
+        scroll.setBackground(bg);
+        scroll.setClickable(true);
+        scroll.addView(panel);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        lp.setMargins(dp(20), dp(40), dp(20), dp(40));
+        root.addView(scroll, lp);
+        setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        render(); // 권한 화면에서 돌아왔을 때도
+    }
+
+    private void render() {
+        panel.removeAllViews();
+        TextView title = text(20, INK, true);
+        title.setText("차량 블루투스 · 운전 모드");
+        if (!CarBt.built(this)) {
+            text(14, GRAY, false).setText("이 앱에는 차량 블루투스 기능이 없어요.");
+            button("닫기", false).setOnClickListener(v -> finish());
+            return;
+        }
+        boolean on = CarBt.prefs(this).getBoolean("auto", true);
+        TextView info = text(14, GRAY, false);
+        info.setPadding(0, dp(8), 0, dp(4));
+        info.setText("차 블루투스에 연결되면 앱이 운전 모드를 켜고, 끊어지면 다시 꺼요 (앱을 열어 둘 때·열 때).");
+        Button toggle = button(on ? "자동 전환: 켜짐" : "자동 전환: 꺼짐", on);
+        toggle.setOnClickListener(v -> {
+            CarBt.prefs(this).edit().putBoolean("auto", !on).apply();
+            render();
+        });
+        TextView state = text(15, INK, true);
+        state.setPadding(0, dp(14), 0, dp(2));
+        state.setText("지금 연결된 블루투스: 확인 중…");
+        CarBt.connected(this, (names, addrs) -> {
+            if (isFinishing()) return;
+            boolean car = CarBt.isCar(names, addrs, CarBt.pattern(this), CarBt.chosen(this));
+            state.setText(names.isEmpty() ? "지금 연결된 블루투스: 없음"
+                    : "지금 연결: " + android.text.TextUtils.join(", ", names) + (car ? "  → 차로 인식 🚗" : "  → 차 아님"));
+        });
+        if (!CarBt.permitted(this)) {
+            TextView need = text(14, GRAY, false);
+            need.setPadding(0, dp(10), 0, 0);
+            need.setText("블루투스 기기 이름·목록을 보려면 '근처 기기' 권한이 필요해요. 없어도 소리가 차로 나가면 대부분 알아봐요.");
+            button("근처 기기 권한 허용", true).setOnClickListener(v -> askPermission());
+        } else {
+            TextView head = text(15, INK, true);
+            head.setPadding(0, dp(16), 0, dp(4));
+            head.setText("차로 쓸 기기");
+            List<String[]> devices = CarBt.bonded(this);
+            Set<String> chosen = CarBt.chosen(this);
+            String pattern = CarBt.pattern(this);
+            if (devices.isEmpty()) text(14, GRAY, false).setText("짝지은 블루투스 기기가 없어요 (블루투스가 꺼져 있을 수도).");
+            for (String[] d : devices) {
+                CheckBox c = new CheckBox(this);
+                boolean auto = CarBt.matches(d[0], pattern);
+                c.setText(d[0] + (auto ? "  · 이름으로 자동" : ""));
+                c.setTextSize(15);
+                c.setTextColor(INK);
+                c.setChecked(auto || chosen.contains(d[1].toUpperCase(java.util.Locale.ROOT)));
+                c.setEnabled(!auto);
+                c.setOnCheckedChangeListener((x, checked) -> CarBt.setChosen(this, d[1], checked));
+                panel.addView(c);
+            }
+        }
+        TextView note = text(12, GRAY, false);
+        note.setPadding(0, dp(12), 0, 0);
+        note.setText("이름에 " + android.text.TextUtils.join(" · ", CarBt.tokens(CarBt.pattern(this))) + " 가 들어가면 자동으로 차로 봐요.");
+        button("닫기", false).setOnClickListener(v -> finish());
+    }
+
+    private void askPermission() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        boolean askedBefore = CarBt.prefs(this).getBoolean("asked", false);
+        if (askedBefore && !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)) {
+            // 두 번 거절 등으로 더 묻지 못함 → 앱 설정 화면 (권한 → 근처 기기)
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            } catch (RuntimeException ignored) {
+                // 설정을 열 수 없음
+            }
+            return;
+        }
+        CarBt.prefs(this).edit().putBoolean("asked", true).apply();
+        requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT}, REQ);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ) render();
+    }
+
+    private TextView text(int sp, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setTextSize(sp);
+        v.setTextColor(color);
+        v.setLineSpacing(dp(2), 1f);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        panel.addView(v);
+        return v;
+    }
+
+    private Button button(String title, boolean primary) {
+        Button v = new Button(this);
+        v.setAllCaps(false);
+        v.setText(title);
+        v.setTextSize(15);
+        v.setTextColor(primary ? Color.WHITE : BLUE);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(24));
+        g.setColor(primary ? BLUE : Color.TRANSPARENT);
+        if (!primary) g.setStroke(dp(1), Color.rgb(203, 213, 225));
+        v.setBackground(g);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        p.topMargin = dp(10);
+        panel.addView(v, p);
+        return v;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}
