@@ -2992,12 +2992,13 @@ def cmd_build(args):
         say("  앱 알림: 있음 (사이트의 /urlapp-notify.json 을 15분마다, 웹 알림 → 폰 알림. 안드로이드 13+ 은 처음 열 때 권한을 묻는다)")
     if car_bt:
         say(f"  차량 블루투스 → 운전 모드: 있음 (이름 패턴 '{car_bt}' 또는 설정 창에서 고른 기기에 연결되면 사이트의 "
-            "window.setCarMode(true, false), 끊어지면 false — 앱을 열어 둘 때·열 때. 바로가기 '차량 블루투스', "
+            "window.setCarMode(true, false), 끊어지면 false — 앱을 열어 둘 때·열 때. 바로가기 "
+            + ("'블루투스'" if bt_mic else "'차량 블루투스'") + ", "
             "안드로이드 12+ 는 '근처 기기' 권한을 처음 한 번 묻는다)")
     if bt_mic:
         say("  이어폰 통화 마이크: 있음 (블루투스 이어폰·차 핸즈프리가 연결돼 있으면 대화 창·사이트의 한 마디 듣기를 그 마이크로 — "
             "듣는 동안만 통화 길(SCO), 끝나면 음악 길로. 사이트는 window.urlappBluetoothMic(true|false) 로 직접 잡고 놓을 수 있다. "
-            "설정 창에서 끌 수 있음)")
+            "바로가기 " + ("'블루투스'" if car_bt else "'이어폰 마이크'") + " 설정 창에서 끌 수 있음)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
