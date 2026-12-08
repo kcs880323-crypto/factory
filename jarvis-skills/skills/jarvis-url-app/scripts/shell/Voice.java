@@ -4,9 +4,12 @@ package app.jarvis.urlapp;
 // 앱의 웹 화면(WebView)에는 웹 음성 기능(SpeechRecognition·speechSynthesis)이 없거나 동작하지 않아서, 폰의 것을 대신 쓴다.
 // 결과는 {"type": "start|speechstart|speechend|result|error|end|tts-start|tts-end|tts-error", …} 모양으로 알린다.
 // 메인 스레드에서만 부른다. 마이크 권한(RECORD_AUDIO)은 MainActivity 가 먼저 받는다.
+// 이어폰 통화 마이크(--bt-mic, BtMic): listen(…, bt=true) 이면 블루투스 이어폰을 통화용으로 바꾸고(최대 1.5초 기다림) 듣는다 —
+// 끝나면 잠깐(2.5초) 뒤 음악 길로 되돌린다. 이어폰 마이크로 듣는 동안의 읽어 주기는 통화 소리(USAGE_VOICE_COMMUNICATION)로 이어폰에.
 
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -32,6 +35,11 @@ final class Voice {
 
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
+    static final long BT_LINGER_MS = 2500; // 듣기가 끝난 뒤 이어폰 마이크를 놓기까지 (곧 다시 들으면 끊지 않게)
+    private final String btOwner = "voice" + System.identityHashCode(this) + ":";
+    private boolean btListen;   // 이번 듣기가 이어폰 마이크를 잡았는지
+    private boolean waitingBt;  // 이어폰 마이크가 붙기를 기다리는 중 (아직 음성 인식을 안 켬)
+    private int ttsRoute;       // 0 손대지 않음, 1 통화 소리(이어폰 마이크 중), 2 다시 보통 소리
 
     /** 듣는 동안의 소리 크기(dB) — 대화 창의 구슬이 목소리에 맞춰 움직이게. 사이트 쪽(speech.js)으로는 보내지 않는다. */
     interface Level {
@@ -69,13 +77,18 @@ final class Voice {
     }
 
     boolean listening() {
-        return sr != null;
+        return sr != null || waitingBt;
     }
 
     // ---------- 듣기 ----------
 
     /** lang: "ko-KR" 처럼 (비면 폰의 언어). partial: 말하는 중간 결과도 알린다. */
     void listen(String lang, boolean partial, Events ev) {
+        listen(lang, partial, false, ev);
+    }
+
+    /** bt: 블루투스 이어폰이 있으면 그 마이크로 (--bt-mic 앱만 — 아니면 폰 마이크). "start" 알림의 mic 가 bluetooth|phone. */
+    void listen(String lang, boolean partial, boolean bt, Events ev) {
         cancelListening(true);
         if (!canListen()) {
             emit(ev, ev("error").put2("error", "service-not-allowed")
@@ -86,11 +99,26 @@ final class Voice {
         final Object me = new Object();
         session = me;
         srEvents = ev;
+        BtMic m = BtMic.get(ctx);
+        if (bt && m.enabled()) {
+            btListen = true;
+            waitingBt = true;
+            m.acquire(btOwner + "listen", onBt -> {
+                if (session != me || !waitingBt) return; // 기다리는 사이 그만둠
+                waitingBt = false;
+                startRecognizer(me, lang, partial, onBt, ev);
+            });
+            return;
+        }
+        startRecognizer(me, lang, partial, m.on(), ev);
+    }
+
+    private void startRecognizer(Object me, String lang, boolean partial, boolean onBt, Events ev) {
         try {
             sr = SpeechRecognizer.createSpeechRecognizer(ctx);
         } catch (RuntimeException e) {
             sr = null;
-            session = null;
+            finishSession(); // 잡았던 이어폰 마이크도 놓는다
             emit(ev, ev("error").put2("error", "service-not-allowed"));
             emit(ev, ev("end"));
             return;
@@ -102,7 +130,7 @@ final class Voice {
 
             @Override
             public void onReadyForSpeech(Bundle b) {
-                if (mine()) emit(ev, ev("start"));
+                if (mine()) emit(ev, ev("start").put2("mic", onBt ? "bluetooth" : "phone"));
             }
 
             @Override
@@ -160,15 +188,16 @@ final class Voice {
         sr.startListening(i);
     }
 
-    /** 말을 다 했다고 보고 결과를 받는다 (결과 뒤에 end). */
+    /** 말을 다 했다고 보고 결과를 받는다 (결과 뒤에 end). 이어폰 마이크를 기다리는 중이면 들은 것 없이 끝. */
     void stopListening() {
         if (sr != null) sr.stopListening();
+        else if (waitingBt) cancelListening(true);
     }
 
     /** 듣기를 그만둔다. notify 면 듣던 쪽에 end 를 알린다. */
     void cancelListening(boolean notify) {
         Events ev = srEvents;
-        boolean was = sr != null;
+        boolean was = sr != null || waitingBt;
         finishSession();
         if (notify && was && ev != null) emit(ev, ev("end"));
     }
@@ -176,6 +205,11 @@ final class Voice {
     private void finishSession() {
         session = null;
         srEvents = null;
+        waitingBt = false;
+        if (btListen) {
+            btListen = false;
+            BtMic.get(ctx).release(btOwner + "listen", BT_LINGER_MS);
+        }
         if (sr != null) {
             try {
                 sr.cancel();
@@ -222,6 +256,42 @@ final class Voice {
                 return "language-not-supported";
             default: // ERROR_CLIENT, ERROR_RECOGNIZER_BUSY …
                 return "aborted";
+        }
+    }
+
+    // ---------- 이어폰 마이크 (--bt-mic) ----------
+
+    /** 연속 대화 내내 이어폰 마이크를 잡아 둔다 (듣기·생각·말하기 사이에 끊었다 붙였다 하지 않게). false 면 바로 놓는다. */
+    void btHold(boolean on) {
+        BtMic m = BtMic.get(ctx);
+        if (on) {
+            if (m.enabled() && !m.holding(btOwner + "hold")) m.acquire(btOwner + "hold", null);
+        } else {
+            m.release(btOwner + "hold", 0);
+        }
+    }
+
+    /** 이 음성(Voice)이 잡은 이어폰 마이크를 모두 바로 놓는다 (화면이 뒤로 갈 때). */
+    void btRelease() {
+        BtMic.get(ctx).releaseOwner(btOwner);
+    }
+
+    /** 이어폰 마이크로 듣는 중이면 읽어 주기도 통화 소리로 (이어폰에서 전화처럼), 아니면 보통 소리로 되돌린다. */
+    private void routeTts() {
+        if (tts == null) return;
+        boolean comm = BtMic.get(ctx).on();
+        try {
+            if (comm && ttsRoute != 1) {
+                tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                ttsRoute = 1;
+            } else if (!comm && ttsRoute == 1) {
+                tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                ttsRoute = 2;
+            }
+        } catch (RuntimeException ignored) {
+            // 소리 설정을 못 바꿈 — 그대로 읽는다
         }
     }
 
@@ -293,6 +363,7 @@ final class Voice {
         int max = TextToSpeech.getMaxSpeechInputLength();
         if (say.length() > max) say = say.substring(0, max);
         ttsEvents.put(id, ev);
+        routeTts();
         if (tts.speak(say, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) {
             ttsFinished(id, "synthesis-failed");
         }
@@ -325,6 +396,7 @@ final class Voice {
     void destroy() {
         cancelListening(false);
         stopSpeaking();
+        btRelease();
         if (tts != null) {
             try {
                 tts.shutdown();
@@ -333,6 +405,7 @@ final class Voice {
             }
             tts = null;
             ttsState = 0;
+            ttsRoute = 0;
         }
     }
 

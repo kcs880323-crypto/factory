@@ -125,6 +125,9 @@ public class MainActivity extends Activity {
     private boolean micPending; // 마이크 단추로 열렸다: 페이지가 뜨면 음성 대화를 시작한다
     private boolean micAsking;
     private boolean resumed;    // 앱이 앞에 보이는 중 (사이트의 듣기는 이때만)
+    // 이어폰 통화 마이크 (--bt-mic): 사이트가 urlappBluetoothMic(true) 로 잡아 둔 것 (서버 녹음·연속 대화용). 앱이 뒤로 가면 놓는다
+    private static final String BT_SITE = "site";
+    private BtMic.Listener btListener;
     private final ArrayList<Runnable[]> micWaiters = new ArrayList<>(); // {허락되면, 거절되면}
 
     // 알림 (--notify 로 만든 앱만): 웹 알림(Notification)을 폰 알림으로 (assets/urlapp-notify.js), 15분마다 사이트 알림 확인(NotifyJob)
@@ -404,6 +407,10 @@ public class MainActivity extends Activity {
         if (downloadJs != null || widgetJs != null) web.addJavascriptInterface(new Bridge(), "UrlAppBridge");
         speechJs = readAssetOrNull("urlapp-speech.js");
         if (speechJs != null) web.addJavascriptInterface(new SpeechBridge(), "UrlAppSpeech");
+        if (speechJs != null && BtMic.built(this)) { // 이어폰 마이크가 붙거나 끊기면 사이트에 알린다 (urlappbluetoothmic 이벤트)
+            btListener = m -> sendBtMic("", m);
+            BtMic.get(this).addListener(btListener);
+        }
         notifyJs = readAssetOrNull("urlapp-notify.js");
         if (notifyJs != null) web.addJavascriptInterface(new NotifyBridge(), "UrlAppNotify");
         if (AlarmSync.enabled(this)) web.addJavascriptInterface(new AlarmBridge(), "UrlAppAlarms");
@@ -1112,8 +1119,10 @@ public class MainActivity extends Activity {
 
     /** 음성 도우미(speech.js)만 부르는 통로. 모든 호출에 토큰이 맞아야 한다. */
     private final class SpeechBridge {
+        /** continuous: 사이트가 늘 켜 두는 듣기(호출어·말 끊기)면 true — 이어폰을 통화용으로 바꾸지 않는다 (음악 음질이 계속 떨어지지 않게).
+         *  한 마디씩 듣는 대화(continuous=false)만 이어폰 마이크로 (--bt-mic 앱, 이어폰이 있을 때). 이미 붙어 있으면 둘 다 이어폰으로 듣는다. */
         @JavascriptInterface
-        public void listen(String token, String lang, boolean partial) {
+        public void listen(String token, String lang, boolean partial, boolean continuous) {
             if (!dlToken.equals(token)) return;
             runOnUiThread(() -> {
                 // 앱이 뒤에 있거나 음성 대화(VoiceChat)·위젯 대화 창이 마이크를 쓰는 동안은 사이트의 듣기(호출어 등)를 받지 않는다
@@ -1123,7 +1132,7 @@ public class MainActivity extends Activity {
                     sendSpeech(Voice.ev("end"));
                     return;
                 }
-                withMic(() -> voice().listen(lang, partial, MainActivity.this::sendSpeech), () -> {
+                withMic(() -> voice().listen(lang, partial, !continuous, MainActivity.this::sendSpeech), () -> {
                     sendSpeech(Voice.ev("error").put2("error", "not-allowed"));
                     sendSpeech(Voice.ev("end"));
                 });
@@ -1158,6 +1167,56 @@ public class MainActivity extends Activity {
                 if (chat != null) chat.answer(id, text == null ? "" : text, ok);
             });
         }
+
+        /** 이 앱에 이어폰 통화 마이크 기능이 있는지 (speech.js 가 window.urlappBluetoothMic 을 만들지 정한다). */
+        @JavascriptInterface
+        public boolean btMicBuilt(String token) {
+            return dlToken.equals(token) && BtMic.built(getApplicationContext());
+        }
+
+        /** window.urlappBluetoothMic(true|false|없음): mode = on | off | state. 결과는 {type:"bt-mic", id, …} 로 돌려준다. */
+        @JavascriptInterface
+        public void btMic(String token, String id, String mode) {
+            if (!dlToken.equals(token) || id == null || id.length() > 20) return;
+            runOnUiThread(() -> siteBtMic(id, mode == null ? "" : mode));
+        }
+    }
+
+    /** 사이트가 이어폰 마이크를 잡거나 놓는다 (서버 녹음 getUserMedia·연속 대화 전에). 앱이 앞에 있을 때만 잡는다. */
+    private void siteBtMic(String id, String mode) {
+        BtMic m = BtMic.get(this);
+        if ("on".equals(mode)) {
+            if (!resumed) {
+                sendBtMic(id, m, "background");
+                return;
+            }
+            m.acquire(BT_SITE, bt -> sendBtMic(id, BtMic.get(this)));
+        } else if ("off".equals(mode)) {
+            m.release(BT_SITE, 0);
+            sendBtMic(id, m);
+        } else {
+            sendBtMic(id, m);
+        }
+    }
+
+    private void sendBtMic(String id, BtMic m) {
+        sendBtMic(id, m, null);
+    }
+
+    private void sendBtMic(String id, BtMic m, String reason) {
+        JSONObject st = m.state();
+        try {
+            st.put("type", "bt-mic");
+            st.put("id", id == null ? "" : id);
+            st.put("held", m.holding(BT_SITE));
+            if (reason != null) {
+                st.put("reason", reason);
+                st.put("message", BtMic.reasonText(reason));
+            }
+        } catch (Exception ignored) {
+            // 값은 우리가 만든 것뿐
+        }
+        sendSpeech(st);
     }
 
     private static final Pattern DISPOSITION_NAME = Pattern.compile(
@@ -1648,6 +1707,11 @@ public class MainActivity extends Activity {
         if (voice != null) {
             voice.cancelListening(true);
             voice.stopSpeaking();
+            voice.btRelease(); // 이어폰을 바로 음악 길(A2DP)로 (듣기 끝 뒤 기다림 없이)
+        }
+        if (btListener != null && BtMic.get(this).holding(BT_SITE)) {
+            BtMic.get(this).release(BT_SITE, 0);
+            sendBtMic("", BtMic.get(this), "background");
         }
         super.onStop();
     }
@@ -1655,6 +1719,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (voice != null) voice.destroy();
+        if (btListener != null) {
+            BtMic.get(this).removeListener(btListener);
+            BtMic.get(this).release(BT_SITE, 0);
+            btListener = null;
+        }
         if (fileCallback != null) {
             fileCallback.onReceiveValue(null);
             fileCallback = null;

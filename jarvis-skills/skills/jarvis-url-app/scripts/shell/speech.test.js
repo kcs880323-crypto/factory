@@ -58,7 +58,8 @@ function check(label, cond, detail) {
       window.__calls.push({ name, args: args.slice(1), tokenOk: args[0] === tok });
     };
     window.UrlAppSpeech = { listen: rec("listen"), stop: rec("stop"), abort: rec("abort"), speak: rec("speak"),
-      cancelSpeak: rec("cancelSpeak"), answer: rec("answer"), answer2: rec("answer2") };
+      cancelSpeak: rec("cancelSpeak"), answer: rec("answer"), answer2: rec("answer2"), btMic: rec("btMic"),
+      btMicBuilt: (t) => t === tok }; // 이어폰 마이크(--bt-mic) 가 있는 앱
   }, TOKEN);
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify("other"))); // 두 번 넣어도 한 번만
@@ -90,8 +91,9 @@ function check(label, cond, detail) {
     ev({ type: "end" });
     return { log, calls: window.__calls, threw };
   });
-  check("듣기: 토큰과 페이지 언어로 폰에 요청, 중간 결과 요청", one.calls.length === 1 && one.calls[0].name === "listen"
-    && one.calls[0].tokenOk && one.calls[0].args[0] === "ko-KR" && one.calls[0].args[1] === true, one.calls);
+  check("듣기: 토큰과 페이지 언어로 폰에 요청, 중간 결과 요청, 한 마디 듣기(continuous=false — 이어폰 마이크 대상)",
+    one.calls.length === 1 && one.calls[0].name === "listen"
+    && one.calls[0].tokenOk && one.calls[0].args[0] === "ko-KR" && one.calls[0].args[1] === true && one.calls[0].args[2] === false, one.calls);
   check("듣기: 이미 듣는 중에 start 는 InvalidStateError", one.threw === "InvalidStateError", one.threw);
   check("듣기: start → 중간 결과 → 같은 자리에 최종 결과 → end", JSON.stringify(one.log) === JSON.stringify([
     "start", ["result", 0, 1, "오늘", false], "listener", ["result", 0, 1, "오늘 일정 알려줘", true], "listener", "end"]), one.log);
@@ -129,10 +131,76 @@ function check(label, cond, detail) {
     ev({ type: "result", final: true, alts: [{ t: "둘" }] });
     r.stop();
     ev({ type: "end" });
-    return { log, calls: window.__calls.map((c) => c.name) };
+    return { log, calls: window.__calls.map((c) => c.name), cont: window.__calls.filter((c) => c.name === "listen").map((c) => c.args[2]) };
   });
   check("continuous: 문장마다 다시 듣고 결과가 쌓임, stop 하면 end", JSON.stringify(cont.log) === JSON.stringify(["1:하나", "2:둘", "end"])
     && JSON.stringify(cont.calls) === JSON.stringify(["listen", "listen", "listen", "stop"]), cont);
+  check("continuous: 처음·다시 듣기 모두 continuous=true 로 (호출어처럼 늘 켜 두는 듣기는 이어폰을 통화용으로 안 바꿈)",
+    JSON.stringify(cont.cont) === JSON.stringify([true, true, true]), cont.cont);
+
+  // 이어폰 통화 마이크 (--bt-mic): window.urlappBluetoothMic
+  const bt = await page.evaluate(async () => {
+    window.__calls.length = 0;
+    const out = { kind: typeof window.urlappBluetoothMic };
+    const ev = window.__urlappSpeechEvent;
+    const p1 = window.urlappBluetoothMic(true);
+    const c1 = window.__calls[0];
+    ev({ type: "bt-mic", id: c1.args[0], on: true, starting: false, device: "Galaxy Buds2 Pro", reason: "", message: "",
+      enabled: true, built: true, held: true });
+    out.on = await p1;
+    const p2 = window.urlappBluetoothMic(false);
+    const c2 = window.__calls[1];
+    ev({ type: "bt-mic", id: c2.args[0], on: false, device: "", reason: "", enabled: true, held: false });
+    out.off = await p2;
+    const p3 = window.urlappBluetoothMic();
+    const c3 = window.__calls[2];
+    ev({ type: "bt-mic", id: c3.args[0], on: false, reason: "none", message: "통화용으로 쓸 블루투스 이어폰이 연결돼 있지 않아요", enabled: true });
+    out.state = await p3;
+    out.modes = window.__calls.map((c) => [c.name, c.tokenOk, c.args[1]]);
+    out.ids = [c1.args[0], c2.args[0], c3.args[0]];
+    // 앱이 먼저 알리는 변화 (끊김·뒤로 감) → window 이벤트
+    out.events = [];
+    window.addEventListener("urlappbluetoothmic", (e) => out.events.push(e.detail));
+    ev({ type: "bt-mic", id: "", on: false, reason: "background", message: "앱이 뒤에 있어 이어폰 마이크를 놓았어요", enabled: true });
+    ev({ type: "bt-mic", id: "b999", on: true, device: "x" }); // 모르는 id 도 이벤트로 (기다리던 것 없음)
+    // 듣기 시작 알림의 mic → recognition.urlappMic
+    const r = new SpeechRecognition();
+    r.start();
+    ev({ type: "start", mic: "bluetooth" });
+    out.mic = r.urlappMic;
+    r.abort();
+    ev({ type: "end" });
+    return out;
+  });
+  check("이어폰 마이크: urlappBluetoothMic 이 있고 true/false/없음 → 토큰과 on/off/state 로 앱에 요청, 요청마다 다른 id",
+    bt.kind === "function" && JSON.stringify(bt.modes) === JSON.stringify([["btMic", true, "on"], ["btMic", true, "off"], ["btMic", true, "state"]])
+    && new Set(bt.ids).size === 3, bt);
+  check("이어폰 마이크: 앱 답이 Promise 로 (on·device·held, 꺼짐, 이유·문구)",
+    bt.on.on === true && bt.on.device === "Galaxy Buds2 Pro" && bt.on.held === true && bt.on.enabled === true
+    && bt.off.on === false && bt.off.held === false
+    && bt.state.on === false && bt.state.reason === "none" && /이어폰/.test(bt.state.message), bt);
+  check("이어폰 마이크: 앱이 먼저 알린 변화는 window 의 urlappbluetoothmic 이벤트, 시작 알림의 mic 는 recognition.urlappMic",
+    bt.events.length === 2 && bt.events[0].reason === "background" && bt.events[1].on === true && bt.mic === "bluetooth", bt);
+
+  // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
+  const nob = await browser.newPage();
+  await nob.setContent("<!doctype html><html lang='ko-KR'><body>x</body></html>");
+  const noKinds = [];
+  for (const bridge of [{ btMic: () => {}, btMicBuilt: () => false }, {}]) {
+    await nob.evaluate((b) => {
+      delete window.__urlappSpeech; delete window.urlappBluetoothMic;
+      window.UrlAppSpeech = Object.assign({ listen() {}, stop() {}, abort() {}, speak() {}, cancelSpeak() {} },
+        b.btMic ? { btMic() {}, btMicBuilt() { return false; } } : {});
+    }, { btMic: !!bridge.btMic });
+    await nob.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
+    noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic));
+  }
+  await nob.close();
+  check("이어폰 마이크: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic 이 없음", JSON.stringify(noKinds) === JSON.stringify(["undefined", "undefined"]), noKinds);
+  const sig = /@JavascriptInterface\s+public void listen\(String token, String lang, boolean partial, boolean continuous\)/.test(MAIN)
+    && /voice\(\)\.listen\(lang, partial, !continuous,/.test(MAIN)
+    && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN);
+  check("앱 쪽(MainActivity) 통로가 같은 모양: listen(토큰, 언어, 중간 결과, continuous) — 한 마디 듣기만 이어폰, btMic·btMicBuilt", sig, "");
 
   // 읽어 주기
   const tts = await page.evaluate(() => {

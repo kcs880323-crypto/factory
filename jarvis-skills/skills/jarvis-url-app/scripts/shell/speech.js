@@ -4,6 +4,10 @@
 // 앱과의 통신(window.UrlAppSpeech)은 실행할 때마다 새로 만드는 토큰이 있어야 한다.
 // 사이트는 음성 기능을 쓸 때(누를 때) window.SpeechRecognition || window.webkitSpeechRecognition 을 확인해야 한다
 // (페이지를 처음 읽을 때 한 번만 확인하면, 이 도우미가 들어가기 전이라 '지원 안 함'으로 볼 수 있다).
+// 이어폰 통화 마이크(--bt-mic 앱): continuous=false 인 듣기(대화 한 마디)는 블루투스 이어폰이 있으면 그 마이크로 듣는다
+// (continuous=true — 호출어처럼 늘 켜 두는 듣기 — 는 이어폰을 통화용으로 바꾸지 않는다). 사이트가 직접 잡고 놓으려면
+// window.urlappBluetoothMic(true|false) → Promise<{on, starting, device, reason, message, enabled, held}> (인자 없이 부르면 지금 상태),
+// 붙거나 끊기면 window 에 "urlappbluetoothmic" 이벤트(detail = 같은 모양). 서버 녹음(getUserMedia) 전에 await 하고, 끝나면 false.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -68,7 +72,7 @@
       this._interim = false; // 마지막 자리가 아직 중간 결과인지
       this._quiet = 0;       // continuous 에서 말이 없어 다시 들은 횟수
       this._error = null;
-      B.listen(token, this.lang || pageLang(), !!this.interimResults);
+      B.listen(token, this.lang || pageLang(), !!this.interimResults, !!this.continuous);
     }
     stop() {
       if (!this._on) return;
@@ -87,6 +91,7 @@
     if (!r) return;
     switch (ev.type) {
       case "start":
+        if (ev.mic) r.urlappMic = ev.mic; // "bluetooth" | "phone" (이번에 들은 마이크)
         if (!r._started) { r._started = true; fire(r, "start"); fire(r, "audiostart"); }
         break;
       case "speechstart":
@@ -125,7 +130,7 @@
           if (r._error === "no-speech") r._quiet++;
           r._error = null;
           r._interim = false;
-          B.listen(token, r.lang || pageLang(), !!r.interimResults);
+          B.listen(token, r.lang || pageLang(), !!r.interimResults, !!r.continuous);
           return;
         }
         r._on = false;
@@ -204,10 +209,43 @@
     else fire(u, "end", base);
   }
 
+  // ---------- 이어폰 통화 마이크 (--bt-mic) ----------
+  var btWait = {};
+  var btSeq = 0;
+  function btState(ev) {
+    return { on: !!ev.on, starting: !!ev.starting, device: String(ev.device || ""), reason: String(ev.reason || ""),
+      message: String(ev.message || ""), enabled: !!ev.enabled, held: !!ev.held };
+  }
+  function onBtMic(ev) {
+    var st = btState(ev);
+    var done = ev.id && btWait[ev.id];
+    if (done) { delete btWait[ev.id]; done(st); return; }
+    try { window.dispatchEvent(new CustomEvent("urlappbluetoothmic", { detail: st })); } catch (e) { /* 옛 브라우저 */ }
+  }
+  var btBuilt = false;
+  try { btBuilt = typeof B.btMic === "function" && !!B.btMicBuilt(token); } catch (e) { btBuilt = false; }
+  if (btBuilt) {
+    define("urlappBluetoothMic", function (on) {
+      var id = "b" + (++btSeq);
+      var mode = on === undefined || on === null ? "state" : (on ? "on" : "off");
+      return new Promise(function (resolve) {
+        btWait[id] = resolve;
+        setTimeout(function () { // 앱이 답하지 않으면 (붙기를 1.5초까지 기다리므로 넉넉히)
+          if (btWait[id]) { delete btWait[id]; resolve({ on: false, starting: false, device: "", reason: "timeout", message: "", enabled: true, held: false }); }
+        }, 5000);
+        try { B.btMic(token, id, mode); } catch (e) {
+          delete btWait[id];
+          resolve({ on: false, starting: false, device: "", reason: "error", message: "", enabled: false, held: false });
+        }
+      });
+    });
+  }
+
   // 앱이 부른다 (안드로이드 쪽 결과)
   window.__urlappSpeechEvent = function (ev) {
     if (!ev || typeof ev.type !== "string") return;
-    if (ev.type.indexOf("tts-") === 0) onSynthesis(ev);
+    if (ev.type === "bt-mic") onBtMic(ev);
+    else if (ev.type.indexOf("tts-") === 0) onSynthesis(ev);
     else onRecognition(ev);
   };
 })("__URLAPP_TOKEN__");

@@ -5,6 +5,8 @@ package app.jarvis.urlapp;
 //   · 지금 연결된 블루투스와 '차로 인식' 여부
 //   · '근처 기기' 권한 (안드로이드 12+ — 없으면 기기 목록·이름을 못 볼 수 있어 한 번 허용받는다)
 //   · 짝지은 기기 중 '차로 쓰기' 고르기 (이름이 패턴에 맞는 기기는 자동)
+//   · 이어폰 통화 마이크(--bt-mic): 켜기/끄기, 지금 쓸 수 있는 블루투스 이어폰 (2026-12-09 — 이어폰·차와 안 맞으면 여기서 끈다)
+// 바로가기 이름: 둘 다 있으면 '블루투스', 차만 '차량 블루투스', 이어폰 마이크만 '이어폰 마이크'.
 
 import android.Manifest;
 import android.app.Activity;
@@ -66,12 +68,52 @@ public class CarSettingsActivity extends Activity {
 
     private void render() {
         panel.removeAllViews();
+        boolean car = CarBt.built(this), mic = BtMic.built(this);
         TextView title = text(20, INK, true);
-        title.setText("차량 블루투스 · 운전 모드");
-        if (!CarBt.built(this)) {
-            text(14, GRAY, false).setText("이 앱에는 차량 블루투스 기능이 없어요.");
+        title.setText(car && mic ? "블루투스 · 운전 모드 · 이어폰 마이크" : car ? "차량 블루투스 · 운전 모드" : "이어폰 통화 마이크");
+        if (!car && !mic) {
+            text(14, GRAY, false).setText("이 앱에는 블루투스 기능이 없어요.");
             button("닫기", false).setOnClickListener(v -> finish());
             return;
+        }
+        if (mic) renderMic(car);
+        if (car) renderCar();
+        button("닫기", false).setOnClickListener(v -> finish());
+    }
+
+    /** 이어폰 통화 마이크: 켜기/끄기, 쓸 수 있는 이어폰, 지금 쓰는 중인지. */
+    private void renderMic(boolean withCar) {
+        BtMic m = BtMic.get(this);
+        if (withCar) {
+            TextView head = text(16, INK, true);
+            head.setPadding(0, dp(12), 0, 0);
+            head.setText("🎧 이어폰 통화 마이크");
+        }
+        TextView info = text(14, GRAY, false);
+        info.setPadding(0, dp(6), 0, dp(4));
+        info.setText("블루투스 이어폰(버즈·에어팟 등)이나 차 핸즈프리를 연결해 두면, 자비스에게 말할 때 전화처럼 그 마이크로 들어요. "
+                + "듣는 동안은 통화 음질로 바뀌고, 끝나면 음악 음질로 돌아와요. 이어폰·차와 잘 안 맞으면 여기서 끄세요.");
+        boolean on = m.enabled();
+        Button toggle = button(on ? "이어폰 마이크: 켜짐" : "이어폰 마이크: 꺼짐 (폰 마이크로)", on);
+        toggle.setOnClickListener(v -> {
+            m.setEnabled(!on);
+            render();
+        });
+        TextView state = text(14, INK, false);
+        state.setPadding(0, dp(10), 0, dp(2));
+        java.util.List<String> avail = m.available();
+        String now = m.on() ? "지금 이어폰 마이크로 듣는 중: " + m.device()
+                : avail.isEmpty() ? "통화용으로 쓸 블루투스 이어폰: 없음 (연결하면 자동으로 써요)"
+                : "통화용으로 쓸 수 있는 이어폰: " + android.text.TextUtils.join(", ", avail);
+        String why = BtMic.reasonText(m.reason());
+        state.setText(now + (on && !m.on() && !why.isEmpty() && !"off".equals(m.reason()) ? "\n최근: " + why : ""));
+    }
+
+    private void renderCar() {
+        if (BtMic.built(this)) {
+            TextView head = text(16, INK, true);
+            head.setPadding(0, dp(18), 0, 0);
+            head.setText("🚗 차량 블루투스 · 운전 모드");
         }
         boolean on = CarBt.prefs(this).getBoolean("auto", true);
         TextView info = text(14, GRAY, false);
@@ -119,7 +161,6 @@ public class CarSettingsActivity extends Activity {
         TextView note = text(12, GRAY, false);
         note.setPadding(0, dp(12), 0, 0);
         note.setText("이름에 " + android.text.TextUtils.join(" · ", CarBt.tokens(CarBt.pattern(this))) + " 가 들어가면 자동으로 차로 봐요.");
-        button("닫기", false).setOnClickListener(v -> finish());
     }
 
     private void askPermission() {

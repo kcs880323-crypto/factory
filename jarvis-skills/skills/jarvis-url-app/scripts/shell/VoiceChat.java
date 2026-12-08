@@ -6,6 +6,8 @@ package app.jarvis.urlapp;
 // 말하는 중엔 숨 쉬듯), 지금 상태, 내가 한 말(큰 글씨), 답, 가운데 큰 마이크 단추, 오른쪽 위 닫기(✕).
 // 마이크 단추: 듣는 중이면 말 끝내기, 말하는 중이면 멈추고 듣기, 쉬는 중이면 다시 듣기.
 // (2026-11-20 고침: 예전엔 start() 가 상태를 '꺼짐'으로 둔 채 듣기를 불러 아무것도 듣지 않았고 '다시 듣기·끝내기'도 무시됐다.)
+// 이어폰 통화 마이크(--bt-mic): 대화하는 동안(듣기·생각·말하기) 블루투스 이어폰을 통화용으로 잡아 두어 전화처럼 이어폰으로 말하고
+// 이어폰으로 듣는다. 쉬거나(말이 없음·오류) 닫으면 바로 놓아 음악 길(A2DP)로 되돌린다.
 
 import android.app.Activity;
 import android.content.Context;
@@ -98,6 +100,7 @@ final class VoiceChat {
             });
         }
         quiet = 0;
+        voice.btHold(true); // 이어폰이 있으면 지금부터 통화용으로 붙이기 시작 (첫 듣기가 붙을 때까지 기다린다)
         listen();
     }
 
@@ -109,6 +112,8 @@ final class VoiceChat {
         voice.setLevelListener(null);
         voice.cancelListening(false);
         voice.stopSpeaking();
+        voice.btHold(false);
+        voice.btRelease(); // 닫으면 기다리지 않고 바로 음악 길로
         host.keepAwake(false);
         clearCard();
         if (panel != null) {
@@ -189,7 +194,8 @@ final class VoiceChat {
         mode(Orb.LISTEN);
         setStatus(t("듣고 있어요", "Listening"));
         if (heardBox != null) heardBox.scrollTo(0, 0);
-        voice.listen("", true, ev -> {
+        voice.btHold(true);
+        voice.listen("", true, true, ev -> {
             if (state != LISTENING) return;
             String type = ev.optString("type");
             if ("result".equals(type)) {
@@ -240,6 +246,7 @@ final class VoiceChat {
         state = PAUSED;
         mode(Orb.IDLE);
         voice.cancelListening(false);
+        voice.btHold(false); // 쉬는 동안은 이어폰을 음악 길로 (마이크를 누르면 다시 붙인다)
         setStatus(why);
     }
 
