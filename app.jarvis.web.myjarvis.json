@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 36,
- "version_name": "1.36",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v36.bin",
- "sha256": "06ec900bb27fa41eb059f97cbddbc6cb89a5bc8247abaaf90b185b7a1e153888",
- "size": 2350157,
- "notes": "말만 끊기: 통화 모드 중 자비스가 말할 때 말로 끼어들기·이어폰 단추 한 번·화면의 '말 멈추기'로 읽던 말만 끊고 바로 들어요 (통화는 계속)",
- "published_at": "2026-12-09 11:47",
+ "version_code": 37,
+ "version_name": "1.37",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v37.bin",
+ "sha256": "c33cc0952da71a6ebe92caa50c82011d1419efd64588f07576a10561ddfe00e0",
+ "size": 2358349,
+ "notes": "목소리: 삼성·구글 고음질 한국어 목소리 우선·폰 읽어주기 설정 열기·통화 모드에서 PC 무료 목소리(선택)",
+ "published_at": "2026-12-09 14:27",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "8eceee133e82d015b4f0fba45806b8a8704f370002883f16b912aefd1ae41e92"
+ "apk_sha256": "f0a558793d9b36fa368527261c216060ce014efa9b78e5aeb6fed09c6c1cdb80"
 }
