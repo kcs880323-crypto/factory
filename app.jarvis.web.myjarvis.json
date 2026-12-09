@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 31,
- "version_name": "1.31",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v31.bin",
- "sha256": "5b3c87bd1ab96951b0d2590b8929e32409d6b7a173a310d61f2a8faecd310215",
- "size": 2317315,
- "notes": "블루투스 이어폰(버즈·에어팟 등)으로 전화하듯 말하기 — 이어폰 마이크로 듣고 답도 이어폰으로 (앱 아이콘 길게 누르기 → 블루투스에서 켜기/끄기)",
- "published_at": "2026-12-08 23:18",
+ "version_code": 32,
+ "version_name": "1.32",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v32.bin",
+ "sha256": "d4178e7116ea2ee49709edb6652f5fcf9cc9139e41c15d76de54646a94605701",
+ "size": 2337869,
+ "notes": "1.32: 이어폰 통화 모드 — 화면을 꺼도·주머니에서도 이어폰으로 계속 대화 (앱이 직접 이어폰 마이크로 녹음). 앱 아이콘 길게 누르기 → '이어폰 통화', 끝낼 땐 '그만' 또는 알림의 [통화 종료].",
+ "published_at": "2026-12-09 00:10",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "d8619fb7cdd4d32fdb091439a5b5a769140b9522118a69933eb1d57148a47319"
+ "apk_sha256": "b5bb089527bc09d1c78964d718efe6b21232f7aff8f971d07752cca1a2d21f2c"
 }
