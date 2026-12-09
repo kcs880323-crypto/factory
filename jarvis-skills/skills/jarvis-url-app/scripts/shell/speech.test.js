@@ -145,6 +145,33 @@ function check(label, cond, detail) {
   check("continuous: 처음·다시 듣기 모두 continuous=true 로 (호출어처럼 늘 켜 두는 듣기는 이어폰을 통화용으로 안 바꿈)",
     JSON.stringify(cont.cont) === JSON.stringify([true, true, true]), cont.cont);
 
+  // 1.35: 앱이 계속 듣기를 스스로 이어 감 — 문장마다 결과만 오고 end 없이 다음 문장, 사이트는 다시 요청하지 않음
+  const cont2 = await page.evaluate(() => {
+    window.__calls.length = 0;
+    const log = [];
+    const r = new SpeechRecognition();
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = (e) => log.push(e.results.length + ":" + e.results[e.resultIndex][0].transcript + (e.results[e.resultIndex].isFinal ? "!" : ""));
+    r.onerror = (e) => log.push("error:" + e.error);
+    r.onend = () => log.push("end");
+    r.start();
+    const ev = window.__urlappSpeechEvent;
+    ev({ type: "start", mic: "bluetooth" });
+    ev({ type: "result", final: false, alts: [{ t: "오늘" }] });
+    ev({ type: "result", final: true, alts: [{ t: "오늘 날씨" }] });
+    ev({ type: "start", mic: "bluetooth" }); // 앱이 같은 인식기로 다시 들음 (end 없음)
+    ev({ type: "result", final: false, alts: [{ t: "알려" }] });
+    ev({ type: "result", final: true, alts: [{ t: "알려 줘" }] });
+    const mic = r.urlappMic;
+    r.abort();
+    ev({ type: "end" });
+    return { log, mic, calls: window.__calls.map((c) => c.name) };
+  });
+  check("1.35 계속 듣기: 앱이 이어 들으면 결과가 쌓이고 사이트는 다시 요청하지 않음, abort 하면 end 한 번",
+    JSON.stringify(cont2.log) === JSON.stringify(["1:오늘", "1:오늘 날씨!", "2:알려", "2:알려 줘!", "end"])
+    && JSON.stringify(cont2.calls) === JSON.stringify(["listen", "abort"]) && cont2.mic === "bluetooth", cont2);
+
   // 이어폰 통화 마이크 (--bt-mic): window.urlappBluetoothMic
   const bt = await page.evaluate(async () => {
     window.__calls.length = 0;
@@ -264,7 +291,7 @@ function check(label, cond, detail) {
   check("이어폰 마이크·통화 모드: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic·urlappCallMode 가 없음 (옛 앱엔 urlappTtsVolume 도 없음)",
     JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined/undefined", "undefined/undefined/undefined"]), noKinds);
   const sig = /@JavascriptInterface\s+public void listen\(String token, String lang, boolean partial, boolean continuous\)/.test(MAIN)
-    && /voice\(\)\.listen\(lang, partial, !continuous,/.test(MAIN)
+    && /voice\(\)\.listen\(lang, partial, !continuous, continuous,/.test(MAIN)
     && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN)
     && /public boolean callModeBuilt\(String token\)/.test(MAIN) && /public void callMode\(String token, String id, String mode\)/.test(MAIN)
     && /st\.put\("type", "call-mode"\)/.test(MAIN)

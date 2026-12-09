@@ -1141,7 +1141,7 @@ public class MainActivity extends Activity {
                     sendSpeech(Voice.ev("end"));
                     return;
                 }
-                withMic(() -> voice().listen(lang, partial, !continuous, MainActivity.this::sendSpeech), () -> {
+                withMic(() -> voice().listen(lang, partial, !continuous, continuous, MainActivity.this::sendSpeech), () -> {
                     sendSpeech(Voice.ev("error").put2("error", "not-allowed"));
                     sendSpeech(Voice.ev("end"));
                 });

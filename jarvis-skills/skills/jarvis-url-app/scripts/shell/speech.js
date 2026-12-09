@@ -5,7 +5,9 @@
 // 사이트는 음성 기능을 쓸 때(누를 때) window.SpeechRecognition || window.webkitSpeechRecognition 을 확인해야 한다
 // (페이지를 처음 읽을 때 한 번만 확인하면, 이 도우미가 들어가기 전이라 '지원 안 함'으로 볼 수 있다).
 // 이어폰 통화 마이크(--bt-mic 앱): 설정 창에서 켰을 때만(1.34 부터 기본 끔) continuous=false 인 듣기(대화 한 마디)를 블루투스 이어폰 마이크로 듣는다
-// (continuous=true — 호출어처럼 늘 켜 두는 듣기 — 는 이어폰을 통화용으로 바꾸지 않는다). 사이트가 직접 잡고 놓으려면
+// (continuous=true 는 이어폰을 통화용으로 바꾸지 않는다 — 사이트가 urlappBluetoothMic 으로 잡아 두면 그 동안 그대로). 계속 듣기(1.35)는
+// 앱이 한 문장이 끝나도 같은 인식기로 바로 다시 듣고(결과만 이어서, end 없음) 중간 결과를 받으면 말 사이 무음 5초까지 기다린다.
+// 사이트가 직접 잡고 놓으려면
 // window.urlappBluetoothMic(true|false) → Promise<{on, starting, device, reason, message, enabled, held}> (인자 없이 부르면 지금 상태),
 // 붙거나 끊기면 window 에 "urlappbluetoothmic" 이벤트(detail = 같은 모양). 서버 녹음(getUserMedia) 전에 await 하고, 끝나면 false.
 // 이어폰 통화 모드(--call-mode 앱): 앱이 직접 이어폰 마이크로 녹음해 사이트의 /api/stt 로 글로 바꾸고 /api/urlapp/ask 로 묻고 이어폰으로 읽어 준다

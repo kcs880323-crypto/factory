@@ -7,6 +7,8 @@ package app.jarvis.urlapp;
 // 이어폰 통화 마이크(--bt-mic, BtMic): listen(…, bt=true) 이면 블루투스 이어폰을 통화용으로 바꾸고(최대 1.5초 기다림) 듣는다 —
 // 끝나면 잠깐(2.5초) 뒤 음악 길로 되돌린다. 이어폰 마이크로 듣는 동안의 읽어 주기는 통화 소리(USAGE_VOICE_COMMUNICATION)로 이어폰에.
 // 읽는 크기는 TtsVolume (말하기 볼륨, 기본 70%) — 시스템 볼륨은 건드리지 않는다 (1.33).
+// 계속 듣기(사이트의 continuous=true, 1.35): 말 사이 무음 허용 5초·최소 15초를 엔진에 부탁하고(중간 결과를 받는 사이트만),
+// 한 문장이 끝나도 같은 인식기로 바로 다시 듣는다 (마이크가 꺼졌다 켜지지 않게 — stop·abort 때만 end).
 
 import android.content.Context;
 import android.content.Intent;
@@ -58,6 +60,16 @@ final class Voice {
     private Object session; // 지금 듣는 회차 (끝난 회차의 늦은 알림은 버린다)
     private Events srEvents;
 
+    // 계속 듣기(continuous, 1.35): 사이트가 continuous=true 로 들으면 말 사이 숨 쉬는 동안 닫히지 않게 무음 허용을 늘리고,
+    // 인식기가 한 문장을 끝내도(결과·'말 없음') 앱이 그 자리에서 곧바로 다시 듣는다 — 사이트로 end 를 보내 다시 시작하던 틈
+    // (인식기를 새로 만들며 마이크가 꺼졌다 켜짐, 상단 마이크 표시가 깜빡임)을 없앤다. stop()/abort() 를 부르면 그때 끝.
+    static final int SILENCE_MS = 5000, POSSIBLY_SILENCE_MS = 4000, MIN_LENGTH_MS = 15000;
+    static final int QUIET_MAX = 8, BUSY_MAX = 2;          // 말 없이 다시 들은 횟수·인식기 '바쁨'으로 새로 만든 횟수 한계
+    static final int NEXT_FINISH = 0, NEXT_RESTART = 1, NEXT_RECREATE = 2;
+    private boolean continuous, stopping;
+    private int quiet, busy;
+    private Intent lastIntent;
+
     // 읽어 주기
     private TextToSpeech tts;
     private int ttsState; // 0 아직, 1 준비됨, -1 쓸 수 없음
@@ -90,7 +102,16 @@ final class Voice {
 
     /** bt: 블루투스 이어폰이 있으면 그 마이크로 (--bt-mic 앱만 — 아니면 폰 마이크). "start" 알림의 mic 가 bluetooth|phone. */
     void listen(String lang, boolean partial, boolean bt, Events ev) {
+        listen(lang, partial, bt, false, ev);
+    }
+
+    /** cont: 계속 듣기 — stop/abort 전까지 한 문장이 끝나도 앱이 바로 다시 듣는다 (end 를 보내지 않고 결과만 이어서). */
+    void listen(String lang, boolean partial, boolean bt, boolean cont, Events ev) {
         cancelListening(true);
+        continuous = cont;
+        stopping = false;
+        quiet = 0;
+        busy = 0;
         if (!canListen()) {
             emit(ev, ev("error").put2("error", "service-not-allowed")
                     .put2("message", "이 폰에 음성 인식 서비스가 없어요 (Google 앱의 음성 인식이 필요해요)"));
@@ -136,7 +157,9 @@ final class Voice {
 
             @Override
             public void onBeginningOfSpeech() {
-                if (mine()) emit(ev, ev("speechstart"));
+                if (!mine()) return;
+                quiet = 0;
+                emit(ev, ev("speechstart"));
             }
 
             @Override
@@ -157,6 +180,17 @@ final class Voice {
             @Override
             public void onError(int code) {
                 if (!mine()) return;
+                int next = next(continuous, stopping, code, quiet, busy);
+                if (next == NEXT_RESTART) { // 계속 듣기: 잠깐 말이 없었을 뿐 — 알리지 않고 그 자리에서 다시
+                    quiet++;
+                    again(me, lang, partial, onBt, ev, false);
+                    return;
+                }
+                if (next == NEXT_RECREATE) { // 인식기가 바빴음 — 새로 만들어 다시
+                    busy++;
+                    again(me, lang, partial, onBt, ev, true);
+                    return;
+                }
                 finishSession();
                 emit(ev, ev("error").put2("error", errorName(code)));
                 emit(ev, ev("end"));
@@ -165,6 +199,14 @@ final class Voice {
             @Override
             public void onResults(Bundle b) {
                 if (!mine()) return;
+                if (continuous && !stopping) { // 계속 듣기: 이 문장 결과만 알리고 바로 다시 (end 없음)
+                    JSONObject r = result(b, true);
+                    if (hasText(r)) quiet = 0;
+                    busy = 0;
+                    emit(ev, r);
+                    again(me, lang, partial, onBt, ev, false);
+                    return;
+                }
                 finishSession();
                 emit(ev, result(b, true));
                 emit(ev, ev("end"));
@@ -186,11 +228,77 @@ final class Voice {
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
         String l = lang == null ? "" : lang.trim();
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, l.isEmpty() ? Locale.getDefault().toLanguageTag() : l);
-        sr.startListening(i);
+        if (longSilence(continuous, partial)) { // 말 사이 숨 쉬는 동안 닫히지 않게 (엔진에 따라 무시될 수 있다 — 그래도 '바로 다시 듣기'가 막는다)
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_MS)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, POSSIBLY_SILENCE_MS)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, MIN_LENGTH_MS);
+        }
+        lastIntent = i;
+        try {
+            sr.startListening(i);
+        } catch (RuntimeException e) {
+            finishSession();
+            emit(ev, ev("error").put2("error", "audio-capture"));
+            emit(ev, ev("end"));
+        }
+    }
+
+    /** 무음 허용을 늘릴지: 계속 듣기이고 중간 결과를 받는 사이트일 때만 (사이트가 중간 결과로 말끝을 정하고 abort 한다).
+     *  중간 결과 없이 최종 결과만 기다리는 사이트(호출어 등)는 늘리면 최종 결과가 그만큼 늦으므로 그대로 — 그래도 바로 다시 듣는다. */
+    static boolean longSilence(boolean cont, boolean partial) {
+        return cont && partial;
+    }
+
+    /** 계속 듣기에서 다음에 할 일 (순수 함수 — PC 에서 시험): 끝(알리고 end) / 그 자리에서 다시 / 인식기를 새로 만들어 다시. */
+    static int next(boolean cont, boolean stopping, int code, int quiet, int busy) {
+        if (!cont || stopping) return NEXT_FINISH;
+        if ((code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && quiet < QUIET_MAX) return NEXT_RESTART;
+        if ((code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || code == SpeechRecognizer.ERROR_CLIENT) && busy < BUSY_MAX) return NEXT_RECREATE;
+        return NEXT_FINISH;
+    }
+
+    private static boolean hasText(JSONObject r) {
+        JSONArray a = r.optJSONArray("alts");
+        for (int k = 0; a != null && k < a.length(); k++) {
+            JSONObject x = a.optJSONObject(k);
+            if (x != null && !x.optString("t", "").trim().isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** 같은 회차로 다시 듣는다 (메인 스레드 다음 차례에). fresh 면 인식기를 새로 만든다 (바쁨·오류 뒤). 이어폰 마이크는 그대로 둔다. */
+    private void again(Object me, String lang, boolean partial, boolean onBt, Events ev, boolean fresh) {
+        main.postDelayed(() -> {
+            if (session != me) return;
+            if (stopping) { // 다시 듣기 전 틈에 stop() — 들은 것은 이미 알렸으니 끝만
+                finishSession();
+                emit(ev, ev("end"));
+                return;
+            }
+            if (!fresh && sr != null && lastIntent != null) {
+                try {
+                    sr.startListening(lastIntent);
+                    return;
+                } catch (RuntimeException ignored) {
+                    // 아래에서 새로 만든다
+                }
+            }
+            if (sr != null) {
+                try {
+                    sr.cancel();
+                    sr.destroy();
+                } catch (RuntimeException ignored) {
+                    // 이미 끝남
+                }
+                sr = null;
+            }
+            startRecognizer(me, lang, partial, onBt, ev);
+        }, fresh ? 300 : 0);
     }
 
     /** 말을 다 했다고 보고 결과를 받는다 (결과 뒤에 end). 이어폰 마이크를 기다리는 중이면 들은 것 없이 끝. */
     void stopListening() {
+        stopping = true; // 계속 듣기라도 이번 결과를 마지막으로
         if (sr != null) sr.stopListening();
         else if (waitingBt) cancelListening(true);
     }
@@ -207,6 +315,8 @@ final class Voice {
         session = null;
         srEvents = null;
         waitingBt = false;
+        continuous = false;
+        lastIntent = null;
         if (btListen) {
             btListen = false;
             BtMic.get(ctx).release(btOwner + "listen", BT_LINGER_MS);
