@@ -3042,9 +3042,9 @@ def cmd_build(args):
             + ("'블루투스'" if bt_mic else "'차량 블루투스'") + ", "
             "안드로이드 12+ 는 '근처 기기' 권한을 처음 한 번 묻는다)")
     if bt_mic:
-        say("  이어폰 통화 마이크: 있음 (블루투스 이어폰·차 핸즈프리가 연결돼 있으면 대화 창·사이트의 한 마디 듣기를 그 마이크로 — "
-            "듣는 동안만 통화 길(SCO), 끝나면 음악 길로. 사이트는 window.urlappBluetoothMic(true|false) 로 직접 잡고 놓을 수 있다. "
-            "바로가기 " + ("'블루투스'" if car_bt else "'이어폰 마이크'") + " 설정 창에서 끌 수 있음)")
+        say("  이어폰 통화 마이크: 있음 — 일반 대화 자동 사용은 기본 꺼짐 (바로가기 " + ("'블루투스'" if car_bt else "'이어폰 마이크'")
+            + " 설정 창에서 켜면 블루투스 이어폰·차 핸즈프리가 연결돼 있을 때 대화 창·사이트의 한 마디 듣기를 그 마이크로 — "
+            "듣는 동안만 통화 길(SCO), 끝나면 음악 길로. 사이트는 window.urlappBluetoothMic(true|false) 로 잡고 놓는다)")
     if call_mode:
         say("  이어폰 통화 모드: 있음 (바로가기 '이어폰 통화'·설정 창·사이트의 window.urlappCallMode(true|false) 로 켜고 끈다 — "
             "앱이 직접 이어폰 마이크로 녹음(AudioRecord + setPreferredDevice) → 사이트의 POST /api/stt(시작할 때 /api/stt/warm) → POST /api/urlapp/ask(옛 사이트면 숨은 화면의 urlappAsk) → 이어폰으로 읽기를 "

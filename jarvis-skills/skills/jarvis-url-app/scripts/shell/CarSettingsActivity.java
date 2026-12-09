@@ -5,7 +5,8 @@ package app.jarvis.urlapp;
 //   · 지금 연결된 블루투스와 '차로 인식' 여부
 //   · '근처 기기' 권한 (안드로이드 12+ — 없으면 기기 목록·이름을 못 볼 수 있어 한 번 허용받는다)
 //   · 짝지은 기기 중 '차로 쓰기' 고르기 (이름이 패턴에 맞는 기기는 자동)
-//   · 이어폰 통화 마이크(--bt-mic): 켜기/끄기, 지금 쓸 수 있는 블루투스 이어폰 (2026-12-09 — 이어폰·차와 안 맞으면 여기서 끈다)
+//   · 일반 대화 이어폰 마이크(--bt-mic): 켜기/끄기(1.34 부터 기본 끔), 지금 쓸 수 있는 블루투스 이어폰
+//   · 이어폰 통화 모드: 시작/종료, 알아들음 '삑' 소리(기본 끔)
 //   · 🔊 자비스 말하기 볼륨 (1.33): 10~100%, 기본 70% — 시스템 볼륨은 그대로 두고 읽어 주기만 (TtsVolume). 손을 떼면 그 크기로 한 번 읽어 준다.
 // 바로가기 이름: 둘 다 있으면 '블루투스', 차만 '차량 블루투스', 이어폰 마이크만 '이어폰 마이크'.
 
@@ -129,6 +130,12 @@ public class CarSettingsActivity extends Activity {
         state.setPadding(0, dp(10), 0, dp(2));
         String why = CallAudio.reasonText(CallService.lastReason());
         state.setText(on ? "지금: " + CallService.statusText() : why.isEmpty() ? "꺼져 있어요." : "최근: " + why);
+        boolean beep = CallService.beepOn(this);
+        Button bb = button(beep ? "알아들음 '삑' 소리: 켜짐" : "알아들음 '삑' 소리: 꺼짐 (조용히)", false);
+        bb.setOnClickListener(v -> {
+            CallService.setBeep(this, !beep);
+            render();
+        });
     }
 
     /** 🔊 자비스 말하기 볼륨: 슬라이더(10~100%). 시스템 볼륨은 바꾸지 않는다. */
@@ -178,14 +185,15 @@ public class CarSettingsActivity extends Activity {
         if (withCar) {
             TextView head = text(16, INK, true);
             head.setPadding(0, dp(12), 0, 0);
-            head.setText("🎧 이어폰 통화 마이크");
+            head.setText("🎧 일반 대화에서 이어폰 마이크");
         }
         TextView info = text(14, GRAY, false);
         info.setPadding(0, dp(6), 0, dp(4));
-        info.setText("블루투스 이어폰(버즈·에어팟 등)이나 차 핸즈프리를 연결해 두면, 자비스에게 말할 때 전화처럼 그 마이크로 들어요. "
-                + "듣는 동안은 통화 음질로 바뀌고, 끝나면 음악 음질로 돌아와요. 이어폰·차와 잘 안 맞으면 여기서 끄세요.");
+        info.setText("평소 대화(마이크 단추·대화 창)는 기본으로 폰 마이크로 빠르고 조용하게 들어요. 켜면 블루투스 이어폰·차 핸즈프리가 "
+                + "연결돼 있을 때 말할 때마다 그 마이크로 바꿔 듣는데, 바꿀 때마다 이어폰에서 '띡' 소리가 나고 조금 느려질 수 있어요. "
+                + "주머니 속 이어폰 대화는 위의 '이어폰 통화 모드'를 쓰세요 (이 설정과 상관없이 이어폰 마이크를 써요).");
         boolean on = m.enabled();
-        Button toggle = button(on ? "이어폰 마이크: 켜짐" : "이어폰 마이크: 꺼짐 (폰 마이크로)", on);
+        Button toggle = button(on ? "일반 대화 이어폰 마이크: 켜짐" : "일반 대화 이어폰 마이크: 꺼짐 (기본 · 폰 마이크)", on);
         toggle.setOnClickListener(v -> {
             m.setEnabled(!on);
             render();
@@ -194,7 +202,7 @@ public class CarSettingsActivity extends Activity {
         state.setPadding(0, dp(10), 0, dp(2));
         java.util.List<String> avail = m.available();
         String now = m.on() ? "지금 이어폰 마이크로 듣는 중: " + m.device()
-                : avail.isEmpty() ? "통화용으로 쓸 블루투스 이어폰: 없음 (연결하면 자동으로 써요)"
+                : avail.isEmpty() ? "통화용으로 쓸 블루투스 이어폰: 없음"
                 : "통화용으로 쓸 수 있는 이어폰: " + android.text.TextUtils.join(", ", avail);
         String why = BtMic.reasonText(m.reason());
         state.setText(now + (on && !m.on() && !why.isEmpty() && !"off".equals(m.reason()) ? "\n최근: " + why : ""));

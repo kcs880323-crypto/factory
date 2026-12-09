@@ -4,7 +4,7 @@
 // 앱과의 통신(window.UrlAppSpeech)은 실행할 때마다 새로 만드는 토큰이 있어야 한다.
 // 사이트는 음성 기능을 쓸 때(누를 때) window.SpeechRecognition || window.webkitSpeechRecognition 을 확인해야 한다
 // (페이지를 처음 읽을 때 한 번만 확인하면, 이 도우미가 들어가기 전이라 '지원 안 함'으로 볼 수 있다).
-// 이어폰 통화 마이크(--bt-mic 앱): continuous=false 인 듣기(대화 한 마디)는 블루투스 이어폰이 있으면 그 마이크로 듣는다
+// 이어폰 통화 마이크(--bt-mic 앱): 설정 창에서 켰을 때만(1.34 부터 기본 끔) continuous=false 인 듣기(대화 한 마디)를 블루투스 이어폰 마이크로 듣는다
 // (continuous=true — 호출어처럼 늘 켜 두는 듣기 — 는 이어폰을 통화용으로 바꾸지 않는다). 사이트가 직접 잡고 놓으려면
 // window.urlappBluetoothMic(true|false) → Promise<{on, starting, device, reason, message, enabled, held}> (인자 없이 부르면 지금 상태),
 // 붙거나 끊기면 window 에 "urlappbluetoothmic" 이벤트(detail = 같은 모양). 서버 녹음(getUserMedia) 전에 await 하고, 끝나면 false.

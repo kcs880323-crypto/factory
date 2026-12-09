@@ -12,6 +12,7 @@ package app.jarvis.urlapp;
 //  - 시작할 때 POST /api/stt/warm 으로 PC 의 음성 인식 모델을 미리 올린다 (첫 로딩 약 21초). 10분 넘게 쉬다 말하면 다시.
 //  - 어떤 실패·예외·늦음이 있어도 '생각 중'·'말하는 중'에 갇히지 않는다: 한 차례마다 시간 제한(STALL_*)이 지나면 알리고 다시 듣는다.
 //  - 읽는 크기는 TtsVolume(말하기 볼륨, 기본 70%) — 시스템 볼륨은 바꾸지 않는다. 통화 음량이 80% 이상이면 더 작게 읽고 시작할 때 알려 준다.
+//  - 1.34: 사용자가 직접 켤 때만 이어폰을 통화용으로 잡는다 (일반 대화의 자동 전환 설정과 따로). 알아들음 '삑'은 기본 끔(설정 창에서 켬).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -89,6 +90,15 @@ public class CallService extends Service {
 
     static boolean built(Context c) {
         return NotifyJob.config(c).optBoolean("call_mode", false);
+    }
+
+    /** 알아들음 '삑' 소리 (기본 끔 — 1.34). */
+    static boolean beepOn(Context c) {
+        return c.getApplicationContext().getSharedPreferences("urlapp_call", Context.MODE_PRIVATE).getBoolean("beep", false);
+    }
+
+    static void setBeep(Context c, boolean on) {
+        c.getApplicationContext().getSharedPreferences("urlapp_call", Context.MODE_PRIVATE).edit().putBoolean("beep", on).apply();
     }
 
     static boolean on() {
@@ -288,7 +298,7 @@ public class CallService extends Service {
         m.addListener(btL);
         setPhase(CallAudio.STARTING);
         final int run = runId;
-        m.acquire(HOLDER, bt -> {
+        m.acquire(HOLDER, bt -> { // 사용자가 직접 켠 통화 모드 — '일반 대화 자동 사용' 설정과 상관없이 이어폰을 잡는다
             if (ended || run != runId) return;
             btUsed = bt && BtMic.get(this).on();
             preferred = pickInput();
@@ -299,7 +309,7 @@ public class CallService extends Service {
             String hi = ear ? "이어폰 통화 모드예요." : "이어폰이 연결되어 있지 않아 폰 마이크로 들어요.";
             if (btUsed && TtsVolume.loud(TtsVolume.callRatio(this))) hi += " 소리가 크면 폰 옆 볼륨 버튼으로 줄여 주세요.";
             say(hi + " 말씀하세요.", this::listen);
-        });
+        }, true);
     }
 
     @Override
@@ -505,7 +515,7 @@ public class CallService extends Service {
         if (ended) return;
         final int t = ++turn;
         setPhase(CallAudio.THINKING);
-        beep(); // 들었다는 표시 (주머니 속에서 화면을 못 보니까)
+        if (beepOn(this)) beep(); // 들었다는 표시 — 1.34 부터 기본 끔 (이어폰에서 '삑'이 거슬림), 설정 창에서 켤 수 있다
         MAIN.postDelayed(() -> { // 무슨 일이 있어도 '생각 중'에 갇히지 않게
             if (!ended && t == turn && phase == CallAudio.THINKING) {
                 turn++;

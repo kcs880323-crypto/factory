@@ -46,6 +46,10 @@ public class BtMicTests {
         check("기다리는 시간: 최대 1.5초, 붙은 뒤 0.2초, 듣기 뒤 놓기까지 2.5초",
                 BtMic.WAIT_MS == 1500 && BtMic.SETTLE_MS == 200 && Voice.BT_LINGER_MS == 2500, "");
 
+        System.out.println("일반 대화 자동 사용 (1.34)");
+        check("기본 꺼짐 — 이어폰을 꽂아도 평소 대화는 폰 마이크로 ('띡' 소리·느림 없음)", !BtMic.DEFAULT_ON, "");
+        check("1.34 로 올릴 때 한 번 끄는 표시와 저장 이름", "reset134".equals(BtMic.KEY_RESET) && "on".equals(BtMic.KEY_ON), "");
+
         System.out.println("bt-mic 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

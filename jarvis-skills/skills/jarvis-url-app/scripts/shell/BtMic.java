@@ -12,7 +12,9 @@ package app.jarvis.urlapp;
 //   · 전화 통화 중이거나 다른 통화 앱이 쓰는 중(모드가 NORMAL 이 아님)이면 건드리지 않는다 (폰 마이크로 그대로)
 //   · 권한·기기 문제(예외)는 조용히 폰 마이크로 — 앱이 죽지 않게
 //   · 우리가 바꾼 모드만 되돌린다 (다른 앱이 그 사이 바꿨으면 그대로 둔다)
-//   · 설정 창(바로가기 '블루투스'·'이어폰 마이크')에서 끌 수 있다 (기본 켬)
+//   · 일반 대화(대화 창·사이트의 한 마디 듣기)에서 자동으로 쓰는 것은 설정 창(바로가기 '블루투스')에서 켤 때만 (1.34 부터 기본 끔 —
+//     통화 길을 붙였다 뗄 때마다 버즈가 '띡' 소리를 내고 느려져서. 1.31~1.33 에서 켜져 있던 것도 1.34 로 올릴 때 한 번 끈다).
+//     이어폰 통화 모드(CallService)는 사용자가 직접 켜는 것이라 이 설정과 상관없이 잡는다 (acquire(…, manual=true)).
 // 메인 스레드에서만 부른다.
 
 import android.content.BroadcastReceiver;
@@ -31,6 +33,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,6 +41,8 @@ import java.util.Map;
 
 final class BtMic {
     static final String PREFS = "urlapp_btmic";
+    static final String KEY_ON = "on", KEY_RESET = "reset134"; // 일반 대화 자동 사용 (기본 끔), 1.34 로 올릴 때 한 번 끄기 표시
+    static final boolean DEFAULT_ON = false; // 1.34 (찰스님: 이어폰을 꽂아도 1.30 처럼 빠르고 '띡' 소리 없이)
     static final long WAIT_MS = 1500;   // 붙기를 기다리는 최대 시간 (넘으면 폰 마이크로 시작하고, 나중에 붙으면 그때부터 이어폰)
     static final long SETTLE_MS = 200;  // 붙은 뒤 첫 음절이 잘리지 않게 조금 더
     // AudioDeviceInfo 종류 (숫자로 — 옛 android.jar 로도 컴파일되게)
@@ -104,6 +109,7 @@ final class BtMic {
     private final AudioManager am;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final LinkedHashSet<String> holders = new LinkedHashSet<>();
+    private final HashSet<String> manual = new HashSet<>(); // 설정과 상관없이 잡은 holder (이어폰 통화 모드)
     private final Map<String, Runnable> lingers = new HashMap<>();
     private final ArrayList<Ready> waiting = new ArrayList<>();
     private final ArrayList<Listener> listeners = new ArrayList<>();
@@ -123,24 +129,35 @@ final class BtMic {
     private BtMic(Context app) {
         this.app = app;
         this.am = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+        try { // 1.34: 일반 대화 자동 사용을 한 번 끈다 (1.31~1.33 의 기본 켬 — '띡띡' 소리·느림)
+            SharedPreferences p = prefs();
+            if (!p.getBoolean(KEY_RESET, false)) p.edit().remove(KEY_ON).putBoolean(KEY_RESET, true).apply();
+        } catch (RuntimeException ignored) {
+            // 저장소를 못 씀 — 기본값(끔)
+        }
     }
 
     SharedPreferences prefs() {
         return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** 기능이 있고 설정에서 끄지 않았는지. */
+    /** 일반 대화에서 이어폰 마이크를 자동으로 쓰는지: 기능이 있고 설정에서 켰을 때만 (1.34 부터 기본 끔). */
     boolean enabled() {
-        return built(app) && prefs().getBoolean("on", true);
+        return built(app) && prefs().getBoolean(KEY_ON, DEFAULT_ON);
     }
 
     void setEnabled(boolean on) {
-        prefs().edit().putBoolean("on", on).apply();
-        if (!on) {
-            holders.clear();
-            for (Runnable r : lingers.values()) h.removeCallbacks(r);
-            lingers.clear();
-            stop("off");
+        prefs().edit().putBoolean(KEY_ON, on).apply();
+        if (!on) { // 일반 대화가 잡은 것만 놓는다 (이어폰 통화 모드는 그대로)
+            for (Iterator<String> it = holders.iterator(); it.hasNext(); ) {
+                String k = it.next();
+                if (manual.contains(k)) continue;
+                it.remove();
+                Runnable r = lingers.remove(k);
+                if (r != null) h.removeCallbacks(r);
+            }
+            if (holders.isEmpty()) stop("off");
+            else changed();
         } else {
             reason = "";
             changed();
@@ -217,13 +234,20 @@ final class BtMic {
 
     /** holder 가 이어폰 마이크를 쓴다. ready 는 붙었거나(true)·못 붙였거나·1.5초가 지나면(false) 한 번 불린다 (메인 스레드, 다음 차례에). */
     void acquire(String holder, Ready ready) {
+        acquire(holder, ready, false);
+    }
+
+    /** manual = 사용자가 직접 켠 것(이어폰 통화 모드) — 일반 대화 자동 사용 설정이 꺼져 있어도 잡는다. */
+    void acquire(String holder, Ready ready, boolean manual) {
         Runnable l = lingers.remove(holder);
         if (l != null) h.removeCallbacks(l);
-        if (!enabled()) {
+        if (manual ? !built(app) : !enabled()) {
             reason = built(app) ? "off" : "not-built";
             post(ready, false);
             return;
         }
+        if (manual) this.manual.add(holder);
+        else this.manual.remove(holder);
         holders.add(holder);
         if (phase == 2) {
             post(ready, true);
@@ -237,6 +261,7 @@ final class BtMic {
             if (ready != null) waiting.add(ready);
         } else {
             holders.remove(holder); // 못 붙였으면 잡고 있지 않는다 (다음 acquire 가 다시 시도)
+            this.manual.remove(holder);
             post(ready, false);
         }
     }
@@ -248,12 +273,14 @@ final class BtMic {
         if (old != null) h.removeCallbacks(old);
         if (lingerMs <= 0) {
             holders.remove(holder);
+            manual.remove(holder);
             if (holders.isEmpty()) stop("");
             return;
         }
         Runnable later = () -> {
             lingers.remove(holder);
             holders.remove(holder);
+            manual.remove(holder);
             if (holders.isEmpty()) stop("");
         };
         lingers.put(holder, later);
@@ -267,6 +294,7 @@ final class BtMic {
             String k = it.next();
             if (!k.startsWith(prefix)) continue;
             it.remove();
+            manual.remove(k);
             Runnable r = lingers.remove(k);
             if (r != null) h.removeCallbacks(r);
             any = true;
@@ -430,6 +458,7 @@ final class BtMic {
     /** 붙어 있던 이어폰 마이크가 끊김 (이어폰을 뺌·전화가 옴). 잡고 있던 쪽은 그대로 두고 다음 acquire 가 다시 붙인다. */
     private void lost() {
         holders.clear();
+        manual.clear();
         for (Runnable r : lingers.values()) h.removeCallbacks(r);
         lingers.clear();
         stop("lost");
