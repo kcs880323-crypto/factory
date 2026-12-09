@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 37,
- "version_name": "1.37",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v37.bin",
- "sha256": "c33cc0952da71a6ebe92caa50c82011d1419efd64588f07576a10561ddfe00e0",
+ "version_code": 38,
+ "version_name": "1.38",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v38.bin",
+ "sha256": "0934a84cb312775c0d74fec2f11838f123431b14a068a5155dfe09629d3d8bf5",
  "size": 2358349,
- "notes": "목소리: 삼성·구글 고음질 한국어 목소리 우선·폰 읽어주기 설정 열기·통화 모드에서 PC 무료 목소리(선택)",
- "published_at": "2026-12-09 14:27",
+ "notes": "통화 모드: 주머니 속 이어폰 소리 잡음 줄이기 (녹음 처리 정리)",
+ "published_at": "2026-12-09 23:29",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "f0a558793d9b36fa368527261c216060ce014efa9b78e5aeb6fed09c6c1cdb80"
+ "apk_sha256": "e1b828b6bc238e28c338caba35f83281d818dc598e1454aa06ba62aea8e66c0e"
 }
