@@ -3047,7 +3047,7 @@ def cmd_build(args):
             "바로가기 " + ("'블루투스'" if car_bt else "'이어폰 마이크'") + " 설정 창에서 끌 수 있음)")
     if call_mode:
         say("  이어폰 통화 모드: 있음 (바로가기 '이어폰 통화'·설정 창·사이트의 window.urlappCallMode(true|false) 로 켜고 끈다 — "
-            "앱이 직접 이어폰 마이크로 녹음(AudioRecord + setPreferredDevice) → 사이트의 POST /api/stt → urlappAsk → 이어폰으로 읽기를 "
+            "앱이 직접 이어폰 마이크로 녹음(AudioRecord + setPreferredDevice) → 사이트의 POST /api/stt(시작할 때 /api/stt/warm) → POST /api/urlapp/ask(옛 사이트면 숨은 화면의 urlappAsk) → 이어폰으로 읽기를 "
             "화면이 꺼져도 되풀이. 마이크 전경 서비스 + '통화 종료' 알림, '그만'·전화가 오면 끝)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
@@ -3068,7 +3068,7 @@ def cmd_build(args):
             f"음성 모델 약 {hotword['model_size'] // 1_000_000}MB 는 폰이 그때 받는다. 소리는 폰 안에서만, 화면이 켜져 있을 때 듣는 것이 기본)")
     if opt["mic"]:
         say("  마이크·음성 대화: 있음 (마이크 권한은 처음 쓸 때 묻는다. 웹 음성 기능 → 폰의 음성 인식·읽어 주기, "
-            "마이크 모드 = 사이트의 urlappMic 또는 urlappAsk)")
+            "마이크 모드 = 사이트의 urlappMic 또는 urlappAsk. 말하기 볼륨 기본 70% — 사이트의 urlappTtsVolume, 시스템 볼륨은 그대로)")
     if parse_start_tab(opt["start_tab"]):
         say(f"  시작 탭: {' / '.join(parse_start_tab(opt['start_tab']))} (앱을 열 때·10분 넘게 나가 있다 돌아올 때 그 탭을 눌러 준다)")
     say(f"  다른 사이트 링크: {'브라우저로' if opt['external'] == 'browser' else '앱 안에서'} | 앱 안에서 여는 사이트: "
@@ -3908,7 +3908,7 @@ def cmd_selftest(args):
                   and '"call"' in scc and "app.jarvis.urlapp.CallActivity" in scc and scc.count("E: shortcut (") <= 4
                   and re.search(r"string/sc_call\n\s+\(\) \"?이어폰 통화", resc) is not None and "drawable/urlapp_call" in resc
                   and cfgc.get("call_mode") is True and cfgc.get("bt_mic") is True
-                  and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity"))
+                  and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity", "TtsVolume"))
                   and "urlappCallMode" in speechc,
                   (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
             check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",

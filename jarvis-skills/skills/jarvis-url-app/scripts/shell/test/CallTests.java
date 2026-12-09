@@ -1,8 +1,8 @@
 package app.jarvis.urlapp;
 
 // 이어폰 통화 모드(--call-mode) 순수 계산 시험 (PC 자바, 안드로이드 없이): 말 구간 찾기·WAV·base64·/api/stt 요청과 응답·
-// 끝내는 말·마이크 고르기·상태 글.
-//   javac -cp json.jar:android.jar -d out shell/CallAudio.java shell/test/CallTests.java
+// 끝내는 말·마이크 고르기·상태 글, /api/urlapp/ask 요청과 응답·말하는 중 한계 시간·말하기 볼륨 (1.33).
+//   javac -cp json.jar:android.jar -d out shell/CallAudio.java shell/TtsVolume.java shell/test/CallTests.java
 //   java -cp json.jar:out app.jarvis.urlapp.CallTests
 
 import org.json.JSONObject;
@@ -201,6 +201,51 @@ public class CallTests {
             reasons &= !CallAudio.reasonText(r).isEmpty();
         }
         check("끝난 이유 글 (모든 이유)", reasons && CallAudio.reasonText("").isEmpty() && CallAudio.reasonText(null).isEmpty(), "");
+
+        System.out.println("POST /api/urlapp/ask (1.33)");
+        JSONObject ab = new JSONObject(CallAudio.askBody("오늘 일정 알려줘", "abc123"));
+        check("묻기 본문 {text, session}", "오늘 일정 알려줘".equals(ab.optString("text")) && "abc123".equals(ab.optString("session")), ab);
+        check("세션이 없으면 text 만", !new JSONObject(CallAudio.askBody("hi", "")).has("session")
+                && !new JSONObject(CallAudio.askBody("hi", null)).has("session"), "");
+        check("따옴표·줄바꿈도 JSON 으로", "a\"b\nc".equals(new JSONObject(CallAudio.askBody("a\"b\nc", "s")).optString("text")), "");
+        check("답 읽기 {ok:true, text}", "오후 3시 회의가 있어요.".equals(
+                CallAudio.askText("{\"ok\":true,\"text\":\" 오후 3시 회의가 있어요. \",\"conversation_id\":\"c1\"}")), "");
+        check("ok:false 면 답 없음", CallAudio.askText("{\"ok\":false,\"text\":\"x\"}").isEmpty(), "");
+        check("reply·answer 이름도 읽음", "r".equals(CallAudio.askText("{\"reply\":\"r\"}")) && "a".equals(CallAudio.askText("{\"answer\":\"a\"}")), "");
+        check("JSON 아님·빈 글이면 \"\"", CallAudio.askText("<html>").isEmpty() && CallAudio.askText(null).isEmpty()
+                && CallAudio.askText("{\"ok\":true,\"text\":\"\"}").isEmpty(), "");
+        check("옛 사이트(404·405·501)는 숨은 웹 화면으로", CallAudio.askMissing(404) && CallAudio.askMissing(405) && CallAudio.askMissing(501)
+                && !CallAudio.askMissing(500) && !CallAudio.askMissing(401) && !CallAudio.askMissing(0), "");
+        check("묻기 실패 글: 로그인 풀림", CallAudio.askError(401, "{\"error\":\"로그인이 필요합니다.\"}").contains("로그인이 풀렸")
+                && CallAudio.askError(302, "").contains("로그인"), "");
+        check("묻기 실패 글: 사이트의 짧은 이유 그대로", "PC 가 바빠요.".equals(CallAudio.askError(500, "{\"error\":\"PC 가 바빠요.\"}")), "");
+        check("묻기 실패 글: 연결·시간 초과·빈 답", CallAudio.askError(0, "").contains("늦어요") && CallAudio.askError(200, "{}").contains("받지 못")
+                && CallAudio.askError(502, "<html>").contains("답하지 못"), "");
+        check("긴 사이트 오류는 대신 짧게", CallAudio.askError(500, "{\"error\":\"" + "가".repeat(81) + "\"}").length() < 40, "");
+
+        System.out.println("말하는 중 한계 시간");
+        check("짧은 말 20초+", CallAudio.speakLimitMs("") == 20_000 && CallAudio.speakLimitMs(null) == 20_000
+                && CallAudio.speakLimitMs("가나다") == 20_600, CallAudio.speakLimitMs("가나다"));
+        check("긴 답도 넉넉히 (500자 → 2분)", CallAudio.speakLimitMs("가".repeat(500)) == 120_000, "");
+        check("최대 10분", CallAudio.speakLimitMs("가".repeat(100_000)) == 600_000, "");
+
+        System.out.println("말하기 볼륨 (TtsVolume)");
+        check("기본 70%·범위 10~100%", TtsVolume.DEFAULT == 0.70f && TtsVolume.MIN == 0.10f && TtsVolume.MAX == 1.0f, "");
+        check("0.1~1.0 그대로", TtsVolume.parse(0.75) == 0.75f && TtsVolume.parse(1.0) == 1.0f && TtsVolume.parse(0.1) == 0.1f, TtsVolume.parse(0.75));
+        check("1 넘고 100 이하면 퍼센트", TtsVolume.parse(65) == 0.65f && TtsVolume.parse(100) == 1.0f && TtsVolume.parse(10) == 0.1f, TtsVolume.parse(65));
+        check("너무 작으면 10%로", TtsVolume.parse(0.01) == 0.1f && TtsVolume.parse(0.05) == 0.1f, "");
+        check("쓸 수 없는 값은 -1 (저장 안 함)", TtsVolume.parse(0) == -1f && TtsVolume.parse(-0.5) == -1f && TtsVolume.parse(Double.NaN) == -1f
+                && TtsVolume.parse(Double.POSITIVE_INFINITY) == -1f && TtsVolume.parse(150) == -1f, "");
+        check("소수 둘째 자리로", TtsVolume.parse(0.6666) == 0.67f, TtsVolume.parse(0.6666));
+        check("보통 소리: 저장한 값 그대로", TtsVolume.gain(0.7f, false, 1.0f) == 0.7f && TtsVolume.gain(1.0f, false, 0.9f) == 1.0f, "");
+        check("통화 소리 + 통화 음량 80% 이상이면 ×0.7", TtsVolume.gain(0.7f, true, 0.8f) == 0.49f && TtsVolume.gain(1.0f, true, 1.0f) == 0.7f,
+                TtsVolume.gain(0.7f, true, 0.8f));
+        check("통화 소리 + 통화 음량 보통이면 그대로", TtsVolume.gain(0.7f, true, 0.6f) == 0.7f && TtsVolume.gain(0.7f, true, 0f) == 0.7f, "");
+        check("이상한 저장값은 기본 70%", TtsVolume.gain(Float.NaN, false, 0) == 0.7f && TtsVolume.gain(0f, false, 0) == 0.7f
+                && TtsVolume.gain(5f, false, 0) == 1.0f, "");
+        check("가장 작아도 0.07 (아주 안 들리지는 않게)", TtsVolume.gain(0.1f, true, 1f) == 0.07f, TtsVolume.gain(0.1f, true, 1f));
+        check("크다 = 80% 이상", TtsVolume.loud(0.8f) && TtsVolume.loud(1f) && !TtsVolume.loud(0.79f) && !TtsVolume.loud(Float.NaN), "");
+        check("퍼센트 글", TtsVolume.percent(0.7f) == 70 && TtsVolume.percent(0.65f) == 65, "");
 
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

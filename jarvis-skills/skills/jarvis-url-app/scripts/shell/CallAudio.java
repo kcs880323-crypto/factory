@@ -209,6 +209,60 @@ final class CallAudio {
         return code == 401 || code == 403 || code == 302 || code == 303;
     }
 
+    /** 한 번 읽기의 한계 시간 (읽기 엔진이 끝을 알리지 않아도 '말하는 중'에 갇히지 않게): 20초 + 글자당 0.2초, 최대 10분. */
+    static long speakLimitMs(String text) {
+        int n = text == null ? 0 : text.length();
+        return Math.min(600_000L, 20_000L + n * 200L);
+    }
+
+    // ---------- POST /api/urlapp/ask (1.33 — 숨은 웹 화면 대신 사이트에 바로 묻기) ----------
+
+    /** 본문: {"text": 질문, "session": 같은 대화 표시(15분)}. */
+    static String askBody(String text, String session) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("text", text == null ? "" : text);
+            if (session != null && !session.isEmpty()) o.put("session", session);
+        } catch (Exception ignored) {
+            // 글만 넣는다
+        }
+        return o.toString();
+    }
+
+    /** 응답 {"ok": true, "text": 답, …} 에서 읽을 답. ok 가 false 거나 못 읽으면 "". */
+    static String askText(String json) {
+        try {
+            JSONObject o = new JSONObject(json == null ? "" : json);
+            if (o.has("ok") && !o.optBoolean("ok", true)) return "";
+            String t = o.optString("text", "").trim();
+            if (t.isEmpty()) t = o.optString("reply", "").trim();
+            if (t.isEmpty()) t = o.optString("answer", "").trim();
+            return t;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 사이트에 이 길(/api/urlapp/ask)이 없는 옛 서버 → 숨은 웹 화면으로 묻는다. */
+    static boolean askMissing(int code) {
+        return code == 404 || code == 405 || code == 501;
+    }
+
+    /** /api/urlapp/ask 실패 때 말해 줄 글. */
+    static String askError(int code, String body) {
+        String server = "";
+        try {
+            server = new JSONObject(body == null ? "" : body).optString("error", "").trim();
+        } catch (Exception ignored) {
+            // JSON 이 아님
+        }
+        if (loginLost(code)) return "자비스 로그인이 풀렸어요. 앱을 열어 다시 로그인해 주세요.";
+        if (!server.isEmpty() && server.length() <= 80) return server;
+        if (code <= 0) return "자비스에 연결하지 못했거나 답이 너무 늦어요.";
+        if (code == 200) return "답을 받지 못했어요.";
+        return "자비스가 답하지 못했어요.";
+    }
+
     // ---------- 끝내는 말 ----------
 
     private static final Set<String> STOP = new HashSet<>(Arrays.asList(

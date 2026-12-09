@@ -108,6 +108,8 @@ public class VoiceActivity extends Activity {
 
         setupWeb();
         voice = new Voice(getApplicationContext());
+        TtsVolume.keys(this); // 볼륨 버튼 = 지금 목소리가 나가는 길 (이어폰 통화 소리면 통화 음량)
+        BtMic.get(this).addListener(btKeys);
         chat = new VoiceChat(this, voice, new VoiceChat.Host() {
             @Override
             public void ask(String id, String question) {
@@ -405,10 +407,13 @@ public class VoiceActivity extends Activity {
         if (!isChangingConfigurations() && !unlocking) close(); // 다른 앱으로 가면 마이크를 놓고 닫는다 (잠금 푸는 중은 제외)
     }
 
+    private final BtMic.Listener btKeys = m -> TtsVolume.keys(this);
+
     @Override
     protected void onDestroy() {
         closing = true;
         HotwordService.hold("voice", false);
+        BtMic.get(this).removeListener(btKeys);
         main.removeCallbacksAndMessages(null);
         if (voice != null) voice.destroy();
         if (web != null) {

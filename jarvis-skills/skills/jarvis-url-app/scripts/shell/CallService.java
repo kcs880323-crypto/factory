@@ -6,8 +6,12 @@ package app.jarvis.urlapp;
 //  - 블루투스 이어폰을 통화용(SCO·LE 헤드셋)으로 잡고(BtMic), 앱이 직접 AudioRecord(VOICE_COMMUNICATION, 16kHz 모노 16비트)로
 //    그 이어폰 마이크에서 녹음한다 (setPreferredDevice — WebView 마이크·구글 음성 인식을 거치지 않는다. 삼성 폰에서 둘 다 이어폰 마이크를
 //    따르지 않아 주머니 속 폰 마이크로 듣던 1.31 의 문제).
-//  - 말 구간(CallAudio.Vad)을 찾아 WAV 로 사이트의 POST /api/stt (로그인 쿠키 + Origin) 에 보내 글로 받고, 보이지 않는 웹 화면의
-//    window.urlappAsk(글, {session}) 로 묻고(CallAsker), 답을 통화 소리(USAGE_VOICE_COMMUNICATION)로 이어폰에 읽어 준 뒤 다시 듣는다.
+//  - 말 구간(CallAudio.Vad)을 찾아 WAV 로 사이트의 POST /api/stt (로그인 쿠키 + Origin) 에 보내 글로 받고, 사이트의
+//    POST /api/urlapp/ask {text, session} 로 바로 묻고(1.33 — 화면이 꺼지면 숨은 웹 화면이 멈춰 '생각 중'에 갇히던 1.32 문제),
+//    답을 통화 소리(USAGE_VOICE_COMMUNICATION)로 이어폰에 읽어 준 뒤 다시 듣는다. 그 길이 없는 옛 사이트(404)만 숨은 웹 화면(CallAsker).
+//  - 시작할 때 POST /api/stt/warm 으로 PC 의 음성 인식 모델을 미리 올린다 (첫 로딩 약 21초). 10분 넘게 쉬다 말하면 다시.
+//  - 어떤 실패·예외·늦음이 있어도 '생각 중'·'말하는 중'에 갇히지 않는다: 한 차례마다 시간 제한(STALL_*)이 지나면 알리고 다시 듣는다.
+//  - 읽는 크기는 TtsVolume(말하기 볼륨, 기본 70%) — 시스템 볼륨은 바꾸지 않는다. 통화 음량이 80% 이상이면 더 작게 읽고 시작할 때 알려 준다.
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -58,7 +62,11 @@ public class CallService extends Service {
     static final String HOLDER = "callmode";
     private static final String CHANNEL = "urlapp_call";
     static final int NOTE_ID = 0x7401, END_ID = 0x7402;
-    static final long ANSWER_TIMEOUT_MS = 90_000;
+    static final long ANSWER_TIMEOUT_MS = 90_000;  // 숨은 웹 화면으로 물을 때 (옛 사이트)
+    static final int STT_CONNECT_MS = 10_000, STT_READ_MS = 45_000;  // 첫 모델 로딩(약 21초)도 기다린다
+    static final int ASK_CONNECT_MS = 10_000, ASK_READ_MS = 95_000;
+    static final long STALL_THINK_MS = STT_CONNECT_MS + STT_READ_MS + ASK_CONNECT_MS + ASK_READ_MS + 15_000L; // 생각 중 한계
+    static final long REWARM_AFTER_MS = 10 * 60_000L; // 이만큼 쉬었다 말하면 음성 인식을 다시 데운다 (PC 가 15분 뒤 내린다)
     static final long IDLE_END_MS = 30 * 60_000L;   // 이만큼 말이 없으면 끝 (배터리)
     static final long ECHO_MUTE_MS = 300;           // 읽기가 끝난 직후의 울림은 듣지 않는다
     static final long WAKE_MAX_MS = 4 * 3600_000L;
@@ -208,7 +216,8 @@ public class CallService extends Service {
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
     private boolean began, ended, btUsed;
-    private int seq, sttFails, runId;
+    private int seq, sttFails, runId, turn;
+    private long lastNetAt;
     private String shown = "";
 
     @Override
@@ -273,8 +282,7 @@ public class CallService extends Service {
         HotwordService.hold("callmode", true); // '하이 자비스'는 마이크를 놓는다
         requestFocus();
         voice = new Voice(this);
-        asker = new CallAsker(this);
-        asker.preload(); // 첫 질문이 빨리 가게 사이트를 미리 연다
+        warm(); // PC 의 음성 인식을 미리 올린다 (첫 마디가 21초 걸리지 않게)
         BtMic m = BtMic.get(this);
         btL = this::onBt;
         m.addListener(btL);
@@ -288,7 +296,9 @@ public class CallService extends Service {
             worker.start();
             boolean ear = btUsed || BtMic.get(this).starting()
                     || "wired".equals(CallAudio.micKind(preferred == null ? 0 : preferred.getType()));
-            say(ear ? "이어폰 통화 모드예요. 말씀하세요." : "이어폰이 연결되어 있지 않아 폰 마이크로 들어요. 말씀하세요.", this::listen);
+            String hi = ear ? "이어폰 통화 모드예요." : "이어폰이 연결되어 있지 않아 폰 마이크로 들어요.";
+            if (btUsed && TtsVolume.loud(TtsVolume.callRatio(this))) hi += " 소리가 크면 폰 옆 볼륨 버튼으로 줄여 주세요.";
+            say(hi + " 말씀하세요.", this::listen);
         });
     }
 
@@ -305,8 +315,10 @@ public class CallService extends Service {
         quit = true;
         listening = false;
         lastReason = reason;
+        turn++; // 늦게 오는 답은 버린다
         if (voice != null) voice.destroy();
         if (asker != null) asker.destroy();
+        asker = null;
         BtMic m = BtMic.get(this);
         if (btL != null) m.removeListener(btL);
         m.release(HOLDER, 0);
@@ -394,7 +406,9 @@ public class CallService extends Service {
                 if (h != wasHearing) {
                     wasHearing = h;
                     MAIN.post(() -> {
-                        if (listening && !ended) setPhase(h ? CallAudio.HEARING : CallAudio.LISTENING);
+                        if (!listening || ended) return;
+                        setPhase(h ? CallAudio.HEARING : CallAudio.LISTENING);
+                        if (h && SystemClock.elapsedRealtime() - lastNetAt > REWARM_AFTER_MS) warm(); // 말하는 사이에 데운다
                     });
                 }
                 if (utt != null) {
@@ -489,53 +503,153 @@ public class CallService extends Service {
 
     private void heard(byte[] pcm) {
         if (ended) return;
+        final int t = ++turn;
         setPhase(CallAudio.THINKING);
         beep(); // 들었다는 표시 (주머니 속에서 화면을 못 보니까)
-        byte[] wavBytes = CallAudio.wav(pcm, RATE);
+        MAIN.postDelayed(() -> { // 무슨 일이 있어도 '생각 중'에 갇히지 않게
+            if (!ended && t == turn && phase == CallAudio.THINKING) {
+                turn++;
+                say("답이 너무 늦어요. 다시 말씀해 주세요.", this::listen);
+            }
+        }, STALL_THINK_MS);
+        byte[] wavBytes;
+        try {
+            wavBytes = CallAudio.wav(pcm, RATE);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            recover(t, "말을 처리하지 못했어요. 다시 말씀해 주세요.");
+            return;
+        }
         Context app = getApplicationContext();
-        NET.execute(() -> {
-            Stt r = transcribe(app, wavBytes);
-            MAIN.post(() -> sttDone(r));
-        });
+        lastNetAt = SystemClock.elapsedRealtime();
+        net(() -> {
+            Stt r;
+            try {
+                r = transcribe(app, wavBytes);
+            } catch (Throwable e) {
+                r = new Stt(false, 0, CallAudio.sttError(0, ""));
+            }
+            Stt done = r;
+            MAIN.post(() -> sttDone(t, done));
+        }, () -> recover(t, "음성 인식을 시작하지 못했어요. 다시 말씀해 주세요."));
     }
 
-    private void sttDone(Stt r) {
-        if (ended) return;
-        if (!r.ok) {
-            if (CallAudio.loginLost(r.code)) {
-                sayThenEnd(r.text, "login");
-            } else if (++sttFails >= 3) {
-                sayThenEnd(r.text + " 통화 모드를 끝낼게요.", "stt-failed");
-            } else {
-                say(r.text + " 다시 말씀해 주세요.", this::listen);
-            }
-            return;
-        }
-        sttFails = 0;
-        String text = r.text;
-        if (text.isEmpty()) { // 소음뿐이었음
-            listen();
-            return;
-        }
-        heard = clip(text, 200);
-        answer = "";
-        changed();
-        if (CallAudio.isStop(text)) {
-            sayThenEnd("통화 모드를 끝낼게요.", "voice");
-            return;
-        }
-        asker.ask(text, ANSWER_TIMEOUT_MS, (ok, a) -> {
-            if (ended) return;
-            if (!ok) {
-                say(a, this::listen);
+    /** 이 차례(t)가 아직 살아 있으면 이유를 말하고 다시 듣는다. */
+    private void recover(int t, String why) {
+        if (ended || t != turn) return;
+        turn++;
+        say(why, this::listen);
+    }
+
+    private void sttDone(int t, Stt r) {
+        if (ended || t != turn) return;
+        try {
+            if (!r.ok) {
+                if (CallAudio.loginLost(r.code)) {
+                    turn++;
+                    sayThenEnd(r.text, "login");
+                } else if (++sttFails >= 3) {
+                    turn++;
+                    sayThenEnd(r.text + " 통화 모드를 끝낼게요.", "stt-failed");
+                } else {
+                    recover(t, r.text + " 다시 말씀해 주세요.");
+                }
                 return;
             }
-            answer = clip(a, 300);
+            sttFails = 0;
+            String text = r.text;
+            if (text.isEmpty()) { // 소음뿐이었음
+                turn++;
+                listen();
+                return;
+            }
+            heard = clip(text, 200);
+            answer = "";
             changed();
-            String s = VoiceChat.speakable(a);
-            if (s.isEmpty()) listen();
-            else say(s, this::listen);
-        });
+            if (CallAudio.isStop(text)) {
+                turn++;
+                sayThenEnd("통화 모드를 끝낼게요.", "voice");
+                return;
+            }
+            ask(t, text);
+        } catch (RuntimeException e) {
+            recover(t, "잠깐 문제가 있었어요. 다시 말씀해 주세요.");
+        }
+    }
+
+    /** 사이트에 바로 묻는다 (POST /api/urlapp/ask). 옛 사이트(404)면 숨은 웹 화면으로. */
+    private void ask(int t, String text) {
+        Context app = getApplicationContext();
+        String session = ChatSession.current(app);
+        lastNetAt = SystemClock.elapsedRealtime();
+        net(() -> {
+            Ask a;
+            try {
+                a = askServer(app, text, session);
+            } catch (Throwable e) {
+                a = new Ask(false, 0, CallAudio.askError(0, ""));
+            }
+            Ask done = a;
+            MAIN.post(() -> answered(t, text, done));
+        }, () -> recover(t, "자비스에 묻지 못했어요. 다시 말씀해 주세요."));
+    }
+
+    private void answered(int t, String question, Ask a) {
+        if (ended || t != turn) return;
+        try {
+            if (!a.ok && CallAudio.askMissing(a.code)) { // 옛 사이트 — 숨은 웹 화면으로 묻는다
+                if (asker == null) asker = new CallAsker(this);
+                asker.ask(question, ANSWER_TIMEOUT_MS, (ok, ans) -> {
+                    if (ended || t != turn) return;
+                    if (ok) speakAnswer(t, ans);
+                    else recover(t, ans);
+                });
+                return;
+            }
+            if (!a.ok) {
+                if (CallAudio.loginLost(a.code)) {
+                    turn++;
+                    sayThenEnd(a.text, "login");
+                } else {
+                    recover(t, a.text);
+                }
+                return;
+            }
+            speakAnswer(t, a.text);
+        } catch (RuntimeException e) {
+            recover(t, "답을 읽지 못했어요. 다시 말씀해 주세요.");
+        }
+    }
+
+    private void speakAnswer(int t, String a) {
+        if (ended || t != turn) return;
+        turn++;
+        answer = clip(a, 300);
+        changed();
+        String s = VoiceChat.speakable(a);
+        if (s.isEmpty()) listen();
+        else say(s, this::listen);
+    }
+
+    /** 네트워크 일 (한 줄로 차례대로). 맡기지도 못하면 fail. */
+    private static void net(Runnable job, Runnable fail) {
+        try {
+            NET.execute(job);
+        } catch (RuntimeException e) {
+            fail.run();
+        }
+    }
+
+    /** POST /api/stt/warm — PC 의 음성 인식 모델을 미리 올린다 (결과는 보지 않는다). */
+    private void warm() {
+        Context app = getApplicationContext();
+        lastNetAt = SystemClock.elapsedRealtime();
+        net(() -> {
+            try {
+                post(app, "/api/stt/warm", "{}", STT_CONNECT_MS, 15_000);
+            } catch (Throwable ignored) {
+                // 데우지 못해도 첫 마디가 조금 늦을 뿐
+            }
+        }, () -> { });
     }
 
     private void say(String text, Runnable after) {
@@ -543,10 +657,28 @@ public class CallService extends Service {
         listening = false;
         setPhase(CallAudio.SPEAKING);
         final int my = ++seq;
-        voice.speak("call" + my, text, "", 1f, 1f, ev -> {
-            if ("tts-start".equals(ev.optString("type")) || ended || my != seq) return;
+        String t = text == null ? "" : text;
+        try {
+            voice.speak("call" + my, t, "", 1f, 1f, ev -> {
+                if ("tts-start".equals(ev.optString("type")) || ended || my != seq) return;
+                after.run();
+            });
+        } catch (RuntimeException e) { // 읽어 주기 엔진 문제 — 말없이 다음으로
+            seq++;
             after.run();
-        });
+            return;
+        }
+        // 읽기 엔진이 끝을 알리지 않아도 '말하는 중'에 갇히지 않게 (글 길이만큼 넉넉히)
+        MAIN.postDelayed(() -> {
+            if (ended || my != seq || phase != CallAudio.SPEAKING) return;
+            seq++;
+            try {
+                voice.stopSpeaking();
+            } catch (RuntimeException ignored) {
+                // 이미 멈춤
+            }
+            after.run();
+        }, CallAudio.speakLimitMs(t));
     }
 
     private void sayThenEnd(String text, String reason) {
@@ -560,7 +692,8 @@ public class CallService extends Service {
     private void beep() {
         try {
             int stream = BtMic.get(this).on() ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_MUSIC;
-            ToneGenerator g = new ToneGenerator(stream, 60);
+            int vol = Math.max(10, Math.round(60 * TtsVolume.get(this) / TtsVolume.DEFAULT)); // 말하기 볼륨에 맞춰 (기본 60)
+            ToneGenerator g = new ToneGenerator(stream, Math.min(100, vol));
             g.startTone(ToneGenerator.TONE_PROP_BEEP, 120);
             MAIN.postDelayed(g::release, 400);
         } catch (RuntimeException ignored) {
@@ -584,13 +717,53 @@ public class CallService extends Service {
 
     /** 사이트의 POST /api/stt 로 말을 글로 바꾼다 (작업 스레드). 실패면 말해 줄 이유. */
     static Stt transcribe(Context ctx, byte[] wavBytes) {
+        Resp r = post(ctx, "/api/stt", CallAudio.sttBody(wavBytes), STT_CONNECT_MS, STT_READ_MS);
+        if (r.code == 200) return new Stt(true, r.code, CallAudio.sttText(r.body));
+        return new Stt(false, r.code, r.code == -1 ? "앱 설정에 주소가 없어요." : CallAudio.sttError(r.code, r.body));
+    }
+
+    static final class Ask {
+        final boolean ok;
+        final int code;
+        final String text;
+
+        Ask(boolean ok, int code, String text) {
+            this.ok = ok;
+            this.code = code;
+            this.text = text == null ? "" : text;
+        }
+    }
+
+    /** 사이트의 POST /api/urlapp/ask {text, session} → {ok, text} (작업 스레드). */
+    static Ask askServer(Context ctx, String text, String session) {
+        Resp r = post(ctx, "/api/urlapp/ask", CallAudio.askBody(text, session), ASK_CONNECT_MS, ASK_READ_MS);
+        if (r.code == 200) {
+            String a = CallAudio.askText(r.body);
+            if (!a.isEmpty()) return new Ask(true, 200, a);
+            return new Ask(false, 200, CallAudio.askError(200, r.body));
+        }
+        return new Ask(false, r.code, r.code == -1 ? "앱 설정에 주소가 없어요." : CallAudio.askError(r.code, r.body));
+    }
+
+    static final class Resp {
+        final int code; // -1 주소 없음, 0 연결·시간 초과·예외
+        final String body;
+
+        Resp(int code, String body) {
+            this.code = code;
+            this.body = body == null ? "" : body;
+        }
+    }
+
+    /** 사이트에 JSON 을 보낸다 (작업 스레드): 앱 웹 화면의 로그인 쿠키 + Origin(같은 출처 검사), 다른 곳으로 넘기면 따라가지 않는다. */
+    static Resp post(Context ctx, String path, String json, int connectMs, int readMs) {
         String origin = AlarmSync.origin(ctx);
-        if (origin == null) return new Stt(false, 0, "앱 설정에 주소가 없어요.");
+        if (origin == null) return new Resp(-1, "");
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(origin + "/api/stt").openConnection();
-            c.setConnectTimeout(10_000);
-            c.setReadTimeout(45_000);
+            c = (HttpURLConnection) new URL(origin + path).openConnection();
+            c.setConnectTimeout(connectMs);
+            c.setReadTimeout(readMs);
             c.setInstanceFollowRedirects(false); // 로그인 화면 등 다른 곳으로 넘기면 읽지 않는다
             c.setUseCaches(false);
             try {
@@ -600,7 +773,7 @@ public class CallService extends Service {
             } catch (RuntimeException ignored) {
                 // 웹 화면 구성 요소를 쓸 수 없는 때 (업데이트 중 등)
             }
-            byte[] body = CallAudio.sttBody(wavBytes).getBytes(StandardCharsets.UTF_8);
+            byte[] body = json.getBytes(StandardCharsets.UTF_8);
             c.setDoOutput(true);
             c.setRequestMethod("POST");
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -611,11 +784,9 @@ public class CallService extends Service {
                 out.write(body);
             }
             int code = c.getResponseCode();
-            String resp = read(code >= 400 ? c.getErrorStream() : c.getInputStream());
-            if (code == 200) return new Stt(true, code, CallAudio.sttText(resp));
-            return new Stt(false, code, CallAudio.sttError(code, resp));
+            return new Resp(code, read(code >= 400 ? c.getErrorStream() : c.getInputStream()));
         } catch (Exception e) {
-            return new Stt(false, 0, CallAudio.sttError(0, ""));
+            return new Resp(0, "");
         } finally {
             if (c != null) c.disconnect();
         }

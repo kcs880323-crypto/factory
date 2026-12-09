@@ -6,6 +6,7 @@ package app.jarvis.urlapp;
 //   · '근처 기기' 권한 (안드로이드 12+ — 없으면 기기 목록·이름을 못 볼 수 있어 한 번 허용받는다)
 //   · 짝지은 기기 중 '차로 쓰기' 고르기 (이름이 패턴에 맞는 기기는 자동)
 //   · 이어폰 통화 마이크(--bt-mic): 켜기/끄기, 지금 쓸 수 있는 블루투스 이어폰 (2026-12-09 — 이어폰·차와 안 맞으면 여기서 끈다)
+//   · 🔊 자비스 말하기 볼륨 (1.33): 10~100%, 기본 70% — 시스템 볼륨은 그대로 두고 읽어 주기만 (TtsVolume). 손을 떼면 그 크기로 한 번 읽어 준다.
 // 바로가기 이름: 둘 다 있으면 '블루투스', 차만 '차량 블루투스', 이어폰 마이크만 '이어폰 마이크'.
 
 import android.Manifest;
@@ -26,6 +27,7 @@ import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.List;
@@ -35,6 +37,9 @@ public class CarSettingsActivity extends Activity {
     private static final int BLUE = Color.rgb(59, 111, 217), INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139);
     private static final int REQ = 51;
     private LinearLayout panel;
+    private boolean dragging; // 볼륨 슬라이더를 끄는 중에는 다시 그리지 않는다
+    private Voice preview;    // 볼륨 들어 보기
+    private int previewSeq;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -61,20 +66,30 @@ public class CarSettingsActivity extends Activity {
     }
 
     private final CallService.Listener callL = () -> { // 통화 모드 상태가 바뀌면 (듣는 중·생각 중·끝남) 다시 그린다
-        if (!isFinishing()) render();
+        if (!isFinishing() && !dragging) render();
+        TtsVolume.keys(this);
     };
 
     @Override
     protected void onResume() {
         super.onResume();
         CallService.addListener(callL);
+        TtsVolume.keys(this); // 볼륨 버튼 = 지금 목소리가 나가는 길
         render(); // 권한 화면에서 돌아왔을 때도
     }
 
     @Override
     protected void onPause() {
         CallService.removeListener(callL);
+        if (preview != null) preview.stopSpeaking();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (preview != null) preview.destroy();
+        preview = null;
+        super.onDestroy();
     }
 
     private void render() {
@@ -88,6 +103,7 @@ public class CarSettingsActivity extends Activity {
             return;
         }
         if (mic && CallService.built(this)) renderCall();
+        if (mic) renderVolume();
         if (mic) renderMic(car || CallService.built(this)); // 여러 칸이면 칸마다 제목
         if (car) renderCar();
         button("닫기", false).setOnClickListener(v -> finish());
@@ -113,6 +129,47 @@ public class CarSettingsActivity extends Activity {
         state.setPadding(0, dp(10), 0, dp(2));
         String why = CallAudio.reasonText(CallService.lastReason());
         state.setText(on ? "지금: " + CallService.statusText() : why.isEmpty() ? "꺼져 있어요." : "최근: " + why);
+    }
+
+    /** 🔊 자비스 말하기 볼륨: 슬라이더(10~100%). 시스템 볼륨은 바꾸지 않는다. */
+    private void renderVolume() {
+        TextView head = text(16, INK, true);
+        head.setPadding(0, dp(16), 0, 0);
+        int now = TtsVolume.percent(TtsVolume.get(this));
+        head.setText("🔊 자비스 말하기 볼륨: " + now + "%");
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(90); // 10~100%
+        bar.setProgress(Math.max(0, Math.min(90, now - 10)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        lp.topMargin = dp(4);
+        panel.addView(bar, lp);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                head.setText("🔊 자비스 말하기 볼륨: " + (p + 10) + "%");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+                dragging = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                dragging = false;
+                TtsVolume.set(CarSettingsActivity.this, s.getProgress() + 10);
+                if (!CallService.on()) { // 통화 중이면 통화가 읽는 것과 겹치지 않게 들어 보기는 하지 않는다
+                    if (preview == null) preview = new Voice(getApplicationContext());
+                    preview.stopSpeaking();
+                    preview.speak("vol" + (++previewSeq), "이 크기로 말할게요.", "", 1f, 1f, null);
+                }
+            }
+        });
+        TextView info = text(13, GRAY, false);
+        info.setPadding(0, dp(2), 0, dp(4));
+        String loud = TtsVolume.loud(TtsVolume.callRatio(this)) ? " 지금 폰의 통화 음량이 높아서 이어폰 통화 소리로 읽을 때는 조금 더 작게 읽어요." : "";
+        info.setText("자비스가 읽어 주는 목소리만 줄이고 키워요 (폰의 미디어·통화 볼륨은 그대로). 기본 70%. "
+                + "이어폰으로 말하는 중에는 폰 옆 볼륨 버튼으로도 바로 줄일 수 있어요." + loud);
     }
 
     /** 이어폰 통화 마이크: 켜기/끄기, 쓸 수 있는 이어폰, 지금 쓰는 중인지. */

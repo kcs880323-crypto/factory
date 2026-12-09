@@ -6,6 +6,7 @@ package app.jarvis.urlapp;
 // 메인 스레드에서만 부른다. 마이크 권한(RECORD_AUDIO)은 MainActivity 가 먼저 받는다.
 // 이어폰 통화 마이크(--bt-mic, BtMic): listen(…, bt=true) 이면 블루투스 이어폰을 통화용으로 바꾸고(최대 1.5초 기다림) 듣는다 —
 // 끝나면 잠깐(2.5초) 뒤 음악 길로 되돌린다. 이어폰 마이크로 듣는 동안의 읽어 주기는 통화 소리(USAGE_VOICE_COMMUNICATION)로 이어폰에.
+// 읽는 크기는 TtsVolume (말하기 볼륨, 기본 70%) — 시스템 볼륨은 건드리지 않는다 (1.33).
 
 import android.content.Context;
 import android.content.Intent;
@@ -364,9 +365,18 @@ final class Voice {
         if (say.length() > max) say = say.substring(0, max);
         ttsEvents.put(id, ev);
         routeTts();
-        if (tts.speak(say, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) {
+        // 소리 크기: 시스템 볼륨은 그대로 두고 엔진에 '이만큼'만 (TtsVolume — 기본 70%, 통화 소리이고 통화 음량이 크면 더 작게)
+        Bundle params = new Bundle();
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume());
+        if (tts.speak(say, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) {
             ttsFinished(id, "synthesis-failed");
         }
+    }
+
+    /** 지금 읽을 크기 (0.07~1.0): 저장한 말하기 볼륨 × 통화 소리 귀 보호. */
+    float volume() {
+        boolean comm = ttsRoute == 1;
+        return TtsVolume.gain(TtsVolume.get(ctx), comm, comm ? TtsVolume.callRatio(ctx) : 0f);
     }
 
     private void ttsFinished(String id, String error) {

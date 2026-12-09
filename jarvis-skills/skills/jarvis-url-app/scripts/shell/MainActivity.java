@@ -409,7 +409,10 @@ public class MainActivity extends Activity {
         speechJs = readAssetOrNull("urlapp-speech.js");
         if (speechJs != null) web.addJavascriptInterface(new SpeechBridge(), "UrlAppSpeech");
         if (speechJs != null && BtMic.built(this)) { // 이어폰 마이크가 붙거나 끊기면 사이트에 알린다 (urlappbluetoothmic 이벤트)
-            btListener = m -> sendBtMic("", m);
+            btListener = m -> {
+                sendBtMic("", m);
+                TtsVolume.keys(this); // 볼륨 버튼 = 지금 목소리가 나가는 길 (통화 소리면 통화 음량)
+            };
             BtMic.get(this).addListener(btListener);
         }
         if (speechJs != null && CallService.built(this)) {
@@ -1166,6 +1169,15 @@ public class MainActivity extends Activity {
             if (dlToken.equals(token)) runOnUiThread(() -> voice().stopSpeaking());
         }
 
+        /** window.urlappTtsVolume(0.1~1.0 | 없음): 앱의 말하기 볼륨을 저장하고(시스템 볼륨은 그대로) 지금 값을 돌려준다. v < 0 = 읽기만. */
+        @JavascriptInterface
+        public double ttsVolume(String token, double v) {
+            if (!dlToken.equals(token)) return -1;
+            Context c = getApplicationContext();
+            float now = v < 0 || Double.isNaN(v) ? TtsVolume.get(c) : TtsVolume.set(c, v);
+            return Math.round(now * 100f) / 100.0;
+        }
+
         @JavascriptInterface
         public void answer(String token, String id, String text, boolean ok) {
             if (!dlToken.equals(token)) return;
@@ -1654,6 +1666,7 @@ public class MainActivity extends Activity {
         // (안드로이드 14+ 는 앱이 앞에 있을 때만 마이크 서비스를 켤 수 있다)
         HotwordService.hold("app", true);
         HotwordService.appVisible(this);
+        TtsVolume.keys(this);
         long away = pausedAt == 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
         if (away >= START_TAB_AGAIN_MS && pageReady && web != null) clickStartTab(web.getUrl(), true); // 오래 나가 있다 다시 열면 시작 탭으로
         maybeLiveReload();

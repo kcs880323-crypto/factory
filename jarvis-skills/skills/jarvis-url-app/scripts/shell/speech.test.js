@@ -60,7 +60,13 @@ function check(label, cond, detail) {
     window.UrlAppSpeech = { listen: rec("listen"), stop: rec("stop"), abort: rec("abort"), speak: rec("speak"),
       cancelSpeak: rec("cancelSpeak"), answer: rec("answer"), answer2: rec("answer2"), btMic: rec("btMic"),
       btMicBuilt: (t) => t === tok, // 이어폰 마이크(--bt-mic) 가 있는 앱
-      callMode: rec("callMode"), callModeBuilt: (t) => t === tok }; // 이어폰 통화 모드(--call-mode) 가 있는 앱
+      callMode: rec("callMode"), callModeBuilt: (t) => t === tok, // 이어폰 통화 모드(--call-mode) 가 있는 앱
+      ttsVolume: function (t, v) { // 말하기 볼륨 (1.33): 앱이 저장한 값을 돌려준다
+        window.__calls.push({ name: "ttsVolume", args: [v], tokenOk: t === tok });
+        if (t !== tok) return -1;
+        if (v > 0) window.__vol = v > 1 ? v / 100 : v;
+        return window.__vol || 0.7;
+      } };
   }, TOKEN);
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify("other"))); // 두 번 넣어도 한 번만
@@ -223,6 +229,24 @@ function check(label, cond, detail) {
     cm.events.length === 3 && cm.events[0].heard === "오늘 일정 알려줘" && cm.events[1].reason === "phone-call"
     && cm.btEvents === 0, cm);
 
+  // 말하기 볼륨 (1.33): window.urlappTtsVolume
+  const vol = await page.evaluate(() => {
+    const before = window.__calls.length;
+    const out = { kind: typeof window.urlappTtsVolume };
+    out.read = window.urlappTtsVolume();
+    out.set = window.urlappTtsVolume(0.65);
+    out.read2 = window.urlappTtsVolume();
+    out.pct = window.urlappTtsVolume(80);
+    out.bad = window.urlappTtsVolume("abc");
+    out.calls = window.__calls.slice(before).map((c) => [c.name, c.tokenOk, c.args[0]]);
+    return out;
+  });
+  check("말하기 볼륨: urlappTtsVolume 이 있고 바로 숫자를 돌려줌 (없음=지금 값 0.7, 0.65 저장, 80=퍼센트)",
+    vol.kind === "function" && vol.read === 0.7 && vol.set === 0.65 && vol.read2 === 0.65 && vol.pct === 0.8 && vol.bad === 0.8, vol);
+  check("말하기 볼륨: 토큰과 함께 앱에 요청, 인자 없음·숫자 아님은 -1(읽기만)",
+    JSON.stringify(vol.calls) === JSON.stringify([["ttsVolume", true, -1], ["ttsVolume", true, 0.65], ["ttsVolume", true, -1],
+      ["ttsVolume", true, 80], ["ttsVolume", true, -1]]), vol.calls);
+
   // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
   const nob = await browser.newPage();
   await nob.setContent("<!doctype html><html lang='ko-KR'><body>x</body></html>");
@@ -234,16 +258,17 @@ function check(label, cond, detail) {
         b.btMic ? { btMic() {}, btMicBuilt() { return false; }, callMode() {}, callModeBuilt() { return false; } } : {});
     }, { btMic: !!bridge.btMic });
     await nob.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
-    noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic + "/" + typeof window.urlappCallMode));
+    noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic + "/" + typeof window.urlappCallMode + "/" + typeof window.urlappTtsVolume));
   }
   await nob.close();
-  check("이어폰 마이크·통화 모드: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic·urlappCallMode 가 없음",
-    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined", "undefined/undefined"]), noKinds);
+  check("이어폰 마이크·통화 모드: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic·urlappCallMode 가 없음 (옛 앱엔 urlappTtsVolume 도 없음)",
+    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined/undefined", "undefined/undefined/undefined"]), noKinds);
   const sig = /@JavascriptInterface\s+public void listen\(String token, String lang, boolean partial, boolean continuous\)/.test(MAIN)
     && /voice\(\)\.listen\(lang, partial, !continuous,/.test(MAIN)
     && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN)
     && /public boolean callModeBuilt\(String token\)/.test(MAIN) && /public void callMode\(String token, String id, String mode\)/.test(MAIN)
-    && /st\.put\("type", "call-mode"\)/.test(MAIN);
+    && /st\.put\("type", "call-mode"\)/.test(MAIN)
+    && /public double ttsVolume\(String token, double v\)/.test(MAIN);
   check("앱 쪽(MainActivity) 통로가 같은 모양: listen(토큰, 언어, 중간 결과, continuous) — 한 마디 듣기만 이어폰, btMic·btMicBuilt, callMode·callModeBuilt", sig, "");
 
   // 읽어 주기

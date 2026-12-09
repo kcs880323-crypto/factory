@@ -8,9 +8,11 @@
 // (continuous=true — 호출어처럼 늘 켜 두는 듣기 — 는 이어폰을 통화용으로 바꾸지 않는다). 사이트가 직접 잡고 놓으려면
 // window.urlappBluetoothMic(true|false) → Promise<{on, starting, device, reason, message, enabled, held}> (인자 없이 부르면 지금 상태),
 // 붙거나 끊기면 window 에 "urlappbluetoothmic" 이벤트(detail = 같은 모양). 서버 녹음(getUserMedia) 전에 await 하고, 끝나면 false.
-// 이어폰 통화 모드(--call-mode 앱): 앱이 직접 이어폰 마이크로 녹음해 사이트의 /api/stt 로 글로 바꾸고 urlappAsk 로 묻고 이어폰으로 읽어 준다
+// 이어폰 통화 모드(--call-mode 앱): 앱이 직접 이어폰 마이크로 녹음해 사이트의 /api/stt 로 글로 바꾸고 /api/urlapp/ask 로 묻고 이어폰으로 읽어 준다
 // (화면이 꺼져도·주머니에서도). window.urlappCallMode(true|false) → Promise<{on, phase, mic, micType, since, heard, answer, reason, message}>
 // (인자 없이 부르면 지금 상태), 바뀔 때마다 window 에 "urlappcallmode" 이벤트(detail = 같은 모양). 켜져 있는 동안 사이트는 마이크를 열지 않는다.
+// 말하기 볼륨(1.33): window.urlappTtsVolume(0.1~1.0) → 저장한 값(숫자, 바로 돌려줌), 인자 없이 부르면 지금 값. 앱의 읽어 주기
+// (speechSynthesis·대화 창·이어폰 통화) 크기만 바꾸고 폰의 시스템 볼륨은 그대로 둔다. 기본 0.7. 1~100 을 주면 퍼센트로 본다.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -190,6 +192,14 @@
     B.speak(token, id, String(u.text == null ? "" : u.text), String(lang), Number(u.rate) || 1, Number(u.pitch) || 1);
   };
   synth.cancel = function () { B.cancelSpeak(token); };
+  if (typeof B.ttsVolume === "function") {
+    define("urlappTtsVolume", function (v) {
+      var n = v === undefined || v === null || v === "" ? -1 : Number(v);
+      if (!(n > 0)) n = -1; // 숫자가 아니거나 0 이하면 읽기만
+      var r = Number(B.ttsVolume(token, n));
+      return r > 0 ? r : null;
+    });
+  }
   synth.pause = function () { synth.paused = true; };
   synth.resume = function () { synth.paused = false; };
   synth.getVoices = function () { return [VOICE]; };
