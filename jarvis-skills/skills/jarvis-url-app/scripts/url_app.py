@@ -767,7 +767,7 @@ def android_string(s):
 def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widget_label=False, widget_alt=False,
                  view_hosts=(), update=False, widget_extra_sizes=0, mic=False, notify=False, hotword=False,
                  voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False, car=False,
-                 bt_mic=False):
+                 bt_mic=False, call_mode=False):
     """cards: None(없음) | "intent"(MacroDroid 가 보내 줌) | "listener"(앱이 직접 알림 읽기).
     widget_label: 첫 위젯에 따로 이름(@string/widget_name)이 있는지. widget_alt: 두 번째 위젯(@string/widget_alt_name)."""
     orient = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(orientation)
@@ -935,6 +935,24 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
     # --bt-mic: 블루투스 이어폰 통화 마이크 — 듣는 동안 통화 길(SCO·LE 헤드셋)로 바꾸는 권한 (일반 권한, 묻지 않음)
     if bt_mic:
         card_perm += '\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />'
+    # --call-mode: 이어폰 통화 모드 = 마이크 전경 서비스(화면이 꺼져도 녹음·'통화 종료' 알림), CPU 깨워 두기, 켜고 끄는 창(바로가기 '이어폰 통화')
+    if call_mode:
+        for perm in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE", "WAKE_LOCK", "POST_NOTIFICATIONS"):
+            if f'"android.permission.{perm}"' not in card_perm:
+                card_perm += f'\n    <uses-permission android:name="android.permission.{perm}" />'
+        card_parts += f"""
+        <service
+            android:name="app.jarvis.urlapp.CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <activity
+            android:name="app.jarvis.urlapp.CallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity="{app_id}.call"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:label="@string/sc_call" />"""
     if car or bt_mic:  # 설정 창 (바로가기 '블루투스'·'차량 블루투스'·'이어폰 마이크')
         card_parts += f"""
         <activity
@@ -1070,7 +1088,7 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
 
 
 def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=False, mic=False, hotword=None, car=False,
-                    bt_mic=False):
+                    bt_mic=False, call_mode=False):
     def w(rel, text):
         p = res / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1095,6 +1113,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_hotword">{android_string(hotword or "호출어")}</string>
     <string name="sc_car">{bt_ko[0]}</string>
     <string name="sc_car_long">{bt_ko[1]}</string>
+    <string name="sc_call">이어폰 통화</string>
+    <string name="sc_call_long">이어폰 통화 모드 (주머니에서도)</string>
 </resources>
 """)
     w("values-en/strings.xml", f"""<?xml version="1.0" encoding="utf-8"?>
@@ -1109,6 +1129,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_hotword">Wake word</string>
     <string name="sc_car">{bt_en[0]}</string>
     <string name="sc_car_long">{bt_en[1]}</string>
+    <string name="sc_call">Earphone call</string>
+    <string name="sc_call_long">Earphone call mode (screen off)</string>
 </resources>
 """)
     w("values/colors.xml", f"""<?xml version="1.0" encoding="utf-8"?>
@@ -1176,17 +1198,25 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
             android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CarSettingsActivity" />
     </shortcut>
 """
+    # '이어폰 통화' (--call-mode): 통화 모드를 켜고 끄는 창 (화면 없이 잠깐 떴다가 닫힌다)
+    call_shortcut = """    <shortcut android:shortcutId="call" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_call" android:shortcutLongLabel="@string/sc_call_long">
+        <intent android:action="app.jarvis.urlapp.action.CALL"
+            android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CallActivity" />
+    </shortcut>
+"""
     # 런처는 바로가기를 4개까지 보여 준다 → 필요한 것부터 (호출어가 있으면 '브라우저에서 열기'가 빠진다)
-    picks = [("mic", "sc_mic", "MIC", mic), ("hotword", "sc_hotword", "HOTWORD", bool(hotword)),
+    picks = [("mic", "sc_mic", "MIC", mic), ("call", "sc_call", "CALL", call_mode), ("hotword", "sc_hotword", "HOTWORD", bool(hotword)),
              ("pause", "sc_pause", "PAUSE", cards == "listener"), ("car", "sc_car", "CAR", car or bt_mic),
              ("cards", "sc_cards", "CARDS", cards), ("update", "sc_update", "UPDATE", update),
              ("home", "sc_home", "HOME", True), ("browser", "sc_browser", "BROWSER", True)]
     picks = [x for x in picks if x[3]][:4]
-    order = ["pause", "mic", "hotword", "car", "home", "browser", "cards", "update"]  # 보이는 순서는 예전과 같게 (사용 중지는 가장 먼저 — 급할 때 쓴다)
+    order = ["pause", "mic", "call", "hotword", "car", "home", "browser", "cards", "update"]  # 보이는 순서는 예전과 같게 (사용 중지는 가장 먼저 — 급할 때 쓴다)
     picks.sort(key=lambda x: order.index(x[0]))
     w("xml/shortcuts.xml", '<?xml version="1.0" encoding="utf-8"?>\n'
       '<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n'
       + "".join(pause_shortcut.format(pkg=app_id) if sid == "pause" else car_shortcut.format(pkg=app_id) if sid == "car"
+                else call_shortcut.format(pkg=app_id) if sid == "call"
                 else shortcut.format(sid=sid, label=label, action=action, pkg=app_id, cls=SHELL_CLASS)
                 for sid, label, action, _ in picks)
       + "</shortcuts>\n")
@@ -1417,6 +1447,15 @@ HOTWORD_ICON = """<?xml version="1.0" encoding="utf-8"?>
     android:viewportWidth="24" android:viewportHeight="24">
     <path android:fillColor="#FFFFFFFF"
         android:pathData="M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z" />
+</vector>
+"""
+
+CALL_ICON = """<?xml version="1.0" encoding="utf-8"?>
+<!-- 이어폰 통화 모드 알림의 작은 아이콘 (헤드셋 마이크, Material Icons "headset_mic", Apache-2.0) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M12,1c-4.97,0 -9,4.03 -9,9v7c0,1.66 1.34,3 3,3h3v-8H5v-2c0,-3.87 3.13,-7 7,-7s7,3.13 7,7v2h-4v8h4v1h-7v2h6c1.66,0 3,-1.34 3,-3V10c0,-4.97 -4.03,-9 -9,-9z" />
 </vector>
 """
 
@@ -2622,11 +2661,11 @@ def save_registry(home, reg):
 
 EXPLICIT_KEYS = ("name", "icon", "icon_color", "accent", "widget", "widget_param", "cards", "cards_via", "color", "bg", "orientation", "external", "allow_host", "desktop",
                  "fullscreen", "keep_awake", "dark", "id", "update_url", "live", "widget_style", "mic", "widget_sizes", "notify",
-                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic")
+                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode")
 DEFAULTS = {"orientation": "auto", "external": "browser", "allow_host": [], "desktop": False,
             "fullscreen": False, "keep_awake": False, "dark": "auto", "live": False, "widget_style": "auto", "mic": False, "notify": False,
             "update_encrypt": False, "hotword": False, "hotword_phrase": [], "voice_icon": False, "voice_icon_name": None, "watch": False,
-            "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False}
+            "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False, "call_mode": False}
 
 
 def cmd_build(args):
@@ -2713,6 +2752,9 @@ def cmd_build(args):
         bt_mic = bool(opt["bt_mic"])  # 블루투스 이어폰 통화 마이크 (듣는 동안 SCO/LE 헤드셋)
         if bt_mic and not opt["mic"]:
             raise Fail("--bt-mic 는 --mic 와 같이 씁니다 (이어폰 마이크로 듣는 것은 앱의 음성 듣기다).")
+        call_mode = bool(opt["call_mode"])  # 이어폰 통화 모드 (앱이 직접 이어폰 마이크로 녹음 → /api/stt → urlappAsk, 화면 꺼져도)
+        if call_mode and not bt_mic:
+            raise Fail("--call-mode 는 --bt-mic(그리고 --mic) 와 같이 씁니다 (통화 모드는 이어폰을 통화용으로 잡아 그 마이크로 녹음한다).")
 
         # 대화 창 아이콘 (--voice-icon): 빅스비 빠른 명령어로 부르는 길 (위젯 마이크와 같은 창이라 --mic 필요)
         voice_icon = None
@@ -2798,7 +2840,10 @@ def cmd_build(args):
         write_resources(res, app_id, name, theme, bg, icon_info["icon_bg"], cards=(cards_via or True) if cards_cfg else False,
                         update=bool(update_url),
                         mic=bool(opt["mic"]), hotword=hotword["phrases"][0] if hotword else None, car=bool(car_bt),
-                        bt_mic=bt_mic)
+                        bt_mic=bt_mic, call_mode=call_mode)
+        if call_mode:  # 통화 중 알림의 작은 아이콘 (헤드셋)
+            (res / "drawable").mkdir(exist_ok=True)
+            (res / "drawable" / "urlapp_call.xml").write_text(CALL_ICON, encoding="utf-8")
         if hotword:
             (res / "drawable").mkdir(exist_ok=True)
             (res / "drawable" / "urlapp_hotword.xml").write_text(HOTWORD_ICON, encoding="utf-8")
@@ -2840,7 +2885,8 @@ def cmd_build(args):
                "desktop": bool(opt["desktop"]),
                "fullscreen": bool(opt["fullscreen"]), "keep_awake": bool(opt["keep_awake"]), "dark": opt["dark"],
                "live": bool(opt["live"]), "mic": bool(opt["mic"]), "notify": bool(opt["notify"]), "accent": accent, "widget_refresh_min": widget_refresh if widget_js else 0,
-               "alarms": bool(opt["alarms"]), "car_bt": car_bt, "bt_mic": bt_mic}
+               "alarms": bool(opt["alarms"]), "car_bt": car_bt, "bt_mic": bt_mic,
+               "call_mode": call_mode}
         if widget_js and refresh_plan[0]:
             cfg["widget_offline"] = True
             cfg["widget_offline_hosts"] = refresh_plan[1]
@@ -2888,7 +2934,7 @@ def cmd_build(args):
                                                                   watch=watch,
                                                                   widget_alt_extra=max(0, len(alt_sizes) - 1),
                                                                   widget_alt_scroll=alt_scroll, alarms=bool(opt["alarms"]),
-                                                                  car=bool(car_bt), bt_mic=bt_mic),
+                                                                  car=bool(car_bt), bt_mic=bt_mic, call_mode=call_mode),
                                                      encoding="utf-8")
 
         say("APK 만드는 중")
@@ -2999,6 +3045,10 @@ def cmd_build(args):
         say("  이어폰 통화 마이크: 있음 (블루투스 이어폰·차 핸즈프리가 연결돼 있으면 대화 창·사이트의 한 마디 듣기를 그 마이크로 — "
             "듣는 동안만 통화 길(SCO), 끝나면 음악 길로. 사이트는 window.urlappBluetoothMic(true|false) 로 직접 잡고 놓을 수 있다. "
             "바로가기 " + ("'블루투스'" if car_bt else "'이어폰 마이크'") + " 설정 창에서 끌 수 있음)")
+    if call_mode:
+        say("  이어폰 통화 모드: 있음 (바로가기 '이어폰 통화'·설정 창·사이트의 window.urlappCallMode(true|false) 로 켜고 끈다 — "
+            "앱이 직접 이어폰 마이크로 녹음(AudioRecord + setPreferredDevice) → 사이트의 POST /api/stt → urlappAsk → 이어폰으로 읽기를 "
+            "화면이 꺼져도 되풀이. 마이크 전경 서비스 + '통화 종료' 알림, '그만'·전화가 오면 끝)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3836,6 +3886,35 @@ def cmd_selftest(args):
                   and re.search(r"string/sc_car\n\s+\(\) \"?차량 블루투스", resa) is not None,
                   (perms_b, cfgb.get("bt_mic"), re.findall(r"string/sc_car\n[^\n]*", resb)))
             check("--bt-mic 는 --mic 없이 거부", raises(lambda: build(base + "/btmic2", "--no-fetch", "--bt-mic")))
+            # --call-mode: 이어폰 통화 모드 (--bt-mic 필요) — 마이크 전경 서비스·CPU 깨우기·켜고 끄는 창·바로가기 '이어폰 통화'
+            build(base + "/callmode", "--no-fetch", "--mic", "--bt-mic", "--call-mode")
+            recc = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/callmode"))
+            mfc = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recc["apk"]], tmp_home, "xmltree")
+            resc = run([tp["aapt2"], "dump", "resources", recc["apk"]], tmp_home, "resources")
+            scc = run([tp["aapt2"], "dump", "xmltree", "--file", "res/xml/shortcuts.xml", recc["apk"]], tmp_home, "xmltree")
+            with zipfile.ZipFile(recc["apk"]) as z:
+                cfgc = json.loads(z.read("assets/urlapp.json"))
+                dexc = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+                speechc = z.read("assets/urlapp-speech.js").decode("utf-8")
+            perms_c = re.findall(r'android:name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mfc)
+            svc_c, act_c = block(mfc, "app.jarvis.urlapp.CallService"), block(mfc, "app.jarvis.urlapp.CallActivity")
+            check("이어폰 통화 모드(--call-mode): 마이크 전경 서비스(내보내지 않음)·켜고 끄는 창(내보내지 않음)·권한(전경 서비스·마이크 유형·"
+                  "CPU 깨우기·알림 한 번·소리 설정·마이크)·바로가기 '이어폰 통화'(4개 이하)·알림 아이콘·설정·urlappCallMode",
+                  re.search(r"foregroundServiceType\(0x[0-9a-f]+\)=(\(type 0x11\))?0x0*80\b", svc_c) is not None
+                  and re.search(no_exp, svc_c) is not None and re.search(no_exp, act_c) is not None
+                  and all(f"android.permission.{x}" in perms_c for x in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE",
+                      "WAKE_LOCK", "POST_NOTIFICATIONS", "MODIFY_AUDIO_SETTINGS", "RECORD_AUDIO"))
+                  and perms_c.count("android.permission.POST_NOTIFICATIONS") == 1 and perms_c.count("android.permission.FOREGROUND_SERVICE") == 1
+                  and '"call"' in scc and "app.jarvis.urlapp.CallActivity" in scc and scc.count("E: shortcut (") <= 4
+                  and re.search(r"string/sc_call\n\s+\(\) \"?이어폰 통화", resc) is not None and "drawable/urlapp_call" in resc
+                  and cfgc.get("call_mode") is True and cfgc.get("bt_mic") is True
+                  and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity"))
+                  and "urlappCallMode" in speechc,
+                  (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
+            check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",
+                  "app.jarvis.urlapp.CallService" not in mfb and "FOREGROUND_SERVICE_MICROPHONE" not in mfb and '"call"' not in scb
+                  and cfgb.get("call_mode") is False and "drawable/urlapp_call" not in resb, cfgb.get("call_mode"))
+            check("--call-mode 는 --bt-mic 없이 거부", raises(lambda: build(base + "/callmode2", "--no-fetch", "--mic", "--call-mode")))
             keyfile = tmp_home / "update-keys" / (ide + ".key")
             check("암호화 업데이트: 열쇠 파일(나만 읽기)과 앱 안 열쇠가 같음", keyfile.is_file()
                   and (os.name == "nt" or (keyfile.stat().st_mode & 0o077) == 0)
@@ -4041,6 +4120,10 @@ def build_parser():
     b.add_argument("--bt-mic", dest="bt_mic", action=argparse.BooleanOptionalAction, default=None,
                    help="블루투스 이어폰 통화 마이크 (--mic 필요): 이어폰(버즈·에어팟)·차 핸즈프리가 있으면 듣는 동안 통화용(SCO/LE)으로 "
                         "바꿔 그 마이크로 듣고 끝나면 음악 길로 되돌린다. 사이트는 window.urlappBluetoothMic(true|false). 설정 창에서 끌 수 있음")
+    b.add_argument("--call-mode", dest="call_mode", action=argparse.BooleanOptionalAction, default=None,
+                   help="이어폰 통화 모드 (--bt-mic 필요): 전화처럼 이어폰으로 계속 대화 — 화면이 꺼져도·주머니에서도. 앱이 직접 이어폰 마이크로 "
+                        "녹음해 사이트의 POST /api/stt({audio: base64 WAV, mime}) 로 글로 바꾸고 urlappAsk 로 물어 이어폰으로 읽는다. "
+                        "바로가기 '이어폰 통화', 사이트는 window.urlappCallMode(true|false)")
     b.add_argument("--alarms", action=argparse.BooleanOptionalAction, default=None,
                    help="사이트의 알람(/urlapp-alarms.json: {alarms:[{id, label, fire_ms}]})을 폰의 정각 알람으로 — 앱이 꺼져 있거나 "
                         "화면이 꺼져 있어도 시계 앱처럼 강한 반복 진동 + 알림(끄기 / 5분 뒤). 끄기·미루기는 POST /api/alarms 로 사이트에도 알린다")

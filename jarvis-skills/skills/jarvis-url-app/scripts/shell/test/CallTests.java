@@ -1,0 +1,208 @@
+package app.jarvis.urlapp;
+
+// 이어폰 통화 모드(--call-mode) 순수 계산 시험 (PC 자바, 안드로이드 없이): 말 구간 찾기·WAV·base64·/api/stt 요청과 응답·
+// 끝내는 말·마이크 고르기·상태 글.
+//   javac -cp json.jar:android.jar -d out shell/CallAudio.java shell/test/CallTests.java
+//   java -cp json.jar:out app.jarvis.urlapp.CallTests
+
+import org.json.JSONObject;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Random;
+
+public class CallTests {
+    static int ok = 0, fail = 0;
+
+    static void check(String label, boolean cond, Object detail) {
+        if (cond) ok++;
+        else fail++;
+        System.out.println("  [" + (cond ? "통과" : "실패") + "] " + label + (cond ? "" : " — " + detail));
+    }
+
+    static final int R = CallAudio.RATE, F = CallAudio.FRAME;
+
+    /** 20ms 조각들: amp 크기의 사인파(말 흉내) 또는 작은 잡음. */
+    static short[] frame(double amp, int idx, Random rnd) {
+        short[] f = new short[F];
+        for (int i = 0; i < F; i++) {
+            double t = (double) (idx * F + i) / R;
+            double v = amp > 0 ? amp * Math.sin(2 * Math.PI * 220 * t) : 0;
+            v += rnd.nextGaussian() * 25; // 조용한 방의 잡음
+            f[i] = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
+        }
+        return f;
+    }
+
+    /** ms 동안 넣고, 나온 말들(마지막 것)을 돌려준다. hearingSeen[0] 은 듣는 중이 한 번이라도 있었는지. */
+    static byte[] feed(CallAudio.Vad v, double amp, int ms, int[] idx, Random rnd, boolean[] hearingSeen, int[] outs) {
+        byte[] last = null;
+        for (int k = 0; k < ms / 20; k++) {
+            byte[] o = v.offer(frame(amp, idx[0]++, rnd), F);
+            if (v.hearing() && hearingSeen != null) hearingSeen[0] = true;
+            if (o != null) {
+                last = o;
+                if (outs != null) outs[0]++;
+            }
+        }
+        return last;
+    }
+
+    public static void main(String[] args) {
+        Random rnd = new Random(7);
+
+        System.out.println("말 구간 찾기 (VAD)");
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            int[] outs = {0};
+            boolean[] seen = {false};
+            feed(v, 0, 1000, idx, rnd, seen, outs);
+            check("조용하면 아무것도 안 나오고 듣는 중도 아님", outs[0] == 0 && !seen[0], outs[0]);
+            byte[] during = feed(v, 3000, 1200, idx, rnd, seen, outs);
+            check("말하는 동안은 '듣는 중'이고 아직 안 끝남", seen[0] && v.hearing() && during == null, v.hearing());
+            byte[] utt = feed(v, 0, 1200, idx, rnd, null, outs);
+            check("0.9초 조용하면 말 하나가 끝난다", utt != null && outs[0] == 1 && !v.hearing(), outs[0]);
+            double sec = utt == null ? 0 : utt.length / 2.0 / R;
+            check("말 앞 0.3초 + 말 1.2초 + 뒤 0.3초 안팎 (1.4~1.9초)", sec >= 1.4 && sec <= 1.9, sec);
+            // 앞부분에 말 시작 전 조용한 소리가 들어 있다 (첫 음절이 잘리지 않게)
+            short first = utt == null ? 0 : (short) ((utt[0] & 0xff) | utt[1] << 8);
+            check("앞머리는 말 전 조용한 부분부터", Math.abs(first) < 400, first);
+        }
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            int[] outs = {0};
+            feed(v, 0, 600, idx, rnd, null, outs);
+            feed(v, 3000, 100, idx, rnd, null, outs); // 톡 (0.1초)
+            byte[] o = feed(v, 0, 1200, idx, rnd, null, outs);
+            check("0.1초짜리 톡 소리는 말로 보지 않는다", o == null && outs[0] == 0, outs[0]);
+            feed(v, 3000, 40, idx, rnd, null, outs);
+            check("0.04초(2조각)는 말 시작도 아님", !v.hearing(), v.hearing());
+        }
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            int[] outs = {0};
+            byte[] o = feed(v, 2500, 800, idx, rnd, null, outs);
+            check("처음 조각부터 말이어도 시작으로 잡는다 (기준을 300 으로 묶음)", v.hearing() || o != null, v.floor());
+        }
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            int[] outs = {0};
+            feed(v, 0, 500, idx, rnd, null, outs);
+            byte[] o = feed(v, 3000, 15_600, idx, rnd, null, outs);
+            check("15초가 넘으면 끊어서 보낸다", o != null && outs[0] == 1 && Math.abs(o.length / 2.0 / R - 15.0) < 0.1,
+                    o == null ? -1 : o.length / 2.0 / R);
+            boolean[] seen = {false};
+            int before = outs[0];
+            feed(v, 3000, 3000, idx, rnd, seen, outs);
+            check("15초 내내 같은 소리(차 소음 등)면 그 크기를 소음으로 보고 다시 열지 않는다", !seen[0] && outs[0] == before, v.floor());
+        }
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            feed(v, 0, 400, idx, rnd, null, null);
+            feed(v, 3000, 300, idx, rnd, null, null);
+            boolean was = v.hearing();
+            v.reset();
+            check("reset 하면 듣던 말을 버린다", was && !v.hearing(), was);
+            byte[] o = feed(v, 0, 1200, idx, rnd, null, null);
+            check("버린 뒤 조용하면 아무것도 안 나온다", o == null, "");
+        }
+
+        System.out.println("WAV · base64 · /api/stt");
+        {
+            byte[] pcm = new byte[] {1, 2, 3, 4, 5, 6};
+            byte[] w = CallAudio.wav(pcm, R);
+            ByteBuffer b = ByteBuffer.wrap(w).order(ByteOrder.LITTLE_ENDIAN);
+            String riff = new String(w, 0, 4, StandardCharsets.US_ASCII), wave = new String(w, 8, 4, StandardCharsets.US_ASCII);
+            String fmt = new String(w, 12, 4, StandardCharsets.US_ASCII), data = new String(w, 36, 4, StandardCharsets.US_ASCII);
+            check("머리말 44바이트 + PCM", w.length == 44 + pcm.length, w.length);
+            check("RIFF·WAVE·fmt·data", riff.equals("RIFF") && wave.equals("WAVE") && fmt.equals("fmt ") && data.equals("data"), riff + wave + fmt + data);
+            check("RIFF 크기 = 36 + 데이터", b.getInt(4) == 36 + pcm.length, b.getInt(4));
+            check("PCM·모노·16kHz·초당 32000바이트·블록 2·16비트", b.getInt(16) == 16 && b.getShort(20) == 1 && b.getShort(22) == 1
+                    && b.getInt(24) == 16000 && b.getInt(28) == 32000 && b.getShort(32) == 2 && b.getShort(34) == 16, "");
+            check("데이터 크기·내용", b.getInt(40) == pcm.length && w[44] == 1 && w[49] == 6, b.getInt(40));
+        }
+        {
+            boolean same = true;
+            String bad = "";
+            for (int n = 0; n <= 10 && same; n++) {
+                byte[] x = new byte[n];
+                rnd.nextBytes(x);
+                same = Base64.getEncoder().encodeToString(x).equals(CallAudio.base64(x));
+                if (!same) bad = n + ": " + CallAudio.base64(x);
+            }
+            byte[] big = new byte[100_003];
+            rnd.nextBytes(big);
+            check("base64 가 자바 표준과 같다 (0~10바이트·10만 바이트)", same && Base64.getEncoder().encodeToString(big).equals(CallAudio.base64(big)), bad);
+        }
+        {
+            byte[] w = CallAudio.wav(new byte[640], R);
+            JSONObject o = new JSONObject(CallAudio.sttBody(w));
+            byte[] back = Base64.getDecoder().decode(o.getString("audio"));
+            check("요청 본문 {audio: base64 WAV, mime: audio/wav}", "audio/wav".equals(o.getString("mime")) && java.util.Arrays.equals(back, w)
+                    && o.length() == 2, o.keySet());
+            int fiveMin = (int) (CallAudio.Vad.MAX_MS / 1000.0 * R * 2 + 44);
+            check("15초 말도 서버 한도(디코드 4MB) 안 — base64 는 약 " + (fiveMin * 4 / 3 / 1024) + "KB", fiveMin < 4_000_000, fiveMin);
+            check("응답의 글 (앞뒤 공백 없앰)", "오늘 일정 알려줘".equals(CallAudio.sttText("{\"text\":\" 오늘 일정 알려줘 \",\"seconds\":1.2}")), "");
+            check("응답이 JSON 이 아니거나 글이 없으면 빈 글", CallAudio.sttText("<html>").isEmpty() && CallAudio.sttText("{}").isEmpty()
+                    && CallAudio.sttText(null).isEmpty(), "");
+            check("401(로그인 필요)은 로그인 안내", CallAudio.sttError(401, "{\"error\":\"로그인이 필요합니다.\",\"login\":true}").contains("로그인")
+                    && CallAudio.loginLost(401) && CallAudio.loginLost(302) && !CallAudio.loginLost(503), "");
+            check("서버가 준 짧은 이유는 그대로", "음성 인식을 쓸 수 없어요".equals(CallAudio.sttError(503, "{\"error\":\"음성 인식을 쓸 수 없어요\"}")), "");
+            check("이유가 없으면 상태 코드별 글", CallAudio.sttError(503, "").contains("PC") && CallAudio.sttError(0, "").contains("연결")
+                    && CallAudio.sttError(413, "").contains("길") && !CallAudio.sttError(500, "x").isEmpty(), "");
+            check("너무 긴 서버 글은 쓰지 않는다", CallAudio.sttError(400, "{\"error\":\"" + "가".repeat(120) + "\"}").length() < 60, "");
+        }
+
+        System.out.println("끝내는 말");
+        for (String s : new String[] {"그만", "그만.", "그만!", "통화 종료", "통화 종료해 줘", "자비스, 그만", "그만해요", "끊어 줘",
+                "통화 끝", "전화 끊어", "종료", "끝.", "Stop!", "hang up"}) {
+            check("끝냄: " + s, CallAudio.isStop(s), "");
+        }
+        for (String s : new String[] {"그만 좀 알려줘", "오늘 일정 알려줘", "통화 종료 시간이 언제야", "끝말잇기 하자", "종료된 회의 정리해줘", "", null}) {
+            check("끝내지 않음: " + s, !CallAudio.isStop(s), "");
+        }
+
+        System.out.println("마이크 고르기");
+        final int SCO = CallAudio.TYPE_BLUETOOTH_SCO, BLE = CallAudio.TYPE_BLE_HEADSET, BUILTIN = CallAudio.TYPE_BUILTIN_MIC,
+                WIRED = CallAudio.TYPE_WIRED_HEADSET, USB = CallAudio.TYPE_USB_HEADSET, TEL = 18;
+        check("붙은 이어폰과 같은 이름의 블루투스 입력", CallAudio.pickInput(new int[] {BUILTIN, SCO, SCO}, new String[] {"SM-F956N", "Buds A", "Buds B"},
+                SCO, "Buds B") == 2, "");
+        check("이름이 달라도 같은 종류면 그것", CallAudio.pickInput(new int[] {BUILTIN, BLE}, new String[] {"SM-F956N", "Buds3"}, BLE, "Galaxy Buds3 Pro") == 1, "");
+        check("블루투스가 붙지 않았으면 블루투스 입력을 고르지 않는다 (유선 이어폰)",
+                CallAudio.pickInput(new int[] {BUILTIN, SCO, WIRED}, new String[] {"p", "b", "w"}, 0, "") == 2, "");
+        check("USB 헤드셋도 유선으로", CallAudio.pickInput(new int[] {BUILTIN, USB}, new String[] {"p", "u"}, 0, "") == 1, "");
+        check("폰 마이크·통화 입력만 있으면 -1 (폰이 고르는 기본)", CallAudio.pickInput(new int[] {BUILTIN, TEL}, new String[] {"p", "t"}, 0, "") == -1
+                && CallAudio.pickInput(new int[0], new String[0], SCO, "x") == -1, "");
+        check("종류 숫자가 AudioDeviceInfo 와 같음", SCO == 7 && BLE == 26 && BUILTIN == 15 && WIRED == 3 && USB == 22
+                && CallAudio.TYPE_USB_DEVICE == 11, "");
+        check("마이크 종류", "bluetooth".equals(CallAudio.micKind(SCO)) && "bluetooth".equals(CallAudio.micKind(BLE))
+                && "wired".equals(CallAudio.micKind(WIRED)) && "phone".equals(CallAudio.micKind(BUILTIN))
+                && "".equals(CallAudio.micKind(0)) && "other".equals(CallAudio.micKind(TEL)), "");
+        check("마이크 이름", "Galaxy Buds3 Pro (블루투스 이어폰)".equals(CallAudio.micLabel(SCO, " Galaxy Buds3 Pro "))
+                && "폰 마이크".equals(CallAudio.micLabel(BUILTIN, "SM-F956N")) && "유선 이어폰".equals(CallAudio.micLabel(WIRED, ""))
+                && "".equals(CallAudio.micLabel(0, "")), CallAudio.micLabel(SCO, " Galaxy Buds3 Pro "));
+
+        System.out.println("전화 · 상태 글");
+        check("벨·통화·통화 거르기·돌리기면 전화", CallAudio.phoneCall(1) && CallAudio.phoneCall(2) && CallAudio.phoneCall(4) && CallAudio.phoneCall(5), "");
+        check("보통·우리 통화 모드(3)는 전화 아님", !CallAudio.phoneCall(0) && !CallAudio.phoneCall(3), "");
+        boolean names = true;
+        for (int p = CallAudio.OFF; p <= CallAudio.SPEAKING; p++) names &= !CallAudio.phaseName(p).isEmpty() && !CallAudio.phaseText(p).isEmpty();
+        check("단계 이름·글", names && "listening".equals(CallAudio.phaseName(CallAudio.LISTENING)) && "off".equals(CallAudio.phaseName(99)), "");
+        boolean reasons = true;
+        for (String r : new String[] {"user", "voice", "phone-call", "focus", "bt-lost", "bt-off", "idle", "login", "stt-failed",
+                "mic-failed", "no-permission", "start-failed", "background", "system"}) {
+            reasons &= !CallAudio.reasonText(r).isEmpty();
+        }
+        check("끝난 이유 글 (모든 이유)", reasons && CallAudio.reasonText("").isEmpty() && CallAudio.reasonText(null).isEmpty(), "");
+
+        System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
+        if (fail > 0) System.exit(1);
+    }
+}

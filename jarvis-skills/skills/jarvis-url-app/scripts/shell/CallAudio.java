@@ -1,0 +1,322 @@
+package app.jarvis.urlapp;
+
+// 이어폰 통화 모드(--call-mode)의 소리 계산 — 안드로이드에 기대지 않는 순수 함수라 PC 에서 시험한다 (CallTests).
+//  - 말 구간 찾기(Vad): 20ms 조각의 소리 크기(RMS)로 말이 시작·끝나는 곳을 찾고, 말 앞 0.3초도 같이 넣는다 (첫 소리가 잘리지 않게).
+//    주변 소음 크기는 따라가며(내려갈 땐 빨리, 올라갈 땐 천천히), 말이 0.9초 쉬면 끝, 15초가 넘으면 끊는다. 0.24초보다 짧은 소리는 버린다.
+//    기준(소음의 3배·120 로 시작, 2배·90 로 이어짐)은 '하이 자비스'(HotwordService)에서 실제 폰으로 써 온 값과 같다.
+//  - 16kHz 모노 16비트 WAV 머리말, base64 (안드로이드 7 에는 java.util.Base64 가 없어서 직접), /api/stt 요청·응답.
+//  - "그만 / 통화 종료" 같은 끝내는 말, 녹음할 마이크 고르기(블루투스 > 유선 이어폰 > 기본), 상태·이유 글.
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
+final class CallAudio {
+    static final int RATE = 16000, FRAME = 320; // 20ms
+
+    // 통화 모드 단계 (사이트·알림에 보이는 것)
+    static final int OFF = 0, STARTING = 1, LISTENING = 2, HEARING = 3, THINKING = 4, SPEAKING = 5;
+
+    // 안드로이드 AudioDeviceInfo 종류 (숫자로 — PC 시험에서도 쓰게)
+    static final int TYPE_WIRED_HEADSET = 3, TYPE_BLUETOOTH_SCO = 7, TYPE_USB_DEVICE = 11, TYPE_BUILTIN_MIC = 15,
+            TYPE_USB_HEADSET = 22, TYPE_BLE_HEADSET = 26;
+
+    private CallAudio() {
+    }
+
+    // ---------- 말 구간 ----------
+
+    static double rms(short[] b, int n) {
+        double s = 0;
+        for (int i = 0; i < n; i++) s += (double) b[i] * b[i];
+        return Math.sqrt(s / Math.max(1, n));
+    }
+
+    /** 말 구간 찾기. offer 에 20ms 조각을 차례로 넣으면, 말 하나가 끝났을 때 그 PCM(16비트 little-endian)을 돌려준다. */
+    static final class Vad {
+        static final int PRE_FRAMES = 15;        // 말 앞 0.3초
+        static final int START_FRAMES = 3;       // 0.06초 넘게 커야 말 시작으로 본다 (톡 치는 소리는 무시)
+        static final int END_MS = 900;           // 이만큼 조용하면 말 끝
+        static final int MAX_MS = 15_000;        // 한 번에 15초까지
+        static final int MIN_VOICED_MS = 240;    // 이보다 짧은 소리는 말로 보지 않는다
+        static final int TAIL_MS = 300;          // 말 뒤 조용한 부분은 0.3초만 남긴다
+
+        private final int rate;
+        private double floor = -1;
+        private double level;
+        private boolean open;
+        private int loudRun;
+        private long voiced, silent, total;
+        private double sumRms;
+        private int frames;
+        private ByteArrayOutputStream pcm;
+        private final ArrayDeque<short[]> ring = new ArrayDeque<>();
+
+        Vad(int rate) {
+            this.rate = rate;
+        }
+
+        /** 지금 말을 듣는 중인지 (말 시작 뒤 끝나기 전). */
+        boolean hearing() {
+            return open;
+        }
+
+        double level() {
+            return level;
+        }
+
+        double floor() {
+            return floor;
+        }
+
+        /** 듣던 말을 버린다 (생각·말하는 동안). 소음 크기는 그대로 둔다. */
+        void reset() {
+            open = false;
+            loudRun = 0;
+            pcm = null;
+            ring.clear();
+        }
+
+        byte[] offer(short[] b, int n) {
+            if (n <= 0) return null;
+            double r = rms(b, n);
+            level = r;
+            if (floor < 0) floor = Math.min(r, 300); // 처음 조각이 말이어도 기준이 너무 높아지지 않게
+            if (!open) {
+                boolean loud = r > Math.max(floor * 3.0, 120);
+                if (loud) {
+                    loudRun++;
+                } else {
+                    loudRun = 0;
+                    floor = r < floor ? floor * 0.9 + r * 0.1 : floor * 0.995 + r * 0.005;
+                }
+                ring.addLast(Arrays.copyOf(b, n));
+                while (ring.size() > PRE_FRAMES) ring.removeFirst();
+                if (loudRun < START_FRAMES) return null;
+                open = true;
+                pcm = new ByteArrayOutputStream(rate * 4);
+                voiced = (long) loudRun * n;
+                silent = 0;
+                total = 0;
+                sumRms = 0;
+                frames = 0;
+                for (short[] f : ring) {
+                    write(f, f.length);
+                    total += f.length;
+                }
+                ring.clear();
+                return null;
+            }
+            write(b, n);
+            total += n;
+            sumRms += r;
+            frames++;
+            if (r > Math.max(floor * 2.0, 90)) {
+                voiced += n;
+                silent = 0;
+            } else {
+                silent += n;
+            }
+            boolean ended = silent >= (long) END_MS * rate / 1000;
+            boolean tooLong = total >= (long) MAX_MS * rate / 1000;
+            if (!ended && !tooLong) return null;
+            byte[] all = pcm.toByteArray();
+            long cut = Math.max(0, silent - (long) TAIL_MS * rate / 1000) * 2;
+            byte[] out = voiced >= (long) MIN_VOICED_MS * rate / 1000 ? Arrays.copyOf(all, (int) Math.max(0, all.length - cut)) : null;
+            if (tooLong && frames > 0) {
+                // 15초 내내 '말'이었다면 대개 일정한 소음(차 소리 등) — 그 크기를 소음 기준으로 올려 같은 소음에 또 열리지 않게
+                floor = Math.max(floor, sumRms / frames * 0.7);
+            }
+            open = false;
+            loudRun = 0;
+            pcm = null;
+            return out;
+        }
+
+        private void write(short[] f, int n) {
+            byte[] bytes = new byte[n * 2];
+            for (int i = 0; i < n; i++) {
+                bytes[i * 2] = (byte) f[i];
+                bytes[i * 2 + 1] = (byte) (f[i] >> 8);
+            }
+            pcm.write(bytes, 0, bytes.length);
+        }
+    }
+
+    // ---------- WAV · base64 · /api/stt ----------
+
+    /** 16비트 모노 PCM(little-endian) → WAV 파일. */
+    static byte[] wav(byte[] pcm, int rate) {
+        ByteBuffer h = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
+        h.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + pcm.length).put("WAVE".getBytes(StandardCharsets.US_ASCII));
+        h.put("fmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1)
+                .putInt(rate).putInt(rate * 2).putShort((short) 2).putShort((short) 16);
+        h.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm.length).put(pcm);
+        return h.array();
+    }
+
+    private static final char[] B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
+
+    static String base64(byte[] b) {
+        StringBuilder s = new StringBuilder((b.length + 2) / 3 * 4);
+        for (int i = 0; i < b.length; i += 3) {
+            int n = (b[i] & 0xff) << 16 | (i + 1 < b.length ? (b[i + 1] & 0xff) << 8 : 0) | (i + 2 < b.length ? b[i + 2] & 0xff : 0);
+            s.append(B64[n >> 18 & 63]).append(B64[n >> 12 & 63])
+                    .append(i + 1 < b.length ? B64[n >> 6 & 63] : '=').append(i + 2 < b.length ? B64[n & 63] : '=');
+        }
+        return s.toString();
+    }
+
+    /** POST /api/stt 본문: {"audio": base64 WAV, "mime": "audio/wav"}. */
+    static String sttBody(byte[] wavBytes) {
+        return "{\"audio\":\"" + base64(wavBytes) + "\",\"mime\":\"audio/wav\"}";
+    }
+
+    /** /api/stt 응답에서 알아들은 글. 못 읽으면 "". */
+    static String sttText(String json) {
+        try {
+            return new JSONObject(json == null ? "" : json).optString("text", "").trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** /api/stt 가 실패했을 때 말해 줄 글 (사이트가 준 짧은 이유가 있으면 그것). */
+    static String sttError(int code, String body) {
+        String server = "";
+        try {
+            server = new JSONObject(body == null ? "" : body).optString("error", "").trim();
+        } catch (Exception ignored) {
+            // JSON 이 아님 (로그인 화면 등)
+        }
+        if (code == 401 || code == 403 || code == 302 || code == 303) return "자비스 로그인이 풀렸어요. 앱을 열어 다시 로그인해 주세요.";
+        if (!server.isEmpty() && server.length() <= 80) return server;
+        if (code == 503) return "PC 의 음성 인식을 지금 쓸 수 없어요.";
+        if (code == 413) return "말이 너무 길었어요. 조금 짧게 말씀해 주세요.";
+        if (code <= 0) return "자비스에 연결하지 못했어요. 인터넷을 확인해 주세요.";
+        return "음성 인식에 실패했어요.";
+    }
+
+    static boolean loginLost(int code) {
+        return code == 401 || code == 403 || code == 302 || code == 303;
+    }
+
+    // ---------- 끝내는 말 ----------
+
+    private static final Set<String> STOP = new HashSet<>(Arrays.asList(
+            "그만", "그만해", "그만해줘", "그만할게", "그만하자", "그만그만", "이제그만", "됐어그만", "그만끊어",
+            "통화종료", "통화종료해", "통화종료해줘", "통화종료할게", "통화끝", "통화끝내", "통화끝내줘", "통화끝낼게",
+            "통화끊어", "통화끊어줘", "통화끊을게", "전화끊어", "전화끊어줘", "전화끊을게", "끊어", "끊어줘", "끊을게",
+            "종료", "종료해", "종료해줘", "종료할게", "끝", "끝내", "끝내줘", "끝내자", "끝낼게",
+            "stop", "hangup", "endcall", "endthecall"));
+
+    /** 말 전체가 '그만 / 통화 종료' 같은 끝내는 말인지 (문장 속 낱말은 아님: "그만 좀 알려줘"는 질문). */
+    static boolean isStop(String text) {
+        if (text == null) return false;
+        String s = text.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{P}\\p{S}]+", "");
+        s = s.replaceFirst("^(헤이)?(자비스야|자비스|찰스야|찰스)", "");
+        if (STOP.contains(s)) return true;
+        return s.endsWith("요") && STOP.contains(s.substring(0, s.length() - 1));
+    }
+
+    /** 소리 모드가 전화(벨·통화·통화 거르기·통화 돌리기)인지 — 그러면 통화 모드를 끝낸다. 우리 통화 모드는 3(IN_COMMUNICATION). */
+    static boolean phoneCall(int mode) {
+        return mode == 1 || mode == 2 || mode == 4 || mode == 5;
+    }
+
+    // ---------- 마이크 ----------
+
+    /** 녹음할 입력 장치: 이어폰 마이크(블루투스, 붙어 있을 때만) > 유선·USB 이어폰 > -1(폰이 고르는 기본 마이크). */
+    static int pickInput(int[] types, String[] names, int btType, String btName) {
+        if (btType > 0) {
+            int any = -1;
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] != btType) continue;
+                if (btName != null && !btName.isEmpty() && btName.equals(names[i])) return i;
+                if (any < 0) any = i;
+            }
+            if (any >= 0) return any;
+        }
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] == TYPE_WIRED_HEADSET || types[i] == TYPE_USB_HEADSET) return i;
+        }
+        return -1;
+    }
+
+    /** 실제로 녹음되는 장치의 종류: bluetooth | wired | phone | "" (모름). */
+    static String micKind(int type) {
+        if (type == TYPE_BLUETOOTH_SCO || type == TYPE_BLE_HEADSET) return "bluetooth";
+        if (type == TYPE_WIRED_HEADSET || type == TYPE_USB_HEADSET || type == TYPE_USB_DEVICE) return "wired";
+        if (type == TYPE_BUILTIN_MIC) return "phone";
+        return type > 0 ? "other" : "";
+    }
+
+    /** 알림·사이트에 보일 마이크 이름 ("Galaxy Buds2 Pro (블루투스 이어폰)", "폰 마이크"). */
+    static String micLabel(int type, String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.length() > 40) n = n.substring(0, 40);
+        switch (micKind(type)) {
+            case "bluetooth":
+                return n.isEmpty() ? "블루투스 이어폰" : n + " (블루투스 이어폰)";
+            case "wired":
+                return n.isEmpty() ? "유선 이어폰" : n + " (유선 이어폰)";
+            case "phone":
+                return "폰 마이크";
+            default:
+                return n;
+        }
+    }
+
+    // ---------- 상태 글 ----------
+
+    static String phaseName(int p) {
+        switch (p) {
+            case STARTING: return "starting";
+            case LISTENING: return "listening";
+            case HEARING: return "hearing";
+            case THINKING: return "thinking";
+            case SPEAKING: return "speaking";
+            default: return "off";
+        }
+    }
+
+    static String phaseText(int p) {
+        switch (p) {
+            case STARTING: return "연결하는 중";
+            case LISTENING: return "듣는 중";
+            case HEARING: return "듣는 중 (말씀하시는 중)";
+            case THINKING: return "생각하는 중";
+            case SPEAKING: return "말하는 중";
+            default: return "꺼짐";
+        }
+    }
+
+    /** 통화 모드가 끝난 이유 → 사람이 읽을 글. */
+    static String reasonText(String reason) {
+        switch (reason == null ? "" : reason) {
+            case "user": return "통화 종료를 눌렀어요.";
+            case "voice": return "'그만'이라고 하셔서 끝냈어요.";
+            case "phone-call": return "전화가 와서 끝냈어요.";
+            case "focus": return "다른 앱이 통화(소리)를 가져가서 끝냈어요.";
+            case "bt-lost": return "이어폰 연결이 끊겨서 끝냈어요.";
+            case "bt-off": return "이어폰 마이크를 꺼서 끝냈어요.";
+            case "idle": return "30분 동안 말씀이 없어서 끝냈어요 (배터리).";
+            case "login": return "자비스 로그인이 풀려서 끝냈어요. 앱을 열어 로그인해 주세요.";
+            case "stt-failed": return "음성 인식이 계속 안 돼서 끝냈어요.";
+            case "mic-failed": return "마이크를 열지 못했어요 (다른 앱이 쓰는 중일 수 있어요).";
+            case "no-permission": return "마이크 권한이 필요해요.";
+            case "start-failed": return "통화 모드를 시작하지 못했어요. 앱을 연 채로 다시 켜 주세요.";
+            case "background": return "앱 화면이 보일 때만 켤 수 있어요.";
+            case "system": return "폰이 통화 모드를 껐어요.";
+            default: return "";
+        }
+    }
+}

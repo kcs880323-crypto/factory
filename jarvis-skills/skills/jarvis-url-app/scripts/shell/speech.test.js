@@ -59,7 +59,8 @@ function check(label, cond, detail) {
     };
     window.UrlAppSpeech = { listen: rec("listen"), stop: rec("stop"), abort: rec("abort"), speak: rec("speak"),
       cancelSpeak: rec("cancelSpeak"), answer: rec("answer"), answer2: rec("answer2"), btMic: rec("btMic"),
-      btMicBuilt: (t) => t === tok }; // 이어폰 마이크(--bt-mic) 가 있는 앱
+      btMicBuilt: (t) => t === tok, // 이어폰 마이크(--bt-mic) 가 있는 앱
+      callMode: rec("callMode"), callModeBuilt: (t) => t === tok }; // 이어폰 통화 모드(--call-mode) 가 있는 앱
   }, TOKEN);
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify("other"))); // 두 번 넣어도 한 번만
@@ -182,25 +183,68 @@ function check(label, cond, detail) {
   check("이어폰 마이크: 앱이 먼저 알린 변화는 window 의 urlappbluetoothmic 이벤트, 시작 알림의 mic 는 recognition.urlappMic",
     bt.events.length === 2 && bt.events[0].reason === "background" && bt.events[1].on === true && bt.mic === "bluetooth", bt);
 
+  // 이어폰 통화 모드 (--call-mode): window.urlappCallMode
+  const cm = await page.evaluate(async () => {
+    window.__calls.length = 0;
+    const out = { kind: typeof window.urlappCallMode };
+    const ev = window.__urlappSpeechEvent;
+    const p1 = window.urlappCallMode(true);
+    const c1 = window.__calls[0];
+    ev({ type: "call-mode", id: c1.args[0], on: true, phase: "starting", mic: "", micType: "", since: 1765236000000,
+      heard: "", answer: "", reason: "", message: "", built: true });
+    out.on = await p1;
+    const p2 = window.urlappCallMode();
+    const c2 = window.__calls[1];
+    ev({ type: "call-mode", id: c2.args[0], on: true, phase: "listening", mic: "Galaxy Buds3 Pro (블루투스 이어폰)", micType: "bluetooth" });
+    out.state = await p2;
+    const p3 = window.urlappCallMode(false);
+    const c3 = window.__calls[2];
+    ev({ type: "call-mode", id: c3.args[0], on: false, phase: "off", reason: "user", message: "통화 종료를 눌렀어요." });
+    out.off = await p3;
+    out.modes = window.__calls.map((c) => [c.name, c.tokenOk, c.args[1]]);
+    out.ids = [c1.args[0], c2.args[0], c3.args[0]];
+    out.events = [];
+    window.addEventListener("urlappcallmode", (e) => out.events.push(e.detail));
+    ev({ type: "call-mode", id: "", on: true, phase: "thinking", heard: "오늘 일정 알려줘", mic: "x", micType: "bluetooth" });
+    ev({ type: "call-mode", id: "", on: false, phase: "off", reason: "phone-call", message: "전화가 와서 끝냈어요." });
+    out.btEvents = 0;
+    window.addEventListener("urlappbluetoothmic", () => out.btEvents++);
+    ev({ type: "call-mode", id: "c999", on: true }); // 모르는 id 도 통화 모드 이벤트로 (이어폰 마이크 이벤트와 섞이지 않음)
+    return out;
+  });
+  check("통화 모드: urlappCallMode 가 있고 true/없음/false → 토큰과 on/state/off 로 앱에 요청, 요청마다 다른 id",
+    cm.kind === "function" && JSON.stringify(cm.modes) === JSON.stringify([["callMode", true, "on"], ["callMode", true, "state"], ["callMode", true, "off"]])
+    && new Set(cm.ids).size === 3, cm);
+  check("통화 모드: 앱 답이 Promise 로 (켜짐·단계·마이크, 끝난 이유)",
+    cm.on.on === true && cm.on.phase === "starting" && cm.on.since === 1765236000000
+    && cm.state.phase === "listening" && cm.state.micType === "bluetooth" && /Buds3/.test(cm.state.mic)
+    && cm.off.on === false && cm.off.reason === "user" && cm.off.phase === "off", cm);
+  check("통화 모드: 앱이 먼저 알린 변화(생각 중·전화가 와서 끝남)는 window 의 urlappcallmode 이벤트",
+    cm.events.length === 3 && cm.events[0].heard === "오늘 일정 알려줘" && cm.events[1].reason === "phone-call"
+    && cm.btEvents === 0, cm);
+
   // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
   const nob = await browser.newPage();
   await nob.setContent("<!doctype html><html lang='ko-KR'><body>x</body></html>");
   const noKinds = [];
   for (const bridge of [{ btMic: () => {}, btMicBuilt: () => false }, {}]) {
     await nob.evaluate((b) => {
-      delete window.__urlappSpeech; delete window.urlappBluetoothMic;
+      delete window.__urlappSpeech; delete window.urlappBluetoothMic; delete window.urlappCallMode;
       window.UrlAppSpeech = Object.assign({ listen() {}, stop() {}, abort() {}, speak() {}, cancelSpeak() {} },
-        b.btMic ? { btMic() {}, btMicBuilt() { return false; } } : {});
+        b.btMic ? { btMic() {}, btMicBuilt() { return false; }, callMode() {}, callModeBuilt() { return false; } } : {});
     }, { btMic: !!bridge.btMic });
     await nob.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
-    noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic));
+    noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic + "/" + typeof window.urlappCallMode));
   }
   await nob.close();
-  check("이어폰 마이크: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic 이 없음", JSON.stringify(noKinds) === JSON.stringify(["undefined", "undefined"]), noKinds);
+  check("이어폰 마이크·통화 모드: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic·urlappCallMode 가 없음",
+    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined", "undefined/undefined"]), noKinds);
   const sig = /@JavascriptInterface\s+public void listen\(String token, String lang, boolean partial, boolean continuous\)/.test(MAIN)
     && /voice\(\)\.listen\(lang, partial, !continuous,/.test(MAIN)
-    && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN);
-  check("앱 쪽(MainActivity) 통로가 같은 모양: listen(토큰, 언어, 중간 결과, continuous) — 한 마디 듣기만 이어폰, btMic·btMicBuilt", sig, "");
+    && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN)
+    && /public boolean callModeBuilt\(String token\)/.test(MAIN) && /public void callMode\(String token, String id, String mode\)/.test(MAIN)
+    && /st\.put\("type", "call-mode"\)/.test(MAIN);
+  check("앱 쪽(MainActivity) 통로가 같은 모양: listen(토큰, 언어, 중간 결과, continuous) — 한 마디 듣기만 이어폰, btMic·btMicBuilt, callMode·callModeBuilt", sig, "");
 
   // 읽어 주기
   const tts = await page.evaluate(() => {

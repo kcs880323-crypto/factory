@@ -203,7 +203,7 @@ public class WatchAskJob extends JobService {
                 + JSONObject.quote(question) + "," + JSONObject.quote(token) + "," + JSONObject.quote(session == null ? "" : session) + ")";
     }
 
-    private static boolean own(Uri u, JSONArray hosts) {
+    static boolean own(Uri u, JSONArray hosts) {
         String h = u == null || u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
         String scheme = u == null || u.getScheme() == null ? "" : u.getScheme();
         if (!"https".equals(scheme) && !"http".equals(scheme)) return false;

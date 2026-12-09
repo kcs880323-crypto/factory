@@ -8,6 +8,9 @@
 // (continuous=true — 호출어처럼 늘 켜 두는 듣기 — 는 이어폰을 통화용으로 바꾸지 않는다). 사이트가 직접 잡고 놓으려면
 // window.urlappBluetoothMic(true|false) → Promise<{on, starting, device, reason, message, enabled, held}> (인자 없이 부르면 지금 상태),
 // 붙거나 끊기면 window 에 "urlappbluetoothmic" 이벤트(detail = 같은 모양). 서버 녹음(getUserMedia) 전에 await 하고, 끝나면 false.
+// 이어폰 통화 모드(--call-mode 앱): 앱이 직접 이어폰 마이크로 녹음해 사이트의 /api/stt 로 글로 바꾸고 urlappAsk 로 묻고 이어폰으로 읽어 준다
+// (화면이 꺼져도·주머니에서도). window.urlappCallMode(true|false) → Promise<{on, phase, mic, micType, since, heard, answer, reason, message}>
+// (인자 없이 부르면 지금 상태), 바뀔 때마다 window 에 "urlappcallmode" 이벤트(detail = 같은 모양). 켜져 있는 동안 사이트는 마이크를 열지 않는다.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -241,10 +244,44 @@
     });
   }
 
+  // ---------- 이어폰 통화 모드 (--call-mode) ----------
+  var callWait = {};
+  var callSeq = 0;
+  function callState(ev) {
+    return { on: !!ev.on, phase: String(ev.phase || "off"), mic: String(ev.mic || ""), micType: String(ev.micType || ""),
+      since: Number(ev.since) || 0, heard: String(ev.heard || ""), answer: String(ev.answer || ""),
+      reason: String(ev.reason || ""), message: String(ev.message || "") };
+  }
+  function onCallMode(ev) {
+    var st = callState(ev);
+    var done = ev.id && callWait[ev.id];
+    if (done) { delete callWait[ev.id]; done(st); return; }
+    try { window.dispatchEvent(new CustomEvent("urlappcallmode", { detail: st })); } catch (e) { /* 옛 브라우저 */ }
+  }
+  var callBuilt = false;
+  try { callBuilt = typeof B.callMode === "function" && !!B.callModeBuilt(token); } catch (e) { callBuilt = false; }
+  if (callBuilt) {
+    define("urlappCallMode", function (on) {
+      var id = "c" + (++callSeq);
+      var mode = on === undefined || on === null ? "state" : (on ? "on" : "off");
+      return new Promise(function (resolve) {
+        callWait[id] = resolve;
+        setTimeout(function () { // 앱이 답하지 않으면 (마이크 권한을 묻는 동안은 답이 늦을 수 있다)
+          if (callWait[id]) { delete callWait[id]; resolve(callState({ reason: "timeout" })); }
+        }, 15000);
+        try { B.callMode(token, id, mode); } catch (e) {
+          delete callWait[id];
+          resolve(callState({ reason: "error" }));
+        }
+      });
+    });
+  }
+
   // 앱이 부른다 (안드로이드 쪽 결과)
   window.__urlappSpeechEvent = function (ev) {
     if (!ev || typeof ev.type !== "string") return;
     if (ev.type === "bt-mic") onBtMic(ev);
+    else if (ev.type === "call-mode") onCallMode(ev);
     else if (ev.type.indexOf("tts-") === 0) onSynthesis(ev);
     else onRecognition(ev);
   };

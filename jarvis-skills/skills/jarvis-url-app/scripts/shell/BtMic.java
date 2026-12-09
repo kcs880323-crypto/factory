@@ -159,6 +159,11 @@ final class BtMic {
         return phase == 0 ? "" : device;
     }
 
+    /** 붙은 이어폰의 소리 장치 종류 (SCO 7 · LE 헤드셋 26). 붙어 있지 않으면 0 — 이어폰 통화 모드가 녹음 장치를 고를 때. */
+    int targetType() {
+        return phase == 2 ? targetType : 0;
+    }
+
     String reason() {
         return reason;
     }

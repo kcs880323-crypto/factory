@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
     // 이어폰 통화 마이크 (--bt-mic): 사이트가 urlappBluetoothMic(true) 로 잡아 둔 것 (서버 녹음·연속 대화용). 앱이 뒤로 가면 놓는다
     private static final String BT_SITE = "site";
     private BtMic.Listener btListener;
+    private CallService.Listener callListener; // 이어폰 통화 모드(--call-mode) 상태를 사이트에 (urlappcallmode 이벤트)
     private final ArrayList<Runnable[]> micWaiters = new ArrayList<>(); // {허락되면, 거절되면}
 
     // 알림 (--notify 로 만든 앱만): 웹 알림(Notification)을 폰 알림으로 (assets/urlapp-notify.js), 15분마다 사이트 알림 확인(NotifyJob)
@@ -410,6 +411,10 @@ public class MainActivity extends Activity {
         if (speechJs != null && BtMic.built(this)) { // 이어폰 마이크가 붙거나 끊기면 사이트에 알린다 (urlappbluetoothmic 이벤트)
             btListener = m -> sendBtMic("", m);
             BtMic.get(this).addListener(btListener);
+        }
+        if (speechJs != null && CallService.built(this)) {
+            callListener = () -> sendCall("", null);
+            CallService.addListener(callListener);
         }
         notifyJs = readAssetOrNull("urlapp-notify.js");
         if (notifyJs != null) web.addJavascriptInterface(new NotifyBridge(), "UrlAppNotify");
@@ -1127,7 +1132,8 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 // 앱이 뒤에 있거나 음성 대화(VoiceChat)·위젯 대화 창이 마이크를 쓰는 동안은 사이트의 듣기(호출어 등)를 받지 않는다
                 // (2026-11-20: 사이트의 호출어 듣기가 폰 음성 인식을 붙잡아 대화 판의 듣기를 계속 끊었다)
-                if (!resumed || (chat != null && chat.active())) {
+                // 이어폰 통화 모드가 켜져 있으면 마이크는 통화 모드 것이다 (폰 음성 인식이 같이 잡으면 서로 끊긴다)
+                if (!resumed || (chat != null && chat.active()) || CallService.on()) {
                     sendSpeech(Voice.ev("error").put2("error", "audio-capture"));
                     sendSpeech(Voice.ev("end"));
                     return;
@@ -1180,6 +1186,68 @@ public class MainActivity extends Activity {
             if (!dlToken.equals(token) || id == null || id.length() > 20) return;
             runOnUiThread(() -> siteBtMic(id, mode == null ? "" : mode));
         }
+
+        /** 이 앱에 이어폰 통화 모드가 있는지 (speech.js 가 window.urlappCallMode 를 만들지 정한다). */
+        @JavascriptInterface
+        public boolean callModeBuilt(String token) {
+            return dlToken.equals(token) && CallService.built(getApplicationContext());
+        }
+
+        /** window.urlappCallMode(true|false|없음): mode = on | off | state. 결과는 {type:"call-mode", id, …} 로 돌려준다. */
+        @JavascriptInterface
+        public void callMode(String token, String id, String mode) {
+            if (!dlToken.equals(token) || id == null || id.length() > 20) return;
+            runOnUiThread(() -> siteCallMode(id, mode == null ? "" : mode));
+        }
+    }
+
+    /** 사이트가 이어폰 통화 모드를 켜고 끈다. 켜기는 앱이 앞에 있을 때만 (안드로이드 14+ 는 뒤에서 마이크 서비스를 못 켠다). */
+    private void siteCallMode(String id, String mode) {
+        if ("on".equals(mode)) {
+            if (CallService.on()) {
+                sendCall(id, null);
+                return;
+            }
+            if (!resumed) {
+                sendCall(id, "background");
+                return;
+            }
+            withMic(() -> {
+                // 사이트·대화 판의 듣기는 내려놓는다 (통화 모드가 이어폰 마이크로 직접 듣는다). 이어폰은 놓지 않는다 — 통화 모드가 이어 잡는다
+                if (chat != null) chat.stop();
+                if (voice != null) {
+                    voice.cancelListening(true);
+                    voice.stopSpeaking();
+                }
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        && !notifyAsking && !micAsking) { // 알림의 [통화 종료] 단추가 보이게 (없어도 돈다)
+                    notifyAsking = true;
+                    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+                }
+                String err = CallService.start(this);
+                sendCall(id, err == null ? null : CallService.lastReason().isEmpty() ? "start-failed" : CallService.lastReason());
+            }, () -> sendCall(id, "no-permission"));
+        } else if ("off".equals(mode)) {
+            CallService.stop(this, "user");
+            sendCall(id, null);
+        } else {
+            sendCall(id, null);
+        }
+    }
+
+    private void sendCall(String id, String reason) {
+        JSONObject st = CallService.state(this);
+        try {
+            st.put("type", "call-mode");
+            st.put("id", id == null ? "" : id);
+            if (reason != null) {
+                st.put("reason", reason);
+                st.put("message", CallAudio.reasonText(reason));
+            }
+        } catch (Exception ignored) {
+            // 값은 우리가 만든 것뿐
+        }
+        sendSpeech(st);
     }
 
     /** 사이트가 이어폰 마이크를 잡거나 놓는다 (서버 녹음 getUserMedia·연속 대화 전에). 앱이 앞에 있을 때만 잡는다. */
@@ -1719,6 +1787,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (voice != null) voice.destroy();
+        if (callListener != null) { // 통화 모드는 앱 화면과 따로 계속된다 (알리기만 그만)
+            CallService.removeListener(callListener);
+            callListener = null;
+        }
         if (btListener != null) {
             BtMic.get(this).removeListener(btListener);
             BtMic.get(this).release(BT_SITE, 0);

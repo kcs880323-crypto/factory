@@ -60,10 +60,21 @@ public class CarSettingsActivity extends Activity {
         setContentView(root);
     }
 
+    private final CallService.Listener callL = () -> { // 통화 모드 상태가 바뀌면 (듣는 중·생각 중·끝남) 다시 그린다
+        if (!isFinishing()) render();
+    };
+
     @Override
     protected void onResume() {
         super.onResume();
+        CallService.addListener(callL);
         render(); // 권한 화면에서 돌아왔을 때도
+    }
+
+    @Override
+    protected void onPause() {
+        CallService.removeListener(callL);
+        super.onPause();
     }
 
     private void render() {
@@ -76,9 +87,32 @@ public class CarSettingsActivity extends Activity {
             button("닫기", false).setOnClickListener(v -> finish());
             return;
         }
-        if (mic) renderMic(car);
+        if (mic && CallService.built(this)) renderCall();
+        if (mic) renderMic(car || CallService.built(this)); // 여러 칸이면 칸마다 제목
         if (car) renderCar();
         button("닫기", false).setOnClickListener(v -> finish());
+    }
+
+    /** 이어폰 통화 모드 (주머니): 시작·종료 단추와 지금 상태 (CallActivity 가 권한을 묻고 켜고 끈다). */
+    private void renderCall() {
+        TextView head = text(16, INK, true);
+        head.setPadding(0, dp(12), 0, 0);
+        head.setText("📞 이어폰 통화 모드 (주머니에서도)");
+        TextView info = text(14, GRAY, false);
+        info.setPadding(0, dp(6), 0, dp(4));
+        info.setText("전화하듯 이어폰으로 계속 자비스와 대화해요. 화면을 끄거나 폰을 주머니에 넣어도 이어폰 마이크로 듣고 이어폰으로 답해요. "
+                + "끝낼 때는 '그만' 또는 '통화 종료'라고 말하거나, 알림의 [통화 종료]를 누르세요. 전화가 오면 저절로 끝나요.");
+        boolean on = CallService.on();
+        Button b = button(on ? "📞 통화 종료" : "🎧 이어폰 통화 시작", !on);
+        b.setOnClickListener(v -> {
+            startActivity(new android.content.Intent(this, CallActivity.class)
+                    .putExtra(CallActivity.EXTRA_ACTION, on ? "stop" : "start"));
+            if (!on) finish(); // 켤 때는 창을 닫아 화면을 꺼도 되게
+        });
+        TextView state = text(14, INK, false);
+        state.setPadding(0, dp(10), 0, dp(2));
+        String why = CallAudio.reasonText(CallService.lastReason());
+        state.setText(on ? "지금: " + CallService.statusText() : why.isEmpty() ? "꺼져 있어요." : "최근: " + why);
     }
 
     /** 이어폰 통화 마이크: 켜기/끄기, 쓸 수 있는 이어폰, 지금 쓰는 중인지. */
