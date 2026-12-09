@@ -42,6 +42,59 @@ public class VoiceTests {
         check("오류 이름: 말 없음 → no-speech, 바쁨 → aborted", "no-speech".equals(Voice.errorName(NO_MATCH))
                 && "no-speech".equals(Voice.errorName(TIMEOUT)) && "aborted".equals(Voice.errorName(BUSY)), "");
 
+        System.out.println("목소리 고르기 (1.37, TtsPick)");
+        java.util.List<TtsPick.Cand> sam = java.util.Arrays.asList(
+                new TtsPick.Cand("ko-KR-SMTm00", "ko-KR", 400, false, false),
+                new TtsPick.Cand("ko-KR-SMTf00", "ko-KR", 400, false, false),
+                new TtsPick.Cand("en-US-SMTf00", "en-US", 500, false, false),
+                new TtsPick.Cand("ko-KR-SMTl01", "ko-KR", 300, false, false));
+        TtsPick.Cand b = TtsPick.best(sam, "ko-KR", true);
+        check("삼성: 한국어 고음질 여성(SMTf00)을 고른다 (남성·보통 음질·다른 말 제외)", b != null && "ko-KR-SMTf00".equals(b.name), b == null ? null : b.name);
+        java.util.List<TtsPick.Cand> goo = java.util.Arrays.asList(
+                new TtsPick.Cand("ko-kr-x-koc-local", "ko-KR", 400, false, false),
+                new TtsPick.Cand("ko-kr-x-kob-local", "ko-KR", 400, false, false),
+                new TtsPick.Cand("ko-kr-x-ism-network", "ko-KR", 500, true, false),
+                new TtsPick.Cand("ko-kr-x-kod-network", "ko-KR", 500, true, false),
+                new TtsPick.Cand("ko-kr-x-ism-local", "ko-KR", 400, false, true));
+        b = TtsPick.best(goo, "ko-KR", true);
+        check("구글 + 인터넷: 최고음질 여성(ism-network)", b != null && "ko-kr-x-ism-network".equals(b.name), b == null ? null : b.name);
+        b = TtsPick.best(goo, "ko-KR", false);
+        check("구글 + 인터넷 없음: 폰 안 여성(kob-local) — 안 받은 목소리(notInstalled)는 빼고", b != null && "ko-kr-x-kob-local".equals(b.name),
+                b == null ? null : b.name);
+        java.util.List<TtsPick.Cand> mix = java.util.Arrays.asList(
+                new TtsPick.Cand("ko-kr-x-kod-local", "ko-KR", 500, false, false),
+                new TtsPick.Cand("ko-kr-x-kob-local", "ko-KR", 400, false, false));
+        b = TtsPick.best(mix, "ko-KR", true);
+        check("여성 톤 우선: 고음질 여성이 최고음질 남성보다 먼저", b != null && "ko-kr-x-kob-local".equals(b.name), b == null ? null : b.name);
+        java.util.List<TtsPick.Cand> same = java.util.Arrays.asList(
+                new TtsPick.Cand("voice-b", "ko-KR", 400, true, false),
+                new TtsPick.Cand("voice-a", "ko-KR", 400, false, false),
+                new TtsPick.Cand("voice-c", "ko", 400, false, false));
+        b = TtsPick.best(same, "ko-KR", true);
+        check("성별을 모르고 음질이 같으면 폰 안 목소리 → 나라까지 같은 말", b != null && "voice-a".equals(b.name), b == null ? null : b.name);
+        check("고음질이 없으면 null (엔진 기본 그대로)", TtsPick.best(java.util.Arrays.asList(
+                new TtsPick.Cand("ko-KR-low", "ko-KR", 300, false, false)), "ko-KR", true) == null
+                && TtsPick.best(null, "ko-KR", true) == null && TtsPick.best(new java.util.ArrayList<>(), "ko-KR", true) == null, "");
+        check("다른 말 목소리는 고르지 않는다", TtsPick.best(java.util.Arrays.asList(
+                new TtsPick.Cand("en-us-x-tpf-local", "en-US", 500, false, false)), "ko-KR", true) == null, "");
+        check("말 맞추기: ko-KR = ko_KR = kor-KOR, ko 만 같으면 1", TtsPick.langMatch("ko_KR", "ko-KR") == 2
+                && TtsPick.langMatch("kor-KOR", "ko-KR") == 2 && TtsPick.langMatch("ko", "ko-KR") == 1
+                && TtsPick.langMatch("en-US", "ko-KR") == 0 && TtsPick.langMatch("", "ko-KR") == 0, "");
+        check("성별 짐작: 삼성 f/m, 구글 ism·kob/koc·kod, female/male, 모름", TtsPick.gender("ko-KR-SMTf01") == 1
+                && TtsPick.gender("ko-KR-SMTm00") == -1 && TtsPick.gender("ko-kr-x-ism-local") == 1 && TtsPick.gender("ko-kr-x-kob-network") == 1
+                && TtsPick.gender("ko-kr-x-koc-local") == -1 && TtsPick.gender("ko-kr-x-kod-network") == -1
+                && TtsPick.gender("Korean Female") == 1 && TtsPick.gender("korean_male_2") == -1 && TtsPick.gender("ko-kr-x-abc") == 0
+                && TtsPick.gender(null) == 0, "");
+        check("음질 이름", "최고음질".equals(TtsPick.qualityText(500)) && "고음질".equals(TtsPick.qualityText(400))
+                && "보통".equals(TtsPick.qualityText(300)), "");
+        check("엔진 이름: 폰 기본·삼성·구글·그 밖은 폰이 준 이름", "폰 기본 엔진".equals(TtsPick.engineName("", ""))
+                && "삼성 TTS".equals(TtsPick.engineName(TtsPick.SAMSUNG, "x")) && "Google 음성 서비스".equals(TtsPick.engineName(TtsPick.GOOGLE, ""))
+                && "Acme TTS".equals(TtsPick.engineName("com.acme.tts", " Acme TTS ")) && "com.acme.tts".equals(TtsPick.engineName("com.acme.tts", "")), "");
+        java.util.List<String[]> ord = TtsPick.order(java.util.Arrays.asList(new String[] {"com.acme.tts", "Acme"},
+                new String[] {TtsPick.GOOGLE, "Google"}, new String[] {TtsPick.SAMSUNG, "Samsung"}, new String[] {TtsPick.GOOGLE, "dup"}));
+        check("엔진 순서: 삼성 → 구글 → 그 밖 (겹치면 하나)", ord.size() == 3 && TtsPick.SAMSUNG.equals(ord.get(0)[0])
+                && TtsPick.GOOGLE.equals(ord.get(1)[0]) && "com.acme.tts".equals(ord.get(2)[0]), ord.size());
+
         System.out.println("\nvoice 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

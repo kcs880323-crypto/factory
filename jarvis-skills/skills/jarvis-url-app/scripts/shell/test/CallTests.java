@@ -356,6 +356,41 @@ public class CallTests {
             check("통화 모드가 아니면 phase 'idle'", b.getBoolean("ok") && !b.getBoolean("stopped") && "idle".equals(b.getString("phase")), b);
         }
 
+        System.out.println("PC 무료 Edge 뉴럴 목소리 (1.37)");
+        {
+            java.util.List<String> p = CallAudio.sentences("오늘 일정은 세 개예요. 오후 두 시에 회의가 있고요! 저녁엔 약속이 있어요?\n좋아요", 180);
+            check("문장마다 나눈다 (짧은 끝말은 앞 문장에)", p.size() == 3 && p.get(0).equals("오늘 일정은 세 개예요.")
+                    && p.get(1).equals("오후 두 시에 회의가 있고요!") && p.get(2).equals("저녁엔 약속이 있어요? 좋아요"), p);
+            p = CallAudio.sentences("네. 알겠어요. 바로 찾아볼게요.", 180);
+            check("짧은 문장은 합친다 (12자 이상씩)", p.size() == 1 && p.get(0).equals("네. 알겠어요. 바로 찾아볼게요."), p);
+            String longS = "가".repeat(100) + ", " + "나".repeat(100) + " " + "다".repeat(50);
+            p = CallAudio.sentences(longS, 180);
+            boolean fits = true;
+            for (String x : p) fits &= x.length() <= 180 && !x.isEmpty();
+            check("긴 문장은 쉼표·띄어쓰기에서 180자 안으로 자른다", p.size() >= 2 && fits && p.get(0).endsWith(","), p);
+            p = CallAudio.sentences("가".repeat(400), 180);
+            fits = true;
+            for (String x : p) fits &= x.length() <= 180;
+            check("자를 곳이 없어도 180자씩", p.size() == 3 && fits && String.join("", p).length() == 400, p.size());
+            check("빈 글·공백·null 은 없음", CallAudio.sentences("", 180).isEmpty() && CallAudio.sentences("   \n ", 180).isEmpty()
+                    && CallAudio.sentences(null, 180).isEmpty(), "");
+            check("소수점(3.5)·약어 사이에서는 자르지 않는다", CallAudio.sentences("기온은 3.5도예요. 내일은 더 추워요.", 180).size() == 1
+                    && CallAudio.sentences("기온은 3.5도이고 바람이 강하게 불어요. 내일은 훨씬 더 추워진대요.", 180).get(0).contains("3.5도이고"), "");
+            JSONObject tb = new JSONObject(CallAudio.ttsBody("안녕\"하세요", "edge"));
+            check("/api/tts 본문: text·engine edge", "안녕\"하세요".equals(tb.getString("text")) && "edge".equals(tb.getString("engine"))
+                    && "edge".equals(new JSONObject(CallAudio.ttsBody("x", "")).getString("engine")), tb);
+            byte[] mp3 = new byte[200];
+            mp3[0] = 'I'; mp3[1] = 'D'; mp3[2] = '3';
+            byte[] sync = new byte[200];
+            sync[0] = (byte) 0xff; sync[1] = (byte) 0xfb;
+            byte[] html = "<!doctype html><html>로그인</html>".repeat(5).getBytes(StandardCharsets.UTF_8);
+            check("소리 답: 200 + audio/mpeg, 또는 MP3 머리(ID3·프레임)", CallAudio.isAudio(200, "audio/mpeg", sync)
+                    && CallAudio.isAudio(200, "", mp3) && CallAudio.isAudio(200, "application/octet-stream", sync), "");
+            check("소리가 아닌 답: 로그인 화면·오류 JSON·429·짧은 답", !CallAudio.isAudio(200, "text/html", html)
+                    && !CallAudio.isAudio(200, "application/json", mp3) && !CallAudio.isAudio(429, "audio/mpeg", sync)
+                    && !CallAudio.isAudio(200, "audio/mpeg", new byte[10]) && !CallAudio.isAudio(200, "audio/mpeg", null), "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

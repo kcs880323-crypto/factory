@@ -3049,7 +3049,8 @@ def cmd_build(args):
         say("  이어폰 통화 모드: 있음 (바로가기 '이어폰 통화'·설정 창·사이트의 window.urlappCallMode(true|false) 로 켜고 끈다 — "
             "앱이 직접 이어폰 마이크로 녹음(AudioRecord + setPreferredDevice) → 사이트의 POST /api/stt(시작할 때 /api/stt/warm) → POST /api/urlapp/ask(옛 사이트면 숨은 화면의 urlappAsk) → 이어폰으로 읽기를 "
             "화면이 꺼져도 되풀이. 마이크 전경 서비스 + '통화 종료' 알림, '그만'·전화가 오면 끝. 자비스가 말하는 중에 말하면(말로 끼어들기 — "
-            "에코 제거, 설정 창에서 끔)·이어폰 단추 한 번·사이트의 window.urlappStopSpeak() 이면 통화는 그대로 두고 읽던 말만 끊고 바로 듣는다)")
+            "에코 제거, 설정 창에서 끔)·이어폰 단추 한 번·사이트의 window.urlappStopSpeak() 이면 통화는 그대로 두고 읽던 말만 끊고 바로 듣는다. "
+            "통화 목소리는 폰 고음질 읽어 주기가 기본, 설정 창에서 'PC 무료 Edge 뉴럴'을 고르면 문장마다 POST /api/tts {text, engine:\"edge\"} 의 MP3 — 5초 안에 안 오면 폰 목소리로)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3069,7 +3070,8 @@ def cmd_build(args):
             f"음성 모델 약 {hotword['model_size'] // 1_000_000}MB 는 폰이 그때 받는다. 소리는 폰 안에서만, 화면이 켜져 있을 때 듣는 것이 기본)")
     if opt["mic"]:
         say("  마이크·음성 대화: 있음 (마이크 권한은 처음 쓸 때 묻는다. 웹 음성 기능 → 폰의 음성 인식·읽어 주기, "
-            "마이크 모드 = 사이트의 urlappMic 또는 urlappAsk. 말하기 볼륨 기본 70% — 사이트의 urlappTtsVolume, 시스템 볼륨은 그대로)")
+            "마이크 모드 = 사이트의 urlappMic 또는 urlappAsk. 말하기 볼륨 기본 70% — 사이트의 urlappTtsVolume, 시스템 볼륨은 그대로. "
+            "읽어 주기는 삼성·구글의 고음질 한국어 목소리(여성 먼저)를 골라 쓰고 설정 창에서 엔진·들어 보기, 사이트의 window.urlappOpenTtsSettings() 는 폰의 읽어 주기 설정을 연다)")
     if parse_start_tab(opt["start_tab"]):
         say(f"  시작 탭: {' / '.join(parse_start_tab(opt['start_tab']))} (앱을 열 때·10분 넘게 나가 있다 돌아올 때 그 탭을 눌러 준다)")
     say(f"  다른 사이트 링크: {'브라우저로' if opt['external'] == 'browser' else '앱 안에서'} | 앱 안에서 여는 사이트: "
@@ -3603,6 +3605,9 @@ def cmd_selftest(args):
                   and "drawable/urlapp_widget_mic" in resm and "action.MIC" in scm)
             sp_js = zipfile.ZipFile(recm["apk"]).read("assets/urlapp-speech.js").decode("utf-8")
             check("마이크: 음성 도우미에 토큰 자리", sp_js.count('"__URLAPP_TOKEN__"') == 1 and "UrlAppSpeech" in sp_js)
+            dexm = b"".join(zipfile.ZipFile(recm["apk"]).read(n) for n in zipfile.ZipFile(recm["apk"]).namelist() if re.fullmatch(r"classes\d*\.dex", n))
+            check("마이크: 고음질 목소리 고르기(TtsPick)·읽어 주기 설정 열기(urlappOpenTtsSettings)",
+                  b"Lapp/jarvis/urlapp/TtsPick;" in dexm and "urlappOpenTtsSettings" in sp_js and "openTtsSettings" in sp_js)
             mf_nomic = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recd["apk"]], tmp_home, "xmltree")
             check("--mic 없는 앱에는 마이크 권한·도우미·크기별 위젯 없음", "RECORD_AUDIO" not in mf_nomic
                   and "urlapp-speech.js" not in str(zipfile.ZipFile(recd["apk"]).namelist())
@@ -3910,8 +3915,9 @@ def cmd_selftest(args):
                   and re.search(r"string/sc_call\n\s+\(\) \"?이어폰 통화", resc) is not None and "drawable/urlapp_call" in resc
                   and cfgc.get("call_mode") is True and cfgc.get("bt_mic") is True
                   and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity", "TtsVolume",
-                                                                                   "CallAudio$Barge"))
+                                                                                   "CallAudio$Barge", "CallService$EdgeRun"))
                   and b"Landroid/media/session/MediaSession;" in dexc and b"Landroid/media/audiofx/AcousticEchoCanceler;" in dexc
+                  and b"Landroid/media/MediaPlayer;" in dexc and b"Landroid/media/MediaDataSource;" in dexc
                   and "urlappCallMode" in speechc and "urlappStopSpeak" in speechc,
                   (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
             check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",

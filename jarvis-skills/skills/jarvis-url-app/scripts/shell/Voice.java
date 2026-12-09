@@ -9,10 +9,19 @@ package app.jarvis.urlapp;
 // 읽는 크기는 TtsVolume (말하기 볼륨, 기본 70%) — 시스템 볼륨은 건드리지 않는다 (1.33).
 // 계속 듣기(사이트의 continuous=true, 1.35): 말 사이 무음 허용 5초·최소 15초를 엔진에 부탁하고(중간 결과를 받는 사이트만),
 // 한 문장이 끝나도 같은 인식기로 바로 다시 듣는다 (마이크가 꺼졌다 켜지지 않게 — stop·abort 때만 end).
+// 목소리(1.37): 설정 창에서 고른 엔진(폰 기본·삼성 TTS·Google 음성 서비스)으로 읽고, 말마다 고음질 목소리(400+, 여성 톤 우선,
+// 인터넷이 없으면 폰 안 목소리 — TtsPick)를 고른다 (설정 창에서 끄면 엔진 기본 목소리). 설정이 바뀌면 다음 읽기부터 새 엔진으로.
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.media.AudioAttributes;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,8 +35,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -76,6 +87,10 @@ final class Voice {
     private final ArrayList<Runnable> ttsWaiting = new ArrayList<>();
     private final LinkedHashMap<String, Events> ttsEvents = new LinkedHashMap<>();
     private final HashSet<String> ttsStarted = new HashSet<>();
+    private String ttsEngine = "";   // 지금 엔진 ("" = 폰 기본)
+    private int ttsGen = -1;         // 이 엔진을 만든 때의 설정 차례 (설정이 바뀌면 다음 읽기에 새로 만든다)
+    private static volatile int settingsGen;
+    private final HashMap<String, String> voiceCache = new HashMap<>(); // 말|인터넷 → 고른 목소리 이름 ("" = 엔진 기본)
 
     Voice(Context c) {
         ctx = c;
@@ -409,6 +424,9 @@ final class Voice {
     // ---------- 읽어 주기 ----------
 
     void speak(String id, String text, String lang, float rate, float pitch, Events ev) {
+        if ((tts != null || ttsState < 0) && ttsGen != settingsGen && ttsEvents.isEmpty() && ttsWaiting.isEmpty()) {
+            shutdownTts(); // 설정 창에서 엔진·목소리를 바꿨다 — 읽는 중이 아닐 때 새로 만든다 (못 썼던 엔진도 다시 시도)
+        }
         if (ttsState < 0) {
             emit(ev, ev("tts-error").put2("id", id).put2("error", "synthesis-unavailable"));
             return;
@@ -420,7 +438,28 @@ final class Voice {
         }
         ttsWaiting.add(go);
         if (tts != null) return; // 준비 중
-        tts = new TextToSpeech(ctx, status -> main.post(() -> {
+        initTts(engineSetting(ctx));
+    }
+
+    /** 엔진을 만든다. 고른 엔진이 안 뜨면(지워짐 등) 폰 기본 엔진으로 한 번 더. */
+    private void initTts(String engine) {
+        ttsEngine = engine == null ? "" : engine;
+        ttsGen = settingsGen;
+        voiceCache.clear();
+        final String eng = ttsEngine;
+        final TextToSpeech[] me = new TextToSpeech[1];
+        TextToSpeech.OnInitListener l = status -> main.post(() -> {
+            if (tts == null || tts != me[0]) return; // 그 사이 닫힘·새로 만듦
+            if (status != TextToSpeech.SUCCESS && !eng.isEmpty()) {
+                try {
+                    tts.shutdown();
+                } catch (RuntimeException ignored) {
+                    // 이미 꺼짐
+                }
+                tts = null;
+                initTts("");
+                return;
+            }
             ttsState = status == TextToSpeech.SUCCESS ? 1 : -1;
             if (ttsState == 1) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override
@@ -457,7 +496,35 @@ final class Voice {
             ArrayList<Runnable> waiting = new ArrayList<>(ttsWaiting);
             ttsWaiting.clear();
             for (Runnable r : waiting) r.run();
-        }));
+        });
+        try {
+            tts = eng.isEmpty() ? new TextToSpeech(ctx, l) : new TextToSpeech(ctx, l, eng);
+            me[0] = tts;
+        } catch (RuntimeException e) {
+            tts = null;
+            if (!eng.isEmpty()) {
+                initTts("");
+                return;
+            }
+            ttsState = -1;
+            ArrayList<Runnable> waiting = new ArrayList<>(ttsWaiting);
+            ttsWaiting.clear();
+            for (Runnable r : waiting) r.run(); // 모두 synthesis-unavailable 로
+        }
+    }
+
+    private void shutdownTts() {
+        if (tts != null) {
+            try {
+                tts.shutdown();
+            } catch (RuntimeException ignored) {
+                // 이미 꺼짐
+            }
+        }
+        tts = null;
+        ttsState = 0;
+        ttsRoute = 0;
+        voiceCache.clear();
     }
 
     private void doSpeak(String id, String text, String lang, float rate, float pitch, Events ev) {
@@ -467,7 +534,11 @@ final class Voice {
         }
         String l = lang == null ? "" : lang.trim();
         Locale loc = l.isEmpty() ? Locale.getDefault() : Locale.forLanguageTag(l);
-        if (tts.setLanguage(loc) < 0) tts.setLanguage(Locale.getDefault());
+        if (tts.setLanguage(loc) < 0) {
+            tts.setLanguage(Locale.getDefault());
+            loc = Locale.getDefault();
+        }
+        pickVoice(loc); // 1.37: 고음질·여성 톤 목소리 (setLanguage 가 엔진 기본 목소리로 되돌리므로 말마다)
         tts.setSpeechRate(clamp(rate, 0.1f, 4f));
         tts.setPitch(clamp(pitch, 0.1f, 2f));
         String say = text == null ? "" : text;
@@ -517,15 +588,141 @@ final class Voice {
         cancelListening(false);
         stopSpeaking();
         btRelease();
-        if (tts != null) {
-            try {
-                tts.shutdown();
-            } catch (RuntimeException ignored) {
-                // 이미 꺼짐
+        shutdownTts();
+    }
+
+    // ---------- 목소리 고르기 (1.37) ----------
+
+    /** 설정 창에서 고른 엔진 ("" = 폰 기본). */
+    static String engineSetting(Context c) {
+        try {
+            return prefs(c).getString(TtsPick.KEY_ENGINE, "");
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 고음질 목소리 자동 고르기 (기본 켬). */
+    static boolean hqSetting(Context c) {
+        try {
+            return prefs(c).getBoolean(TtsPick.KEY_HQ, true);
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    static void setEngine(Context c, String pkg) {
+        prefs(c).edit().putString(TtsPick.KEY_ENGINE, pkg == null ? "" : pkg).apply();
+        settingsGen++;
+    }
+
+    static void setHq(Context c, boolean on) {
+        prefs(c).edit().putBoolean(TtsPick.KEY_HQ, on).apply();
+        settingsGen++;
+    }
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences(TtsPick.PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** 이 폰에 깔린 읽어 주기 엔진들 {꾸러미, 이름} (삼성 → 구글 → 그 밖). */
+    static List<String[]> engines(Context c) {
+        List<String[]> out = new ArrayList<>();
+        try {
+            PackageManager pm = c.getPackageManager();
+            for (ResolveInfo ri : pm.queryIntentServices(new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)) {
+                if (ri.serviceInfo == null) continue;
+                CharSequence l = ri.loadLabel(pm);
+                out.add(new String[] {ri.serviceInfo.packageName, l == null ? "" : l.toString()});
             }
-            tts = null;
-            ttsState = 0;
-            ttsRoute = 0;
+        } catch (RuntimeException ignored) {
+            // 목록을 못 읽음 — 폰 기본만
+        }
+        return TtsPick.order(out);
+    }
+
+    /** 폰의 '글자 읽어주기(TTS) 설정' 화면을 연다 (안 되면 접근성 설정). 열었으면 true. */
+    static boolean openTtsSettings(Context c) {
+        Intent[] tries = {new Intent("com.android.settings.TTS_SETTINGS"), new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)};
+        for (Intent i : tries) {
+            if (!(c instanceof android.app.Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                c.startActivity(i);
+                return true;
+            } catch (RuntimeException ignored) {
+                // 이 폰에 그 화면이 없음 — 다음 것
+            }
+        }
+        return false;
+    }
+
+    /** 고음질 목소리를 골라 쓴다 (설정이 켜져 있을 때). 고를 것이 없으면 엔진 기본 그대로. */
+    private void pickVoice(Locale loc) {
+        if (tts == null || !hqSetting(ctx)) return;
+        boolean online = online();
+        String want = loc.toLanguageTag();
+        String key = want + "|" + online;
+        String name = voiceCache.get(key);
+        try {
+            java.util.Set<android.speech.tts.Voice> all = null;
+            if (name == null) {
+                all = tts.getVoices();
+                List<TtsPick.Cand> cands = new ArrayList<>();
+                if (all != null) {
+                    for (android.speech.tts.Voice v : all) {
+                        if (v == null || v.getLocale() == null) continue;
+                        java.util.Set<String> f = v.getFeatures();
+                        boolean missing = f != null && f.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED);
+                        cands.add(new TtsPick.Cand(v.getName(), v.getLocale().toLanguageTag(), v.getQuality(),
+                                v.isNetworkConnectionRequired(), missing));
+                    }
+                }
+                TtsPick.Cand best = TtsPick.best(cands, want, online);
+                name = best == null ? "" : best.name;
+                voiceCache.put(key, name);
+            }
+            if (name.isEmpty()) return;
+            android.speech.tts.Voice cur = tts.getVoice();
+            if (cur != null && name.equals(cur.getName())) return;
+            if (all == null) all = tts.getVoices();
+            if (all == null) return;
+            for (android.speech.tts.Voice v : all) {
+                if (v != null && name.equals(v.getName())) {
+                    tts.setVoice(v);
+                    return;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 엔진이 목소리 목록을 못 줌 — 기본 목소리로 읽는다
+        }
+    }
+
+    private boolean online() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            Network n = cm.getActiveNetwork();
+            NetworkCapabilities nc = n == null ? null : cm.getNetworkCapabilities(n);
+            return nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (RuntimeException e) {
+            return true; // 모르면 있다고 보고 (엔진이 알아서 폰 안 목소리로 돌아간다)
+        }
+    }
+
+    /** 지금 읽는 엔진·목소리 (설정 창): "삼성 TTS · ko-KR-SMTf00 (고음질)". 엔진이 아직 안 떴으면 "". */
+    String voiceInfo() {
+        if (tts == null || ttsState != 1) return "";
+        try {
+            String pkg = ttsEngine.isEmpty() ? tts.getDefaultEngine() : ttsEngine;
+            String label = "";
+            for (String[] e : engines(ctx)) if (e[0].equals(pkg)) label = e[1];
+            android.speech.tts.Voice v = tts.getVoice();
+            String eng = TtsPick.engineName(pkg, label);
+            if (v == null) return eng;
+            return eng + " · " + v.getName() + " (" + TtsPick.qualityText(v.getQuality())
+                    + (v.isNetworkConnectionRequired() ? ", 인터넷" : "") + ")";
+        } catch (RuntimeException e) {
+            return "";
         }
     }
 

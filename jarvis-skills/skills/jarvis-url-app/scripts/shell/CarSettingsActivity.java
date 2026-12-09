@@ -105,6 +105,7 @@ public class CarSettingsActivity extends Activity {
         }
         if (mic && CallService.built(this)) renderCall();
         if (mic) renderVolume();
+        if (mic) renderTts();
         if (mic) renderMic(car || CallService.built(this)); // 여러 칸이면 칸마다 제목
         if (car) renderCar();
         button("닫기", false).setOnClickListener(v -> finish());
@@ -142,10 +143,73 @@ public class CarSettingsActivity extends Activity {
             CallService.setBarge(this, !barge);
             render();
         });
+        boolean edge = CallService.edgeOn(this);
+        Button vb = button(edge ? "🗣 통화 목소리: PC 무료 Edge 뉴럴 (선희)" : "🗣 통화 목소리: 폰 고음질 TTS (기본)", false);
+        vb.setOnClickListener(v -> {
+            CallService.setEdge(this, !edge);
+            render();
+        });
         TextView bgInfo = text(13, GRAY, false);
         bgInfo.setPadding(0, dp(2), 0, 0);
         bgInfo.setText("자비스가 말하는 중에 말씀하시면 그 말을 끊고 바로 들어요. 주변이 시끄러워 자꾸 끊기면 끄세요. "
-                + "이어폰 단추를 한 번 눌러도 말만 끊겨요 (통화 모드는 계속).");
+                + "이어폰 단추를 한 번 눌러도 말만 끊겨요 (통화 모드는 계속). "
+                + "통화 목소리를 PC 의 Edge 뉴럴로 바꾸면 자비스 PC 에서 문장마다 받아 읽고, 5초 안에 못 받으면 폰 목소리로 읽어요.");
+    }
+
+    /** 🗣 자비스 목소리 (1.37): 읽어 주기 엔진 고르기·고음질 자동 고르기·들어 보기·폰의 글자 읽어주기 설정. */
+    private void renderTts() {
+        TextView head = text(16, INK, true);
+        head.setPadding(0, dp(16), 0, 0);
+        head.setText("🗣 자비스 목소리 (폰 읽어주기)");
+        TextView info = text(13, GRAY, false);
+        info.setPadding(0, dp(4), 0, dp(2));
+        info.setText("삼성·구글의 고음질 한국어 목소리를 먼저 써요 (여성 톤 우선, 인터넷이 없으면 폰 안 목소리). "
+                + "고음질 목소리가 없으면 '폰 읽어주기 설정'에서 목소리 데이터를 내려받으세요.");
+        String cur = Voice.engineSetting(this);
+        java.util.List<String[]> engines = Voice.engines(this);
+        boolean curFound = cur.isEmpty();
+        Button def = button((cur.isEmpty() ? "✓ " : "") + "엔진: " + TtsPick.engineName("", ""), false);
+        def.setOnClickListener(v -> {
+            Voice.setEngine(this, "");
+            render();
+        });
+        for (String[] e : engines) {
+            if (e[0].equals(cur)) curFound = true;
+            Button b = button((e[0].equals(cur) ? "✓ " : "") + "엔진: " + TtsPick.engineName(e[0], e[1]), false);
+            b.setOnClickListener(v -> {
+                Voice.setEngine(this, e[0]);
+                render();
+            });
+        }
+        if (!curFound) text(13, GRAY, false).setText("고른 엔진이 이 폰에 없어 폰 기본 엔진으로 읽어요.");
+        boolean hq = Voice.hqSetting(this);
+        Button hb = button(hq ? "고음질 목소리 자동 고르기: 켬 (여성 톤 우선)" : "고음질 목소리 자동 고르기: 꺼짐 (엔진 기본 목소리)", false);
+        hb.setOnClickListener(v -> {
+            Voice.setHq(this, !hq);
+            render();
+        });
+        TextView now = text(13, INK, false);
+        now.setPadding(0, dp(4), 0, 0);
+        now.setText("'들어 보기'를 누르면 지금 목소리를 알려 드려요.");
+        Button test = button("▶ 들어 보기", false);
+        test.setOnClickListener(v -> {
+            if (CallService.on()) { // 통화가 읽는 것과 겹치지 않게
+                now.setText("이어폰 통화 중에는 들어 보기를 하지 않아요.");
+                return;
+            }
+            if (preview == null) preview = new Voice(getApplicationContext());
+            preview.stopSpeaking();
+            final int mySeq = ++previewSeq;
+            preview.speak("tts-test", "안녕하세요, 자비스예요. 이 목소리로 읽어 드릴게요.", "ko-KR", 1f, 1f, ev -> {
+                if (mySeq != previewSeq || !"tts-start".equals(ev.optString("type"))) return;
+                String i = preview.voiceInfo();
+                now.setText(i.isEmpty() ? "지금 목소리를 알 수 없어요." : "지금: " + i);
+            });
+        });
+        Button open = button("⚙ 폰 읽어주기 설정 열기", false);
+        open.setOnClickListener(v -> {
+            if (!Voice.openTtsSettings(this)) now.setText("이 폰에서 읽어주기 설정 화면을 열지 못했어요.");
+        });
     }
 
     /** 🔊 자비스 말하기 볼륨: 슬라이더(10~100%). 시스템 볼륨은 바꾸지 않는다. */

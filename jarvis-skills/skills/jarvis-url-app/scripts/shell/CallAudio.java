@@ -288,6 +288,89 @@ final class CallAudio {
         return o.toString();
     }
 
+    // ---------- PC 무료 Edge 뉴럴 목소리 (1.37, POST /api/tts) ----------
+
+    static final int TTS_PART_MAX = 180;     // 한 번에 받는 글 (서버는 400자까지 — 첫 소리가 빨리 나오게 문장 단위로)
+    static final int TTS_PART_MIN = 12;      // 이보다 짧은 문장은 다음 문장과 합친다 (요청 수를 줄이게)
+    static final int TTS_MAX_BYTES = 3 << 20;
+
+    /** 읽을 글을 문장 단위로 나눈다 (마침표·물음표·느낌표·줄바꿈 뒤). 짧은 문장은 합치고, 너무 긴 문장은 쉼표·띄어쓰기에서 자른다. */
+    static java.util.List<String> sentences(String text, int max) {
+        java.util.List<String> raw = new java.util.ArrayList<>();
+        String t = text == null ? "" : text.replace('\r', '\n');
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            cur.append(c);
+            boolean end = c == '\n' || ((c == '.' || c == '?' || c == '!' || c == '。' || c == '？' || c == '！' || c == '…')
+                    && (i + 1 >= t.length() || Character.isWhitespace(t.charAt(i + 1))));
+            if (end) {
+                raw.add(cur.toString().trim());
+                cur.setLength(0);
+            }
+        }
+        raw.add(cur.toString().trim());
+        java.util.List<String> out = new java.util.ArrayList<>();
+        StringBuilder acc = new StringBuilder();
+        for (String r : raw) {
+            if (r.isEmpty()) continue;
+            if (acc.length() > 0 && acc.length() + 1 + r.length() > max) {
+                cutLong(acc.toString(), max, out);
+                acc.setLength(0);
+            }
+            if (acc.length() > 0) acc.append(' ');
+            acc.append(r);
+            if (acc.length() >= TTS_PART_MIN) {
+                cutLong(acc.toString(), max, out);
+                acc.setLength(0);
+            }
+        }
+        if (acc.length() > 0) {
+            if (!out.isEmpty() && out.get(out.size() - 1).length() + 1 + acc.length() <= max) {
+                out.set(out.size() - 1, out.get(out.size() - 1) + " " + acc); // 끝에 남은 짧은 말은 앞 문장에
+            } else {
+                cutLong(acc.toString(), max, out);
+            }
+        }
+        return out;
+    }
+
+    private static void cutLong(String s, int max, java.util.List<String> out) {
+        String rest = s.trim();
+        while (rest.length() > max) {
+            int cut = Math.max(rest.lastIndexOf(", ", max), rest.lastIndexOf("，", max));
+            if (cut < max / 3) cut = rest.lastIndexOf(' ', max);
+            if (cut < max / 3) cut = max - 1;
+            out.add(rest.substring(0, cut + 1).trim());
+            rest = rest.substring(cut + 1).trim();
+        }
+        if (!rest.isEmpty()) out.add(rest);
+    }
+
+    /** POST /api/tts 본문: {"text": 글, "engine": "edge"}. 목소리는 서버에 저장된 값(edge_voice, 기본 선희)을 쓴다. */
+    static String ttsBody(String text, String engine) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("text", text == null ? "" : text);
+            o.put("engine", engine == null || engine.isEmpty() ? "edge" : engine);
+        } catch (Exception ignored) {
+            // 값은 우리가 만든 것뿐
+        }
+        return o.toString();
+    }
+
+    /** /api/tts 답이 소리 파일인지 (200 + audio/* 또는 MP3·WAV 머리). 로그인 화면·오류 JSON 은 false. */
+    static boolean isAudio(int code, String type, byte[] b) {
+        if (code != 200 || b == null || b.length < 64) return false;
+        String t = type == null ? "" : type.toLowerCase(Locale.ROOT);
+        if (t.startsWith("audio/")) return true;
+        if (t.contains("json") || t.contains("html") || t.startsWith("text/")) return false;
+        boolean id3 = b[0] == 'I' && b[1] == 'D' && b[2] == '3';
+        boolean sync = (b[0] & 0xff) == 0xff && (b[1] & 0xe0) == 0xe0;
+        boolean riff = b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F';
+        return id3 || sync || riff;
+    }
+
     // ---------- WAV · base64 · /api/stt ----------
 
     /** 16비트 모노 PCM(little-endian) → WAV 파일. */

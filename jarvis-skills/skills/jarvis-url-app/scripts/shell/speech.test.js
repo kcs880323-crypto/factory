@@ -67,6 +67,11 @@ function check(label, cond, detail) {
         if (v > 0) window.__vol = v > 1 ? v / 100 : v;
         return window.__vol || 0.7;
       },
+      openTtsSettings: function (t) { // 폰 읽어주기 설정 (1.37): 열었으면 true
+        window.__calls.push({ name: "openTtsSettings", args: [], tokenOk: t === tok });
+        if (window.__ttsThrow) throw new Error("x");
+        return t === tok;
+      },
       stopSpeak: function (t) { // 말 끊기 (1.36): 앱이 JSON 글로 바로 답한다
         window.__calls.push({ name: "stopSpeak", args: [], tokenOk: t === tok });
         if (t !== tok) return "";
@@ -312,6 +317,29 @@ function check(label, cond, detail) {
   check("통화 모드 상태에 끼어들기·에코 제거·마지막으로 끊은 방법이 온다", stp.cm && stp.cm.interrupt === "voice"
     && stp.cm.interruptedAt === 123 && stp.cm.bargeIn === true && stp.cm.aec === "on", stp.cm);
 
+  // 폰 읽어주기 설정 (1.37): window.urlappOpenTtsSettings
+  const ots = await page.evaluate(() => {
+    const before = window.__calls.length;
+    const out = { kind: typeof window.urlappOpenTtsSettings, r: window.urlappOpenTtsSettings() };
+    window.__ttsThrow = true;
+    out.thrown = window.urlappOpenTtsSettings();
+    delete window.__ttsThrow;
+    out.calls = window.__calls.slice(before).map((c) => [c.name, c.tokenOk]);
+    let got = null;
+    const h = (e) => { got = e.detail; };
+    window.addEventListener("urlappcallmode", h);
+    window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "speaking", voice: "edge", voiceUsed: "phone" });
+    window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "listening" });
+    window.removeEventListener("urlappcallmode", h);
+    out.last = got;
+    return out;
+  });
+  check("읽어주기 설정: urlappOpenTtsSettings 가 토큰과 함께 앱에 요청하고 true/false 로 답함 (앱 오류면 false)",
+    ots.kind === "function" && ots.r === true && ots.thrown === false
+    && JSON.stringify(ots.calls) === JSON.stringify([["openTtsSettings", true], ["openTtsSettings", true]]), ots);
+  check("통화 모드 상태에 목소리 설정(voice)·마지막으로 읽은 목소리(voiceUsed), 없으면 phone·빈 값", ots.last && ots.last.voice === "phone"
+    && ots.last.voiceUsed === "", ots.last);
+
   // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
   const nob = await browser.newPage();
   await nob.setContent("<!doctype html><html lang='ko-KR'><body>x</body></html>");
@@ -319,23 +347,26 @@ function check(label, cond, detail) {
   for (const bridge of [{ btMic: () => {}, btMicBuilt: () => false }, {}]) {
     await nob.evaluate((b) => {
       delete window.__urlappSpeech; delete window.urlappBluetoothMic; delete window.urlappCallMode; delete window.urlappStopSpeak;
+      delete window.urlappOpenTtsSettings;
       window.UrlAppSpeech = Object.assign({ listen() {}, stop() {}, abort() {}, speak() {}, cancelSpeak() {} },
         b.btMic ? { btMic() {}, btMicBuilt() { return false; }, callMode() {}, callModeBuilt() { return false; } } : {});
     }, { btMic: !!bridge.btMic });
     await nob.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
     noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic + "/" + typeof window.urlappCallMode + "/" + typeof window.urlappTtsVolume
-      + "/" + typeof window.urlappStopSpeak));
+      + "/" + typeof window.urlappStopSpeak + "/" + typeof window.urlappOpenTtsSettings));
   }
   await nob.close();
   check("이어폰 마이크·통화 모드: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic·urlappCallMode 가 없음 (옛 앱엔 urlappTtsVolume 도 없음)",
-    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined/undefined/undefined", "undefined/undefined/undefined/undefined"]), noKinds);
+    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined/undefined/undefined/undefined",
+      "undefined/undefined/undefined/undefined/undefined"]), noKinds);
   const sig = /@JavascriptInterface\s+public void listen\(String token, String lang, boolean partial, boolean continuous\)/.test(MAIN)
     && /voice\(\)\.listen\(lang, partial, !continuous, continuous,/.test(MAIN)
     && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN)
     && /public boolean callModeBuilt\(String token\)/.test(MAIN) && /public void callMode\(String token, String id, String mode\)/.test(MAIN)
     && /st\.put\("type", "call-mode"\)/.test(MAIN)
     && /public double ttsVolume\(String token, double v\)/.test(MAIN)
-    && /public String stopSpeak\(String token\)/.test(MAIN) && /CallService\.cutSpeech\("web"\)/.test(MAIN);
+    && /public String stopSpeak\(String token\)/.test(MAIN) && /CallService\.cutSpeech\("web"\)/.test(MAIN)
+    && /public boolean openTtsSettings\(String token\)/.test(MAIN) && /Voice\.openTtsSettings\(MainActivity\.this\)/.test(MAIN);
   check("앱 쪽(MainActivity) 통로가 같은 모양: listen(토큰, 언어, 중간 결과, continuous) — 한 마디 듣기만 이어폰, btMic·btMicBuilt, callMode·callModeBuilt", sig, "");
 
   // 읽어 주기

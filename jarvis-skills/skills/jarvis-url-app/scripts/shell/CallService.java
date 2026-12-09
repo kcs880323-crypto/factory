@@ -20,6 +20,9 @@ package app.jarvis.urlapp;
 //      · 이어폰 단추 한 번(MediaSession — 통화 모드 동안만, 끝나면 바로 놓는다): HEADSETHOOK·재생/일시정지·정지.
 //        통화 길이 단추로 끊긴 것 같으면(이어폰은 붙어 있는데 SCO 만 끊김) 끝내지 않고 다시 잡는다 (2분에 3번까지).
 //      · 사이트의 window.urlappStopSpeak() (cutSpeech("web")).
+//  - 1.37 목소리: 폰 고음질 TTS(기본 — Voice 가 삼성·구글 고음질·여성 톤을 고른다) 또는 PC 무료 Edge 뉴럴(설정 창 스위치):
+//    문장마다 사이트의 POST /api/tts {"text", "engine":"edge"} MP3 를 받아(다음 문장은 트는 동안 미리) MediaPlayer 로 같은 소리 길에 튼다.
+//    5초 안에 못 받거나 오류면 남은 글을 바로 폰 목소리로 읽고 2분 동안은 폰 목소리로 (끼어들기·단추·urlappStopSpeak 도 그대로 멈춘다).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -42,6 +45,8 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
+import android.media.MediaDataSource;
+import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.media.ToneGenerator;
 import android.media.audiofx.AcousticEchoCanceler;
@@ -100,6 +105,10 @@ public class CallService extends Service {
     static volatile int phase = CallAudio.OFF;
     private static String mic = "", micType = "", heard = "", answer = "", lastReason = "";
     private static String interrupt = "", aecState = ""; // 1.36: 마지막으로 말을 끊은 방법(voice·button·web·sco), 에코 제거(on·off·none)
+    private static String voiceUsed = "";                // 1.37: 마지막으로 읽은 목소리 (edge·phone)
+    static final int TTS_CONNECT_MS = 5000, TTS_READ_MS = 5000; // PC 목소리를 이만큼 못 받으면 폰 목소리로
+    static final long EDGE_BACKOFF_MS = 120_000;
+    private static final ExecutorService TTS_NET = Executors.newSingleThreadExecutor();
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -128,6 +137,16 @@ public class CallService extends Service {
     static boolean cutSpeech(String how) {
         CallService r = running;
         return r != null && r.cut(how);
+    }
+
+    /** 1.37 통화 목소리: true = PC 무료 Edge 뉴럴(/api/tts), false = 폰 고음질 TTS (기본). */
+    static boolean edgeOn(Context c) {
+        return "edge".equals(c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getString("voice", "phone"));
+    }
+
+    static void setEdge(Context c, boolean on) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putString("voice", on ? "edge" : "phone").apply();
+        changed();
     }
 
     static void setBeep(Context c, boolean on) {
@@ -215,6 +234,8 @@ public class CallService extends Service {
             o.put("aec", on() ? aecState : "");
             o.put("interrupt", interrupt);
             o.put("interruptedAt", interruptAt);
+            o.put("voice", edgeOn(c) ? "edge" : "phone");
+            o.put("voiceUsed", on() ? voiceUsed : "");
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -265,6 +286,8 @@ public class CallService extends Service {
     private String endingReason;                 // 끝내기 전 마지막 말을 읽는 중이면 그 이유 (끊으면 바로 끝낸다)
     private MediaSession media;                  // 이어폰 단추 (통화 모드 동안만)
     private final long[] scoRetries = new long[CallAudio.SCO_RETRY_MAX];
+    private MediaPlayer player;                  // PC 목소리를 트는 중 (메인)
+    private long edgeDownUntil;                  // PC 목소리가 안 되면 이때까지 폰 목소리로
     private AcousticEchoCanceler aec;            // 녹음 스레드만
     private NoiseSuppressor ns;
     private int lastStartId;
@@ -332,6 +355,8 @@ public class CallService extends Service {
         interruptAt = 0;
         aecState = "";
         java.util.Arrays.fill(scoRetries, 0);
+        edgeDownUntil = 0;
+        voiceUsed = "";
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.cancel(END_ID);
@@ -381,6 +406,7 @@ public class CallService extends Service {
         lastReason = reason;
         turn++; // 늦게 오는 답은 버린다
         stopMedia(); // 단추를 바로 놓는다 (평소 음악·유튜브 단추에 영향이 없게)
+        stopPlayer();
         if (voice != null) voice.destroy();
         if (asker != null) asker.destroy();
         asker = null;
@@ -671,6 +697,7 @@ public class CallService extends Service {
         } catch (RuntimeException ignored) {
             // 이미 멈춤
         }
+        stopPlayer();
         noteCut(how);
         listen();
         return true;
@@ -686,6 +713,7 @@ public class CallService extends Service {
             } catch (RuntimeException ignored) {
                 // 이미 멈춤
             }
+            stopPlayer();
         }
         noteCut("voice");
         if (listening) setPhase(CallAudio.HEARING);
@@ -865,23 +893,18 @@ public class CallService extends Service {
         if (ended) return;
         listening = false;
         bargeArmed = false;
+        stopPlayer();
         setPhase(CallAudio.SPEAKING);
         final int my = ++seq;
         kickMedia(); // 이어폰 단추가 이 앱으로 오게 (가장 최근에 소리를 낸 앱이 단추를 받는다)
         String t = text == null ? "" : text;
-        try {
-            voice.speak("call" + my, t, "", 1f, 1f, ev -> {
-                if ("tts-start".equals(ev.optString("type"))) {
-                    if (barge) armBarge(my);
-                    return;
-                }
-                if (ended || my != seq) return;
-                bargeArmed = false;
-                after.run();
-            });
-        } catch (RuntimeException e) { // 읽어 주기 엔진 문제 — 말없이 다음으로
-            seq++;
-            after.run();
+        long limit = CallAudio.speakLimitMs(t);
+        java.util.List<String> parts = edgeOn(this) && SystemClock.elapsedRealtime() >= edgeDownUntil
+                ? CallAudio.sentences(t, CallAudio.TTS_PART_MAX) : java.util.Collections.emptyList();
+        if (!parts.isEmpty()) {
+            new EdgeRun(my, parts, after, barge).start();
+            limit += 10_000L + (long) parts.size() * 2_000L; // 받아 오는 시간까지
+        } else if (!sayPhone(my, t, after, barge)) {
             return;
         }
         // 읽기 엔진이 끝을 알리지 않아도 '말하는 중'에 갇히지 않게 (글 길이만큼 넉넉히)
@@ -894,8 +917,211 @@ public class CallService extends Service {
             } catch (RuntimeException ignored) {
                 // 이미 멈춤
             }
+            stopPlayer();
             after.run();
-        }, CallAudio.speakLimitMs(t));
+        }, limit);
+    }
+
+    /** 폰 목소리(TextToSpeech — 고음질 자동)로 읽는다. 엔진 문제로 못 읽으면 말없이 다음으로 넘기고 false. */
+    private boolean sayPhone(int my, String t, Runnable after, boolean barge) {
+        noteVoice("phone");
+        try {
+            voice.speak("call" + my, t, "", 1f, 1f, ev -> {
+                if ("tts-start".equals(ev.optString("type"))) {
+                    if (barge) armBarge(my);
+                    return;
+                }
+                if (ended || my != seq) return;
+                bargeArmed = false;
+                after.run();
+            });
+            return true;
+        } catch (RuntimeException e) { // 읽어 주기 엔진 문제 — 말없이 다음으로
+            if (my == seq) {
+                seq++;
+                after.run();
+            }
+            return false;
+        }
+    }
+
+    private void noteVoice(String v) {
+        if (v.equals(voiceUsed)) return;
+        voiceUsed = v;
+        changed();
+    }
+
+    /**
+     * PC 무료 Edge 뉴럴 목소리로 한 번 말하기: 문장마다 /api/tts 에서 MP3 를 받아 차례로 튼다 (트는 동안 다음 문장을 미리 받는다).
+     * 어느 문장이든 5초 안에 못 받거나 틀지 못하면 그 문장부터 남은 글을 폰 목소리로 읽고, 2분 동안은 폰 목소리로.
+     */
+    private final class EdgeRun {
+        final int my;
+        final java.util.List<String> parts;
+        final Runnable after;
+        final boolean barge;
+        final byte[][] audio;
+        final boolean[] failed;
+        int playing = -1;
+        boolean waiting = true;
+
+        EdgeRun(int my, java.util.List<String> parts, Runnable after, boolean barge) {
+            this.my = my;
+            this.parts = parts;
+            this.after = after;
+            this.barge = barge;
+            audio = new byte[parts.size()][];
+            failed = new boolean[parts.size()];
+        }
+
+        void start() {
+            fetch(0);
+        }
+
+        private boolean alive() {
+            return !ended && my == seq;
+        }
+
+        private void fetch(int i) {
+            if (i >= parts.size()) return;
+            Context app = getApplicationContext();
+            String text = parts.get(i);
+            try {
+                TTS_NET.execute(() -> {
+                    byte[] b = null;
+                    try {
+                        b = edgeAudio(app, text);
+                    } catch (Throwable ignored) {
+                        // 아래에서 폰 목소리로
+                    }
+                    byte[] got = b;
+                    MAIN.post(() -> arrived(i, got));
+                });
+            } catch (RuntimeException e) {
+                MAIN.post(() -> arrived(i, null));
+            }
+        }
+
+        private void arrived(int i, byte[] b) {
+            if (!alive()) return;
+            if (b == null) failed[i] = true;
+            else audio[i] = b;
+            if (waiting && i == playing + 1) next();
+        }
+
+        private void next() {
+            if (!alive()) return;
+            int i = playing + 1;
+            if (i >= parts.size()) {
+                bargeArmed = false;
+                after.run();
+                return;
+            }
+            if (failed[i]) {
+                fallback(i);
+                return;
+            }
+            if (audio[i] == null) {
+                waiting = true; // 아직 받는 중
+                return;
+            }
+            waiting = false;
+            playing = i;
+            byte[] b = audio[i];
+            audio[i] = null;
+            fetch(i + 1);
+            play(my, b, () -> {
+                noteVoice("edge");
+                if (barge) armBarge(my);
+            }, this::next, () -> fallback(i));
+        }
+
+        private void fallback(int i) {
+            if (!alive()) return;
+            edgeDownUntil = SystemClock.elapsedRealtime() + EDGE_BACKOFF_MS;
+            StringBuilder rest = new StringBuilder();
+            for (int k = i; k < parts.size(); k++) rest.append(k > i ? " " : "").append(parts.get(k));
+            sayPhone(my, rest.toString(), after, barge);
+        }
+    }
+
+    /** MP3 한 조각을 튼다 (메인). 말하기 볼륨·소리 길은 폰 목소리와 같게. */
+    private void play(int my, byte[] b, Runnable started, Runnable done, Runnable failed) {
+        stopPlayer();
+        MediaPlayer mp = new MediaPlayer();
+        player = mp;
+        try {
+            boolean comm = BtMic.get(this).on();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(comm ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            mp.setDataSource(new Bytes(b));
+            float g = TtsVolume.gain(TtsVolume.get(this), comm, comm ? TtsVolume.callRatio(this) : 0f);
+            mp.setVolume(g, g);
+            mp.setOnPreparedListener(p -> {
+                if (player != mp || ended || my != seq) return;
+                p.start();
+                started.run();
+            });
+            mp.setOnCompletionListener(p -> {
+                if (player != mp) return;
+                stopPlayer();
+                if (!ended && my == seq) done.run();
+            });
+            mp.setOnErrorListener((p, what, extra) -> {
+                if (player != mp) return true;
+                stopPlayer();
+                if (!ended && my == seq) failed.run();
+                return true;
+            });
+            mp.prepareAsync();
+        } catch (Exception e) {
+            stopPlayer();
+            if (!ended && my == seq) failed.run();
+        }
+    }
+
+    private void stopPlayer() {
+        MediaPlayer mp = player;
+        player = null;
+        if (mp == null) return;
+        try {
+            mp.stop();
+        } catch (RuntimeException ignored) {
+            // 아직 준비 중이었음
+        }
+        try {
+            mp.release();
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
+    }
+
+    /** 메모리의 MP3 를 MediaPlayer 에 (파일을 남기지 않는다). */
+    private static final class Bytes extends MediaDataSource {
+        private final byte[] b;
+
+        Bytes(byte[] b) {
+            this.b = b;
+        }
+
+        @Override
+        public int readAt(long pos, byte[] buf, int off, int size) {
+            if (pos >= b.length) return -1;
+            int n = (int) Math.min(size, b.length - pos);
+            System.arraycopy(b, (int) pos, buf, off, n);
+            return n;
+        }
+
+        @Override
+        public long getSize() {
+            return b.length;
+        }
+
+        @Override
+        public void close() {
+            // 메모리뿐
+        }
     }
 
     private void sayThenEnd(String text, String reason) {
@@ -1076,6 +1302,54 @@ public class CallService extends Service {
     }
 
     /** 사이트에 JSON 을 보낸다 (작업 스레드): 앱 웹 화면의 로그인 쿠키 + Origin(같은 출처 검사), 다른 곳으로 넘기면 따라가지 않는다. */
+    /** POST /api/tts {"text", "engine":"edge"} → MP3 (5초 안에 못 받거나 소리가 아니면 null). */
+    static byte[] edgeAudio(Context ctx, String text) {
+        String origin = AlarmSync.origin(ctx);
+        if (origin == null || text == null || text.trim().isEmpty()) return null;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(origin + "/api/tts").openConnection();
+            c.setConnectTimeout(TTS_CONNECT_MS);
+            c.setReadTimeout(TTS_READ_MS);
+            c.setInstanceFollowRedirects(false);
+            c.setUseCaches(false);
+            try {
+                String cookie = CookieManager.getInstance().getCookie(origin + "/");
+                if (cookie != null) c.setRequestProperty("Cookie", cookie);
+                c.setRequestProperty("User-Agent", WebSettings.getDefaultUserAgent(ctx));
+            } catch (RuntimeException ignored) {
+                // 웹 화면 구성 요소를 쓸 수 없는 때
+            }
+            byte[] body = CallAudio.ttsBody(text, "edge").getBytes(StandardCharsets.UTF_8);
+            c.setDoOutput(true);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setRequestProperty("Accept", "audio/mpeg, audio/*");
+            c.setRequestProperty("Origin", origin);
+            c.setFixedLengthStreamingMode(body.length);
+            try (OutputStream out = c.getOutputStream()) {
+                out.write(body);
+            }
+            int code = c.getResponseCode();
+            if (code != 200) return null;
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[16384];
+                int r;
+                while ((r = in.read(buf)) > 0) {
+                    o.write(buf, 0, r);
+                    if (o.size() > CallAudio.TTS_MAX_BYTES) return null;
+                }
+            }
+            byte[] b = o.toByteArray();
+            return CallAudio.isAudio(code, c.getContentType(), b) ? b : null;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     static Resp post(Context ctx, String path, String json, int connectMs, int readMs) {
         String origin = AlarmSync.origin(ctx);
         if (origin == null) return new Resp(-1, "");

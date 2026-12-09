@@ -1203,6 +1203,27 @@ public class MainActivity extends Activity {
             return out[0] != null ? out[0] : CallAudio.stopJson(true, CallService.on(), CallService.on() ? "listening" : "idle");
         }
 
+        /** window.urlappOpenTtsSettings() (1.37): 폰의 '글자 읽어주기(TTS) 설정' 화면을 연다 (없으면 접근성 설정). 열었으면 true. */
+        @JavascriptInterface
+        public boolean openTtsSettings(String token) {
+            if (!dlToken.equals(token)) return false;
+            final boolean[] ok = {false};
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    ok[0] = Voice.openTtsSettings(MainActivity.this);
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                if (!done.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) return true; // 화면 스레드가 바쁨 — 곧 열린다
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return ok[0];
+        }
+
         /** window.urlappTtsVolume(0.1~1.0 | 없음): 앱의 말하기 볼륨을 저장하고(시스템 볼륨은 그대로) 지금 값을 돌려준다. v < 0 = 읽기만. */
         @JavascriptInterface
         public double ttsVolume(String token, double v) {

@@ -18,6 +18,8 @@
 // 말 끊기(1.36): window.urlappStopSpeak() → {ok, stopped, call, phase} (바로 돌려줌). 이어폰 통화 모드면 통화·이어폰 길은 그대로 두고
 // 읽던 말만 끊고 바로 듣기로(phase "listening"), 아니면 speechSynthesis 읽기만 멈춘다. 통화 모드 상태에는 bargeIn(말로 끼어들기 켬)·
 // aec(에코 제거 on|off|none)·interrupt(마지막으로 끊은 방법 voice|button|web|sco)·interruptedAt 도 온다.
+// 목소리(1.37): 앱의 읽어 주기는 삼성·구글 고음질 한국어 목소리(여성 톤 우선)를 먼저 고른다. window.urlappOpenTtsSettings() → true|false
+// (폰의 글자 읽어주기 설정 화면 — 고음질 목소리 데이터 받기). 통화 모드 상태의 voice(설정: phone|edge)·voiceUsed(마지막으로 읽은 목소리).
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -214,6 +216,12 @@
       return { ok: !!r.ok, stopped: !!r.stopped, call: !!r.call, phase: String(r.phase || "") };
     });
   }
+  if (typeof B.openTtsSettings === "function") {
+    // 1.37: 폰의 '글자 읽어주기(TTS) 설정' 화면을 연다 (삼성·구글 고음질 목소리 데이터 받기) — 열었으면 true
+    define("urlappOpenTtsSettings", function () {
+      try { return !!B.openTtsSettings(token); } catch (e) { return false; }
+    });
+  }
   synth.pause = function () { synth.paused = true; };
   synth.resume = function () { synth.paused = false; };
   synth.getVoices = function () { return [VOICE]; };
@@ -276,7 +284,7 @@
       since: Number(ev.since) || 0, heard: String(ev.heard || ""), answer: String(ev.answer || ""),
       reason: String(ev.reason || ""), message: String(ev.message || ""),
       bargeIn: ev.bargeIn !== false, aec: String(ev.aec || ""), interrupt: String(ev.interrupt || ""),
-      interruptedAt: Number(ev.interruptedAt) || 0 };
+      interruptedAt: Number(ev.interruptedAt) || 0, voice: String(ev.voice || "phone"), voiceUsed: String(ev.voiceUsed || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);
