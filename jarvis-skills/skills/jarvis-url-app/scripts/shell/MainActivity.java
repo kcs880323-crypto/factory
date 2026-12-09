@@ -1169,6 +1169,40 @@ public class MainActivity extends Activity {
             if (dlToken.equals(token)) runOnUiThread(() -> voice().stopSpeaking());
         }
 
+        /**
+         * window.urlappStopSpeak() (1.36): 자비스가 읽던 말만 바로 끊는다. 이어폰 통화 모드면 통화·이어폰 길(SCO)은 그대로 두고 바로 듣기로
+         * (urlappcallmode 이벤트 phase "listening"), 아니면 이 화면의 speechSynthesis 읽기만 멈춘다 (대화 판이 열려 있으면 그쪽은 두고).
+         * 답: {"ok":true, "stopped":끊었는지, "call":통화 모드인지, "phase":"listening|…|idle"} (JSON 글).
+         */
+        @JavascriptInterface
+        public String stopSpeak(String token) {
+            if (!dlToken.equals(token)) return "";
+            final String[] out = {null};
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    boolean call = CallService.on();
+                    boolean stopped = call && CallService.cutSpeech("web");
+                    if (voice != null && !(chat != null && chat.active())) {
+                        stopped |= voice.speaking();
+                        voice.stopSpeaking();
+                    }
+                    out[0] = CallAudio.stopJson(stopped, call, call ? CallAudio.phaseName(CallService.phase) : "idle");
+                } catch (RuntimeException e) {
+                    out[0] = CallAudio.stopJson(false, CallService.on(), "");
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            // 화면 스레드가 바빠 0.5초 안에 못 했어도 끊기는 곧 일어난다 (예상 값으로 답한다)
+            return out[0] != null ? out[0] : CallAudio.stopJson(true, CallService.on(), CallService.on() ? "listening" : "idle");
+        }
+
         /** window.urlappTtsVolume(0.1~1.0 | 없음): 앱의 말하기 볼륨을 저장하고(시스템 볼륨은 그대로) 지금 값을 돌려준다. v < 0 = 읽기만. */
         @JavascriptInterface
         public double ttsVolume(String token, double v) {

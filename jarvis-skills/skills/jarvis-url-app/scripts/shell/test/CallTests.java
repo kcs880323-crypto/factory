@@ -50,6 +50,24 @@ public class CallTests {
         return last;
     }
 
+    /** ms 동안 넣고, 끼어들기가 일어난 시각(이번 호출 안에서 ms, 없으면 -1)을 돌려준다. */
+    static int bargeFeed(CallAudio.Barge g, double amp, int ms, int[] idx, Random rnd) {
+        for (int k = 0; k < ms / 20; k++) {
+            if (g.offer(frame(amp, idx[0]++, rnd), F)) return (k + 1) * 20;
+        }
+        return -1;
+    }
+
+    static boolean tryBegin(CallAudio.Vad v) {
+        try {
+            v.begin(null, 0);
+            v.reset();
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     public static void main(String[] args) {
         Random rnd = new Random(7);
 
@@ -246,6 +264,97 @@ public class CallTests {
         check("가장 작아도 0.07 (아주 안 들리지는 않게)", TtsVolume.gain(0.1f, true, 1f) == 0.07f, TtsVolume.gain(0.1f, true, 1f));
         check("크다 = 80% 이상", TtsVolume.loud(0.8f) && TtsVolume.loud(1f) && !TtsVolume.loud(0.79f) && !TtsVolume.loud(Float.NaN), "");
         check("퍼센트 글", TtsVolume.percent(0.7f) == 70 && TtsVolume.percent(0.65f) == 65, "");
+
+        System.out.println("말로 끼어들기 (1.36, Barge)");
+        {
+            int[] idx = {0};
+            CallAudio.Barge g = new CallAudio.Barge(R, true, 30);
+            int firedAt = bargeFeed(g, 4000, 400, idx, rnd); // 읽기 시작 0.4초는 크게 튀어도 안 본다
+            check("읽기 시작 0.4초는 판단하지 않는다", firedAt < 0, firedAt);
+            g = new CallAudio.Barge(R, true, 30);
+            firedAt = bargeFeed(g, 300, 2400, idx, rnd); // 에코가 남은 자기 목소리 (rms 약 210)
+            check("작은 울림(자기 목소리)에는 끊지 않는다", firedAt < 0 && g.threshold() >= CallAudio.Barge.MIN_STRONG, g.threshold());
+            firedAt = bargeFeed(g, 3000, 600, idx, rnd);
+            check("말(rms 약 2100)이 0.35초 이어지면 끼어들기 (0.34~0.38초)", firedAt >= 340 && firedAt <= 380, firedAt);
+            check("앞부분 0.5초를 들고 있다", g.pre().size() == 25 && g.pre().get(24).length == F, g.pre().size());
+            check("말로 본 길이 = 0.35초 안팎", g.voicedSamples() >= R * 340L / 1000 && g.voicedSamples() <= R * 380L / 1000, g.voicedSamples());
+
+            g = new CallAudio.Barge(R, true, 30);
+            bargeFeed(g, 300, 600, idx, rnd);
+            firedAt = bargeFeed(g, 3000, 200, idx, rnd);
+            int quiet = bargeFeed(g, 300, 400, idx, rnd);
+            check("0.2초 짧은 소리(기침·톡)는 끼어들기 아님", firedAt < 0 && quiet < 0, firedAt);
+
+            g = new CallAudio.Barge(R, true, 30);
+            bargeFeed(g, 300, 600, idx, rnd);
+            int a = bargeFeed(g, 3000, 200, idx, rnd), b = bargeFeed(g, 0, 20, idx, rnd), c = bargeFeed(g, 3000, 200, idx, rnd);
+            check("말 사이 0.02초 틈은 이어진 것으로 본다", a < 0 && b < 0 && c >= 0, c);
+            g = new CallAudio.Barge(R, true, 30);
+            bargeFeed(g, 300, 600, idx, rnd);
+            a = bargeFeed(g, 3000, 200, idx, rnd);
+            b = bargeFeed(g, 0, 60, idx, rnd);
+            c = bargeFeed(g, 3000, 200, idx, rnd);
+            check("0.06초 넘게 끊기면 처음부터 다시 센다", a < 0 && b < 0 && c < 0, c);
+
+            CallAudio.Barge weak = new CallAudio.Barge(R, false, 30);
+            CallAudio.Barge strong = new CallAudio.Barge(R, true, 30);
+            bargeFeed(weak, 300, 600, idx, rnd);
+            bargeFeed(strong, 300, 600, idx, rnd);
+            int w = bargeFeed(weak, 2000, 600, idx, rnd), s2 = bargeFeed(strong, 2000, 600, idx, rnd);
+            check("에코 제거가 없으면(또는 폰 스피커) 문턱이 높다 — 보통 크기 말(rms 1400)로는 안 끊김", w < 0 && s2 >= 0
+                    && weak.threshold() >= CallAudio.Barge.MIN_WEAK, w + "/" + s2);
+            weak = new CallAudio.Barge(R, false, 30);
+            bargeFeed(weak, 300, 600, idx, rnd);
+            check("에코 제거가 없어도 크게 말하면(rms 2800) 끊긴다", bargeFeed(weak, 4000, 600, idx, rnd) >= 0, weak.threshold());
+
+            CallAudio.Barge loud = new CallAudio.Barge(R, false, 30);
+            bargeFeed(loud, 1200, 400, idx, rnd); // 처음 0.4초 동안 크게 들린 자기 목소리 (rms 약 850)
+            check("시작 때 울림이 크면 문턱이 그만큼 올라간다 (×5)", loud.threshold() > 4000 && bargeFeed(loud, 3000, 600, idx, rnd) < 0,
+                    loud.threshold());
+            check("울림이 줄면 문턱도 내려온다", bargeFeed(loud, 100, 2000, idx, rnd) < 0 && loud.threshold() < 2000, loud.threshold());
+            check("소음 기준을 몰라도(-1) 돈다", new CallAudio.Barge(R, true, -1).threshold() == CallAudio.Barge.MIN_STRONG, "");
+            CallAudio.Barge noisy = new CallAudio.Barge(R, true, 400);
+            check("주변 소음이 크면 문턱도 (×3)", noisy.threshold() == 1200, noisy.threshold());
+        }
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            feed(v, 0, 600, idx, rnd, null, null);
+            java.util.List<short[]> pre = new java.util.ArrayList<>();
+            for (int k = 0; k < 25; k++) pre.add(frame(3000, idx[0]++, rnd));
+            v.begin(pre, R * 350L / 1000);
+            check("끼어든 말을 바로 '듣는 중'으로 이어 받는다", v.hearing(), "");
+            int[] outs = {0};
+            feed(v, 3000, 600, idx, rnd, null, outs);
+            byte[] utt = feed(v, 0, 1000, idx, rnd, null, outs);
+            double sec = utt == null ? -1 : utt.length / 2.0 / R;
+            check("앞부분 0.5초 + 이어진 말 0.6초 + 뒤 0.3초 (1.3~1.5초)", utt != null && outs[0] == 1 && sec >= 1.3 && sec <= 1.5, sec);
+            short first = utt == null ? 0 : (short) ((utt[1] << 8) | (utt[0] & 0xff));
+            check("처음부터 말 소리 (앞머리가 잘리지 않음)", utt != null && Math.abs(first) < 3200, first);
+            check("begin(null) 도 괜찮다", tryBegin(v), "");
+        }
+
+        System.out.println("이어폰 단추·통화 길 다시 잡기·말 끊기 답 (1.36)");
+        check("한 번 누름·재생/일시정지·정지·재생·일시정지 = 말 끊기", CallAudio.stopKey(79) && CallAudio.stopKey(85) && CallAudio.stopKey(86)
+                && CallAudio.stopKey(126) && CallAudio.stopKey(127), "");
+        check("다음 곡·이전 곡·볼륨 단추는 건드리지 않는다", !CallAudio.stopKey(87) && !CallAudio.stopKey(88) && !CallAudio.stopKey(24)
+                && !CallAudio.stopKey(25) && !CallAudio.stopKey(0), "");
+        {
+            long[] t = new long[CallAudio.SCO_RETRY_MAX];
+            long now = 1_000_000;
+            boolean r1 = CallAudio.scoRetryOk(t, now), r2 = CallAudio.scoRetryOk(t, now + 10_000), r3 = CallAudio.scoRetryOk(t, now + 20_000);
+            boolean r4 = CallAudio.scoRetryOk(t, now + 30_000);
+            check("통화 길이 끊겨도 2분에 3번까지는 다시 잡는다", r1 && r2 && r3 && !r4, r1 + "" + r2 + r3 + r4);
+            check("2분이 지나면 다시 잡을 수 있다", CallAudio.scoRetryOk(t, now + 125_000), "");
+            check("빈 기록은 거절", !CallAudio.scoRetryOk(null, now) && !CallAudio.scoRetryOk(new long[0], now), "");
+        }
+        {
+            JSONObject a = new JSONObject(CallAudio.stopJson(true, true, "listening"));
+            JSONObject b = new JSONObject(CallAudio.stopJson(false, false, ""));
+            check("urlappStopSpeak 답: ok·stopped·call·phase", a.getBoolean("ok") && a.getBoolean("stopped") && a.getBoolean("call")
+                    && "listening".equals(a.getString("phase")), a);
+            check("통화 모드가 아니면 phase 'idle'", b.getBoolean("ok") && !b.getBoolean("stopped") && "idle".equals(b.getString("phase")), b);
+        }
 
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

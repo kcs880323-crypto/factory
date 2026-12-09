@@ -3048,7 +3048,8 @@ def cmd_build(args):
     if call_mode:
         say("  이어폰 통화 모드: 있음 (바로가기 '이어폰 통화'·설정 창·사이트의 window.urlappCallMode(true|false) 로 켜고 끈다 — "
             "앱이 직접 이어폰 마이크로 녹음(AudioRecord + setPreferredDevice) → 사이트의 POST /api/stt(시작할 때 /api/stt/warm) → POST /api/urlapp/ask(옛 사이트면 숨은 화면의 urlappAsk) → 이어폰으로 읽기를 "
-            "화면이 꺼져도 되풀이. 마이크 전경 서비스 + '통화 종료' 알림, '그만'·전화가 오면 끝)")
+            "화면이 꺼져도 되풀이. 마이크 전경 서비스 + '통화 종료' 알림, '그만'·전화가 오면 끝. 자비스가 말하는 중에 말하면(말로 끼어들기 — "
+            "에코 제거, 설정 창에서 끔)·이어폰 단추 한 번·사이트의 window.urlappStopSpeak() 이면 통화는 그대로 두고 읽던 말만 끊고 바로 듣는다)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3908,8 +3909,10 @@ def cmd_selftest(args):
                   and '"call"' in scc and "app.jarvis.urlapp.CallActivity" in scc and scc.count("E: shortcut (") <= 4
                   and re.search(r"string/sc_call\n\s+\(\) \"?이어폰 통화", resc) is not None and "drawable/urlapp_call" in resc
                   and cfgc.get("call_mode") is True and cfgc.get("bt_mic") is True
-                  and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity", "TtsVolume"))
-                  and "urlappCallMode" in speechc,
+                  and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity", "TtsVolume",
+                                                                                   "CallAudio$Barge"))
+                  and b"Landroid/media/session/MediaSession;" in dexc and b"Landroid/media/audiofx/AcousticEchoCanceler;" in dexc
+                  and "urlappCallMode" in speechc and "urlappStopSpeak" in speechc,
                   (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
             check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",
                   "app.jarvis.urlapp.CallService" not in mfb and "FOREGROUND_SERVICE_MICROPHONE" not in mfb and '"call"' not in scb

@@ -15,6 +15,9 @@
 // (인자 없이 부르면 지금 상태), 바뀔 때마다 window 에 "urlappcallmode" 이벤트(detail = 같은 모양). 켜져 있는 동안 사이트는 마이크를 열지 않는다.
 // 말하기 볼륨(1.33): window.urlappTtsVolume(0.1~1.0) → 저장한 값(숫자, 바로 돌려줌), 인자 없이 부르면 지금 값. 앱의 읽어 주기
 // (speechSynthesis·대화 창·이어폰 통화) 크기만 바꾸고 폰의 시스템 볼륨은 그대로 둔다. 기본 0.7. 1~100 을 주면 퍼센트로 본다.
+// 말 끊기(1.36): window.urlappStopSpeak() → {ok, stopped, call, phase} (바로 돌려줌). 이어폰 통화 모드면 통화·이어폰 길은 그대로 두고
+// 읽던 말만 끊고 바로 듣기로(phase "listening"), 아니면 speechSynthesis 읽기만 멈춘다. 통화 모드 상태에는 bargeIn(말로 끼어들기 켬)·
+// aec(에코 제거 on|off|none)·interrupt(마지막으로 끊은 방법 voice|button|web|sco)·interruptedAt 도 온다.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -202,6 +205,15 @@
       return r > 0 ? r : null;
     });
   }
+  if (typeof B.stopSpeak === "function") {
+    // 1.36: 자비스가 읽던 말만 바로 끊는다 (이어폰 통화 모드면 통화·이어폰 길은 그대로 두고 바로 듣기로)
+    define("urlappStopSpeak", function () {
+      var r = null;
+      try { r = JSON.parse(String(B.stopSpeak(token) || "")); } catch (e) { r = null; }
+      if (!r || typeof r !== "object") return { ok: false, stopped: false, call: false, phase: "" };
+      return { ok: !!r.ok, stopped: !!r.stopped, call: !!r.call, phase: String(r.phase || "") };
+    });
+  }
   synth.pause = function () { synth.paused = true; };
   synth.resume = function () { synth.paused = false; };
   synth.getVoices = function () { return [VOICE]; };
@@ -262,7 +274,9 @@
   function callState(ev) {
     return { on: !!ev.on, phase: String(ev.phase || "off"), mic: String(ev.mic || ""), micType: String(ev.micType || ""),
       since: Number(ev.since) || 0, heard: String(ev.heard || ""), answer: String(ev.answer || ""),
-      reason: String(ev.reason || ""), message: String(ev.message || "") };
+      reason: String(ev.reason || ""), message: String(ev.message || ""),
+      bargeIn: ev.bargeIn !== false, aec: String(ev.aec || ""), interrupt: String(ev.interrupt || ""),
+      interruptedAt: Number(ev.interruptedAt) || 0 };
   }
   function onCallMode(ev) {
     var st = callState(ev);

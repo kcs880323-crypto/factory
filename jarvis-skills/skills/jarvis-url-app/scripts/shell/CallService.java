@@ -13,6 +13,13 @@ package app.jarvis.urlapp;
 //  - 어떤 실패·예외·늦음이 있어도 '생각 중'·'말하는 중'에 갇히지 않는다: 한 차례마다 시간 제한(STALL_*)이 지나면 알리고 다시 듣는다.
 //  - 읽는 크기는 TtsVolume(말하기 볼륨, 기본 70%) — 시스템 볼륨은 바꾸지 않는다. 통화 음량이 80% 이상이면 더 작게 읽고 시작할 때 알려 준다.
 //  - 1.34: 사용자가 직접 켤 때만 이어폰을 통화용으로 잡는다 (일반 대화의 자동 전환 설정과 따로). 알아들음 '삑'은 기본 끔(설정 창에서 켬).
+//  - 1.36 말 끊기 (통화 모드·이어폰 길은 그대로 두고 자비스가 읽던 말만 끊고 바로 듣기로):
+//      · 말로 끼어들기(바지인, 설정 창 스위치 기본 켬): 말하는 동안에도 녹음은 열려 있다 (VOICE_COMMUNICATION + AcousticEchoCanceler·
+//        NoiseSuppressor). 읽기 시작 0.4초 뒤부터 문턱을 넘는 소리가 0.35초 이어지면(CallAudio.Barge) 읽기를 끊고, 끊기 전 0.5초부터
+//        그 말을 그대로 이어 녹음해 /api/stt 로 보낸다 (한 호흡). 에코 제거가 없거나 폰 스피커면 문턱을 높인다. '삑'은 넣지 않는다.
+//      · 이어폰 단추 한 번(MediaSession — 통화 모드 동안만, 끝나면 바로 놓는다): HEADSETHOOK·재생/일시정지·정지.
+//        통화 길이 단추로 끊긴 것 같으면(이어폰은 붙어 있는데 SCO 만 끊김) 끝내지 않고 다시 잡는다 (2분에 3번까지).
+//      · 사이트의 window.urlappStopSpeak() (cutSpeech("web")).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -34,14 +41,20 @@ import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.media.ToneGenerator;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 
@@ -86,7 +99,8 @@ public class CallService extends Service {
     private static boolean cancelled;                 // 뜨기 전에 끄라고 함 (뜨자마자 끈다 — 뜨기 전에 멈추면 안드로이드가 앱을 닫는다)
     static volatile int phase = CallAudio.OFF;
     private static String mic = "", micType = "", heard = "", answer = "", lastReason = "";
-    private static long since;
+    private static String interrupt = "", aecState = ""; // 1.36: 마지막으로 말을 끊은 방법(voice·button·web·sco), 에코 제거(on·off·none)
+    private static long since, interruptAt;
 
     static boolean built(Context c) {
         return NotifyJob.config(c).optBoolean("call_mode", false);
@@ -95,6 +109,25 @@ public class CallService extends Service {
     /** 알아들음 '삑' 소리 (기본 끔 — 1.34). */
     static boolean beepOn(Context c) {
         return c.getApplicationContext().getSharedPreferences("urlapp_call", Context.MODE_PRIVATE).getBoolean("beep", false);
+    }
+
+    /** 1.36 말로 끼어들기 (설정 창 스위치, 기본 켬). */
+    static boolean bargeOn(Context c) {
+        return c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getBoolean("barge", true);
+    }
+
+    static void setBarge(Context c, boolean on) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putBoolean("barge", on).apply();
+        changed();
+    }
+
+    /**
+     * 사이트(window.urlappStopSpeak)·이어폰 단추: 자비스가 읽던 말만 끊고 바로 듣기로 — 통화 모드·이어폰 길(SCO)은 그대로 (메인 스레드).
+     * 말하는 중이 아니면 아무것도 하지 않고 false.
+     */
+    static boolean cutSpeech(String how) {
+        CallService r = running;
+        return r != null && r.cut(how);
     }
 
     static void setBeep(Context c, boolean on) {
@@ -178,6 +211,10 @@ public class CallService extends Service {
             o.put("reason", lastReason);
             o.put("message", CallAudio.reasonText(lastReason));
             o.put("built", built(c));
+            o.put("bargeIn", bargeOn(c));
+            o.put("aec", on() ? aecState : "");
+            o.put("interrupt", interrupt);
+            o.put("interruptedAt", interruptAt);
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -222,6 +259,14 @@ public class CallService extends Service {
     private BtMic.Listener btL;
     private volatile Thread worker;
     private volatile boolean quit, listening, reroute;
+    // 1.36 말로 끼어들기: 메인이 읽기 시작(tts-start)에 켜고(armed), 녹음 스레드가 끼어듦을 찾으면 barging 으로 그 말을 이어 듣는다
+    private volatile boolean bargeArmed, barging, bargeStrong;
+    private volatile int bargeGen, bargeSeq;
+    private String endingReason;                 // 끝내기 전 마지막 말을 읽는 중이면 그 이유 (끊으면 바로 끝낸다)
+    private MediaSession media;                  // 이어폰 단추 (통화 모드 동안만)
+    private final long[] scoRetries = new long[CallAudio.SCO_RETRY_MAX];
+    private AcousticEchoCanceler aec;            // 녹음 스레드만
+    private NoiseSuppressor ns;
     private int lastStartId;
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
@@ -280,6 +325,13 @@ public class CallService extends Service {
         ended = false;
         btUsed = false;
         sttFails = 0;
+        endingReason = null;
+        bargeArmed = false;
+        barging = false;
+        interrupt = "";
+        interruptAt = 0;
+        aecState = "";
+        java.util.Arrays.fill(scoRetries, 0);
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.cancel(END_ID);
@@ -291,6 +343,7 @@ public class CallService extends Service {
         }
         HotwordService.hold("callmode", true); // '하이 자비스'는 마이크를 놓는다
         requestFocus();
+        startMedia(); // 이어폰 단추 한 번 = 자비스 말만 끊기 (통화 모드 동안만)
         voice = new Voice(this);
         warm(); // PC 의 음성 인식을 미리 올린다 (첫 마디가 21초 걸리지 않게)
         BtMic m = BtMic.get(this);
@@ -324,8 +377,10 @@ public class CallService extends Service {
         ended = true;
         quit = true;
         listening = false;
+        bargeArmed = false;
         lastReason = reason;
         turn++; // 늦게 오는 답은 버린다
+        stopMedia(); // 단추를 바로 놓는다 (평소 음악·유튜브 단추에 영향이 없게)
         if (voice != null) voice.destroy();
         if (asker != null) asker.destroy();
         asker = null;
@@ -369,6 +424,9 @@ public class CallService extends Service {
         boolean wasHearing = false;
         int errors = 0;
         String routed = null;
+        CallAudio.Barge gate = null; // 말로 끼어들기 (자비스가 말하는 동안)
+        int gateGen = -1;
+        boolean aecOn = aec != null;
         try {
             while (!quit && worker == Thread.currentThread()) {
                 if (reroute) {
@@ -407,12 +465,33 @@ public class CallService extends Service {
                     }
                 }
                 if (!listening || now < muteUntil) {
+                    if (bargeArmed && !listening) {
+                        if (gate == null || gateGen != bargeGen) {
+                            gateGen = bargeGen;
+                            gate = new CallAudio.Barge(RATE, aecOn && bargeStrong, vad.floor());
+                        }
+                        if (gate.offer(buf, n)) { // 끼어들었다: 끊기 전 0.5초부터 그 말을 이어 듣는다 (메인이 읽기를 끊는다)
+                            int s = bargeSeq;
+                            barging = true;
+                            bargeArmed = false;
+                            vad.begin(gate.pre(), gate.voicedSamples());
+                            gate = null;
+                            wasHearing = true;
+                            muteUntil = 0;
+                            listening = true;
+                            lastSpeech = now;
+                            MAIN.post(() -> bargeIn(s));
+                        }
+                        continue;
+                    }
+                    gate = null;
                     if (wasHearing || vad.hearing()) vad.reset();
                     wasHearing = false;
                     continue;
                 }
                 byte[] utt = vad.offer(buf, n);
                 boolean h = vad.hearing();
+                if (!h) barging = false;
                 if (h != wasHearing) {
                     wasHearing = h;
                     MAIN.post(() -> {
@@ -429,11 +508,13 @@ public class CallService extends Service {
                 }
             }
         } finally {
+            barging = false;
             try {
                 rec.stop();
             } catch (RuntimeException ignored) {
                 // 이미 멈춤
             }
+            releaseEffects();
             rec.release();
         }
     }
@@ -449,8 +530,10 @@ public class CallService extends Service {
                 return null;
             }
             setPreferred(r, preferred);
+            attachEffects(r.getAudioSessionId());
             r.startRecording();
             if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                releaseEffects();
                 r.release();
                 return null;
             }
@@ -458,6 +541,46 @@ public class CallService extends Service {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** 1.36: 하드웨어 에코 제거·소음 줄이기를 녹음에 붙인다 (말하는 동안 자기 목소리에 끊기지 않게). 없으면 끼어들기 문턱을 높인다. */
+    private void attachEffects(int session) {
+        releaseEffects();
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                aec = AcousticEchoCanceler.create(session);
+                if (aec != null && aec.setEnabled(true) != android.media.audiofx.AudioEffect.SUCCESS) {
+                    aec.release();
+                    aec = null;
+                }
+            }
+        } catch (RuntimeException e) {
+            aec = null;
+        }
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                ns = NoiseSuppressor.create(session);
+                if (ns != null) ns.setEnabled(true);
+            }
+        } catch (RuntimeException e) {
+            ns = null;
+        }
+        aecState = aec != null ? "on" : AcousticEchoCanceler.isAvailable() ? "off" : "none";
+    }
+
+    private void releaseEffects() {
+        try {
+            if (aec != null) aec.release();
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
+        try {
+            if (ns != null) ns.release();
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
+        aec = null;
+        ns = null;
     }
 
     private static void setPreferred(AudioRecord r, AudioDeviceInfo d) {
@@ -499,16 +622,87 @@ public class CallService extends Service {
             reroute = true;
             return;
         }
-        if (btUsed && !m.holding(HOLDER)) end("lost".equals(m.reason()) ? "bt-lost" : "bt-off");
+        if (!btUsed || m.holding(HOLDER)) return;
+        if (CallAudio.phoneCall(am == null ? 0 : am.getMode())) {
+            end("phone-call");
+            return;
+        }
+        boolean lost = "lost".equals(m.reason());
+        if (lost && !m.available().isEmpty() && CallAudio.scoRetryOk(scoRetries, SystemClock.elapsedRealtime())) {
+            // 이어폰은 붙어 있는데 통화 길만 끊김 — 이어폰 단추가 '전화 끊기'로 간 경우가 많다: 끝내지 않고 말만 끊고 다시 잡는다 (1.36)
+            cut("sco");
+            final int run = runId;
+            m.acquire(HOLDER, bt -> {
+                if (ended || run != runId) return;
+                if (!bt) {
+                    end("bt-lost");
+                    return;
+                }
+                btUsed = true;
+                preferred = pickInput();
+                reroute = true;
+            }, true);
+            return;
+        }
+        end(lost ? "bt-lost" : "bt-off");
     }
 
     // ---------- 듣기 → 글 → 묻기 → 말하기 (메인 스레드) ----------
 
     private void listen() {
         if (ended) return;
-        muteUntil = SystemClock.elapsedRealtime() + ECHO_MUTE_MS;
-        setPhase(CallAudio.LISTENING);
+        bargeArmed = false;
+        if (!barging) muteUntil = SystemClock.elapsedRealtime() + ECHO_MUTE_MS; // 끼어든 말을 이어 듣는 중이면 막지 않는다
+        setPhase(barging ? CallAudio.HEARING : CallAudio.LISTENING);
         listening = true;
+    }
+
+    /** 읽던 말만 끊고 바로 듣기로 (메인). 통화 모드·이어폰 길은 그대로. 끝내기 전 마지막 말이면 바로 끝낸다. */
+    boolean cut(String how) {
+        if (ended || phase != CallAudio.SPEAKING) return false;
+        if (endingReason != null) {
+            end(endingReason);
+            return true;
+        }
+        seq++; // 읽기가 '끝났다'고 다음 일을 하지 않게
+        bargeArmed = false;
+        try {
+            voice.stopSpeaking();
+        } catch (RuntimeException ignored) {
+            // 이미 멈춤
+        }
+        noteCut(how);
+        listen();
+        return true;
+    }
+
+    /** 녹음 스레드가 말로 끼어든 것을 찾았다 (그 말은 이미 이어 듣는 중). */
+    private void bargeIn(int s) {
+        if (ended) return;
+        if (s == seq && phase == CallAudio.SPEAKING && endingReason == null) {
+            seq++;
+            try {
+                voice.stopSpeaking();
+            } catch (RuntimeException ignored) {
+                // 이미 멈춤
+            }
+        }
+        noteCut("voice");
+        if (listening) setPhase(CallAudio.HEARING);
+    }
+
+    private static void noteCut(String how) {
+        interrupt = how == null ? "" : how;
+        interruptAt = System.currentTimeMillis();
+    }
+
+    /** 읽기가 시작됐다 (tts-start): 0.4초 뒤부터 말로 끼어들기를 본다. 이어폰이면 문턱을 낮게 (에코 제거가 있을 때). */
+    private void armBarge(int my) {
+        if (ended || my != seq || !bargeOn(this)) return;
+        bargeStrong = btUsed || "wired".equals(CallAudio.micKind(preferred == null ? 0 : preferred.getType()));
+        bargeSeq = my;
+        bargeGen++;
+        bargeArmed = true;
     }
 
     private void heard(byte[] pcm) {
@@ -663,14 +857,26 @@ public class CallService extends Service {
     }
 
     private void say(String text, Runnable after) {
+        say(text, after, true);
+    }
+
+    /** barge: 이 말을 말로 끊을 수 있는지 (끝내기 전 마지막 말은 false). */
+    private void say(String text, Runnable after, boolean barge) {
         if (ended) return;
         listening = false;
+        bargeArmed = false;
         setPhase(CallAudio.SPEAKING);
         final int my = ++seq;
+        kickMedia(); // 이어폰 단추가 이 앱으로 오게 (가장 최근에 소리를 낸 앱이 단추를 받는다)
         String t = text == null ? "" : text;
         try {
             voice.speak("call" + my, t, "", 1f, 1f, ev -> {
-                if ("tts-start".equals(ev.optString("type")) || ended || my != seq) return;
+                if ("tts-start".equals(ev.optString("type"))) {
+                    if (barge) armBarge(my);
+                    return;
+                }
+                if (ended || my != seq) return;
+                bargeArmed = false;
                 after.run();
             });
         } catch (RuntimeException e) { // 읽어 주기 엔진 문제 — 말없이 다음으로
@@ -682,6 +888,7 @@ public class CallService extends Service {
         MAIN.postDelayed(() -> {
             if (ended || my != seq || phase != CallAudio.SPEAKING) return;
             seq++;
+            bargeArmed = false;
             try {
                 voice.stopSpeaking();
             } catch (RuntimeException ignored) {
@@ -692,11 +899,114 @@ public class CallService extends Service {
     }
 
     private void sayThenEnd(String text, String reason) {
-        say(text, () -> end(reason));
+        endingReason = reason;
+        say(text, () -> end(reason), false);
         final int run = runId;
         MAIN.postDelayed(() -> { // 읽기가 끝나지 않아도
             if (run == runId) end(reason);
         }, 12_000);
+    }
+
+    // ---------- 이어폰 단추 (MediaSession, 1.36) ----------
+
+    private void startMedia() {
+        stopMedia();
+        try {
+            MediaSession s = new MediaSession(this, "urlapp-call");
+            s.setCallback(new MediaSession.Callback() {
+                @Override
+                public boolean onMediaButtonEvent(Intent i) {
+                    KeyEvent k = keyOf(i);
+                    if (k == null || !CallAudio.stopKey(k.getKeyCode())) return super.onMediaButtonEvent(i);
+                    if (k.getAction() == KeyEvent.ACTION_DOWN && k.getRepeatCount() == 0) cut("button");
+                    return true; // 통화 모드 동안은 받아 둔다 (음악 앱이 다시 켜지지 않게)
+                }
+
+                @Override
+                public void onPlay() {
+                    cut("button");
+                }
+
+                @Override
+                public void onPause() {
+                    cut("button");
+                }
+
+                @Override
+                public void onStop() {
+                    cut("button");
+                }
+            }, MAIN);
+            setButtonFlags(s);
+            s.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP)
+                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .build());
+            s.setActive(true);
+            media = s;
+        } catch (RuntimeException e) { // 단추 없이도 통화 모드는 돈다
+            media = null;
+        }
+    }
+
+    @SuppressWarnings("deprecation") // 안드로이드 7 은 이 표시가 있어야 단추를 준다 (8+ 는 늘 준다)
+    private static void setButtonFlags(MediaSession s) {
+        s.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+    }
+
+    private void stopMedia() {
+        MediaSession s = media;
+        media = null;
+        if (s == null) return;
+        try {
+            s.setActive(false);
+            s.release();
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
+    }
+
+    @SuppressWarnings("deprecation") // 안드로이드 13 이전의 getParcelableExtra(String)
+    private static KeyEvent keyOf(Intent i) {
+        if (i == null) return null;
+        try {
+            if (Build.VERSION.SDK_INT >= 33) return i.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+            return i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 0.1초 무음을 이 앱이 직접 낸다: 안드로이드는 '가장 최근에 소리를 낸 앱'의 MediaSession 에 이어폰 단추를 준다.
+     * 읽어 주기 소리는 읽기 엔진(다른 앱)이 내므로, 이것이 없으면 단추가 음악 앱으로 가 음악이 켜질 수 있다. 읽기와 같은 소리 길로.
+     */
+    private void kickMedia() {
+        if (media == null) return;
+        try {
+            int n = RATE / 10;
+            int usage = BtMic.get(this).on() ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_MEDIA;
+            AudioTrack t = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(usage)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(n * 2)
+                    .build();
+            t.write(new short[n], 0, n);
+            t.play();
+            MAIN.postDelayed(() -> {
+                try {
+                    t.stop();
+                } catch (RuntimeException ignored) {
+                    // 이미 끝남
+                }
+                t.release();
+            }, 400);
+        } catch (RuntimeException e) {
+            // 소리 장치가 바쁨 — 단추가 이 앱으로 안 올 수 있을 뿐
+        }
     }
 
     private void beep() {

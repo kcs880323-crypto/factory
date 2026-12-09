@@ -136,6 +136,16 @@ public class CarSettingsActivity extends Activity {
             CallService.setBeep(this, !beep);
             render();
         });
+        boolean barge = CallService.bargeOn(this);
+        Button bg = button(barge ? "🗣️ 말로 끼어들기(바지인): 켜짐" : "🗣️ 말로 끼어들기(바지인): 꺼짐", false);
+        bg.setOnClickListener(v -> {
+            CallService.setBarge(this, !barge);
+            render();
+        });
+        TextView bgInfo = text(13, GRAY, false);
+        bgInfo.setPadding(0, dp(2), 0, 0);
+        bgInfo.setText("자비스가 말하는 중에 말씀하시면 그 말을 끊고 바로 들어요. 주변이 시끄러워 자꾸 끊기면 끄세요. "
+                + "이어폰 단추를 한 번 눌러도 말만 끊겨요 (통화 모드는 계속).");
     }
 
     /** 🔊 자비스 말하기 볼륨: 슬라이더(10~100%). 시스템 볼륨은 바꾸지 않는다. */

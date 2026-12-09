@@ -6,6 +6,8 @@ package app.jarvis.urlapp;
 //    기준(소음의 3배·120 로 시작, 2배·90 로 이어짐)은 '하이 자비스'(HotwordService)에서 실제 폰으로 써 온 값과 같다.
 //  - 16kHz 모노 16비트 WAV 머리말, base64 (안드로이드 7 에는 java.util.Base64 가 없어서 직접), /api/stt 요청·응답.
 //  - "그만 / 통화 종료" 같은 끝내는 말, 녹음할 마이크 고르기(블루투스 > 유선 이어폰 > 기본), 상태·이유 글.
+//  - 1.36 말 끊기: 말로 끼어들기 문턱(Barge — 읽기 시작 0.4초 뒤, 0.35초 이어진 소리, 끊기 전 0.5초부터 이어 녹음), 이어폰 단추 고르기,
+//    통화 길이 끊겼을 때 다시 잡아도 되는지(2분에 3번), window.urlappStopSpeak 의 답.
 
 import org.json.JSONObject;
 
@@ -85,6 +87,24 @@ final class CallAudio {
             ring.clear();
         }
 
+        /** 끼어들기(1.36): 이미 들은 앞부분(pre — 끊기 직전 0.5초)부터 말 하나를 연다. voicedSamples = 그중 말로 본 길이. */
+        void begin(Iterable<short[]> pre, long voicedSamples) {
+            open = true;
+            loudRun = 0;
+            pcm = new ByteArrayOutputStream(rate * 4);
+            voiced = Math.max(0, voicedSamples);
+            silent = 0;
+            total = 0;
+            sumRms = 0;
+            frames = 0;
+            ring.clear();
+            if (pre == null) return;
+            for (short[] f : pre) {
+                write(f, f.length);
+                total += f.length;
+            }
+        }
+
         byte[] offer(short[] b, int n) {
             if (n <= 0) return null;
             double r = rms(b, n);
@@ -149,6 +169,123 @@ final class CallAudio {
             }
             pcm.write(bytes, 0, bytes.length);
         }
+    }
+
+    // ---------- 말로 끼어들기 (1.36) ----------
+
+    /**
+     * 자비스가 말하는 동안(읽기 시작 = tts-start 부터) 20ms 조각을 받아, 사용자가 말로 끼어들었는지 본다.
+     *  - 처음 0.4초(GRACE_MS)는 판단하지 않고 그동안의 소리를 '자기 목소리 울림'의 기준으로 삼는다 (읽기 시작의 튀는 소리).
+     *  - 문턱 = 하한과 (울림·소음 기준 × 배수) 중 큰 값. 에코 제거가 있고 이어폰이면(strong) 하한 700·3배,
+     *    아니면(에코 제거 없음·폰 스피커) 하한 1600·5배 — 자비스 목소리에 스스로 끊기지 않게.
+     *  - 문턱을 넘는 소리가 0.35초(HOLD_MS) 이어지면 끼어들기. 말 사이 0.04초까지의 틈은 이어진 것으로 본다.
+     *  - 문턱 아래 조각으로 울림 기준을 따라간다 (내려갈 땐 빨리, 올라갈 땐 천천히).
+     *  - 끼어든 말의 앞부분(최근 0.5초, PRE_MS)을 들고 있다가 pre() 로 넘긴다 (말 앞머리가 잘리지 않게 /api/stt 로).
+     */
+    static final class Barge {
+        static final int GRACE_MS = 400, HOLD_MS = 350, GAP_MS = 40, PRE_MS = 500;
+        static final double MIN_STRONG = 700, MIN_WEAK = 1600;
+        static final double K_STRONG = 3.0, K_WEAK = 5.0;
+
+        private final int rate;
+        private final boolean strong;
+        private final double floor;
+        private double echo = -1;
+        private long ms;
+        private int runMs, gapMs;
+        private final ArrayDeque<short[]> ring = new ArrayDeque<>();
+        private long ringSamples;
+
+        Barge(int rate, boolean strong, double floor) {
+            this.rate = rate;
+            this.strong = strong;
+            this.floor = floor < 0 || Double.isNaN(floor) ? 0 : floor;
+        }
+
+        boolean strong() {
+            return strong;
+        }
+
+        double threshold() {
+            double base = Math.max(Math.max(echo, 0), floor);
+            return Math.max(strong ? MIN_STRONG : MIN_WEAK, base * (strong ? K_STRONG : K_WEAK));
+        }
+
+        /** 한 조각. 끼어들었으면 true (그 뒤로는 다시 부르지 않는다 — 새로 만든다). */
+        boolean offer(short[] b, int n) {
+            if (n <= 0) return false;
+            ring.addLast(Arrays.copyOf(b, n));
+            ringSamples += n;
+            long keep = (long) PRE_MS * rate / 1000;
+            while (ring.size() > 1 && ringSamples - ring.peekFirst().length >= keep) ringSamples -= ring.removeFirst().length;
+            int fm = (int) Math.max(1, (long) n * 1000 / rate);
+            double r = rms(b, n);
+            ms += fm;
+            if (ms <= GRACE_MS) {
+                echo = echo < 0 ? r : echo * 0.8 + r * 0.2;
+                return false;
+            }
+            if (r > threshold()) {
+                runMs += fm;
+                gapMs = 0;
+            } else {
+                gapMs += fm;
+                if (gapMs > GAP_MS) runMs = 0;
+                if (runMs == 0) echo = echo < 0 ? r : r > echo ? echo * 0.97 + r * 0.03 : echo * 0.9 + r * 0.1;
+            }
+            return runMs >= HOLD_MS;
+        }
+
+        /** 끼어든 말의 앞부분 (최근 약 0.5초, 오래된 것부터). */
+        java.util.List<short[]> pre() {
+            return new java.util.ArrayList<>(ring);
+        }
+
+        /** 앞부분 중 말로 본 길이 (샘플 수). */
+        long voicedSamples() {
+            return (long) runMs * rate / 1000;
+        }
+    }
+
+    // 이어폰 단추 (KeyEvent 숫자 — 안드로이드 없이 시험되게): 한 번 누름 = 자비스 말만 끊기
+    static final int KEY_HEADSETHOOK = 79, KEY_PLAY_PAUSE = 85, KEY_STOP = 86, KEY_PLAY = 126, KEY_PAUSE = 127;
+
+    /** 통화 모드 동안 받아서 '말 끊기'로 쓰는 단추인지. 다음 곡·볼륨 같은 다른 단추는 그대로 둔다. */
+    static boolean stopKey(int code) {
+        return code == KEY_HEADSETHOOK || code == KEY_PLAY_PAUSE || code == KEY_STOP || code == KEY_PLAY || code == KEY_PAUSE;
+    }
+
+    static final long SCO_RETRY_WINDOW_MS = 120_000;
+    static final int SCO_RETRY_MAX = 3;
+
+    /**
+     * 통화 길(SCO)이 끊겼는데 이어폰은 아직 붙어 있을 때 다시 잡아도 되는지 (1.36). 이어폰 단추가 '전화 끊기'로 가서 길만 끊긴 경우를
+     * 통화 모드 끝으로 보지 않으려는 것 — 단, 2분에 3번까지 (계속 끊기면 끝낸다). times = 최근 다시 잡은 시각들(고쳐 쓴다, 0 = 빈 칸).
+     */
+    static boolean scoRetryOk(long[] times, long now) {
+        if (times == null || times.length == 0) return false;
+        int recent = 0, oldest = 0;
+        for (int i = 0; i < times.length; i++) {
+            if (times[i] > 0 && now - times[i] < SCO_RETRY_WINDOW_MS) recent++;
+            if (times[i] < times[oldest]) oldest = i;
+        }
+        if (recent >= SCO_RETRY_MAX) return false;
+        times[oldest] = now;
+        return true;
+    }
+
+    /** window.urlappStopSpeak() 의 답: {ok, stopped, call, phase}. */
+    static String stopJson(boolean stopped, boolean call, String phase) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("stopped", stopped);
+            o.put("call", call);
+            o.put("phase", phase == null || phase.isEmpty() ? "idle" : phase);
+        } catch (Exception ignored) {
+            // 값은 우리가 만든 것뿐
+        }
+        return o.toString();
     }
 
     // ---------- WAV · base64 · /api/stt ----------
