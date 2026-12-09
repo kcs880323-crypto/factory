@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 33,
- "version_name": "1.33",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v33.bin",
- "sha256": "8cf1f3219b8164a0ff7589c71bfd6b12c68d1921dee824121ee9d69f161d8d21",
+ "version_code": 34,
+ "version_name": "1.34",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v34.bin",
+ "sha256": "59ad843946be9d6368c7d9c0b34003278d76d7c0ec821eed5968608954d63611",
  "size": 2341965,
- "notes": "1.33: 자비스 말하기 볼륨(기본 70%, 블루투스 설정 창의 슬라이더 — 폰 볼륨은 그대로) · 이어폰으로 말하는 중엔 볼륨 버튼으로 바로 조절 · 이어폰 통화 모드가 '생각 중'에서 멈추지 않게 고침(자비스에 바로 묻기).",
- "published_at": "2026-12-09 01:50",
+ "notes": "1.34: 이어폰을 꽂아도 평소 대화는 예전처럼 빠르고 조용하게(이어폰 '띡' 소리 없음 — 일반 대화 이어폰 마이크 자동 전환 기본 끔) · 이어폰 통화 모드의 '삑' 기본 끔 · 말하기 볼륨 70%·슬라이더는 그대로.",
+ "published_at": "2026-12-09 02:46",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "73208df4e3e602b60c07c7e400b93d856255ee257b94124777d863ccfc23ea65"
+ "apk_sha256": "f53460b28f4e1faad47e83b32336c40b345828a2b4291384fdb2a20448e3cd33"
 }
