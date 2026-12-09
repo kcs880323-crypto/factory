@@ -152,6 +152,7 @@ public class CarSettingsActivity extends Activity {
         TextView bgInfo = text(13, GRAY, false);
         bgInfo.setPadding(0, dp(2), 0, 0);
         bgInfo.setText("자비스가 말하는 중에 말씀하시면 그 말을 끊고 바로 들어요. 주변이 시끄러워 자꾸 끊기면 끄세요. "
+                + "끄면 자비스가 말하는 동안 마이크(녹음)를 쉬어요 — 주머니 속에서 소리가 지지직거리면 꺼 보세요. "
                 + "이어폰 단추를 한 번 눌러도 말만 끊겨요 (통화 모드는 계속). "
                 + "통화 목소리를 PC 의 Edge 뉴럴로 바꾸면 자비스 PC 에서 문장마다 받아 읽고, 5초 안에 못 받으면 폰 목소리로 읽어요.");
     }

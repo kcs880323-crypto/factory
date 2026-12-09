@@ -391,6 +391,22 @@ public class CallTests {
                     && !CallAudio.isAudio(200, "audio/mpeg", new byte[10]) && !CallAudio.isAudio(200, "audio/mpeg", null), "");
         }
 
+        System.out.println("\n[주머니 속 지지직 줄이기 1.38]");
+        {
+            check("녹음 버퍼: 최소값의 4배 (흔한 값 1280 → 16KB, 6144 → 24KB)", CallAudio.recordBufferBytes(1280) == 16384
+                    && CallAudio.recordBufferBytes(6144) == 24576, CallAudio.recordBufferBytes(6144));
+            check("녹음 버퍼: 작은 최소값이어도 16KB 이상 (예전 0.5초보다 작아지지 않게)", CallAudio.recordBufferBytes(640) == 16384
+                    && CallAudio.recordBufferBytes(4096) == 16384 && CallAudio.recordBufferBytes(4097) == 16388, "");
+            check("녹음 버퍼: 최소값을 못 읽으면(오류 0·음수) 16KB, 너무 크면 1MB 에서 멈춤", CallAudio.recordBufferBytes(0) == 16384
+                    && CallAudio.recordBufferBytes(-2) == 16384 && CallAudio.recordBufferBytes(Integer.MAX_VALUE) == (1 << 20), "");
+            check("말하는 동안 녹음 쉬기: 끼어들기를 쓰면 쉬지 않음", !CallAudio.restMicWhileSpeaking(true, true), "");
+            check("말하는 동안 녹음 쉬기: 끼어들기 설정이 꺼져 있으면 쉼", CallAudio.restMicWhileSpeaking(false, true), "");
+            check("말하는 동안 녹음 쉬기: 끝내기 전 마지막 말(끊을 수 없음)도 쉼", CallAudio.restMicWhileSpeaking(true, false)
+                    && CallAudio.restMicWhileSpeaking(false, false), "");
+            check("에코 제거는 끼어들기를 쓸 때만 (소음 줄이기는 붙이지 않음)", CallAudio.wantEchoCanceler(true)
+                    && !CallAudio.wantEchoCanceler(false), "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

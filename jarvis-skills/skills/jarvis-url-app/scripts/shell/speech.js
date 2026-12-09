@@ -20,6 +20,7 @@
 // aec(에코 제거 on|off|none)·interrupt(마지막으로 끊은 방법 voice|button|web|sco)·interruptedAt 도 온다.
 // 목소리(1.37): 앱의 읽어 주기는 삼성·구글 고음질 한국어 목소리(여성 톤 우선)를 먼저 고른다. window.urlappOpenTtsSettings() → true|false
 // (폰의 글자 읽어주기 설정 화면 — 고음질 목소리 데이터 받기). 통화 모드 상태의 voice(설정: phone|edge)·voiceUsed(마지막으로 읽은 목소리).
+// 1.38: 통화 모드 상태의 micPaused — 끼어들 수 없는 말을 읽는 동안 녹음을 쉬는 중이면 true.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -284,7 +285,8 @@
       since: Number(ev.since) || 0, heard: String(ev.heard || ""), answer: String(ev.answer || ""),
       reason: String(ev.reason || ""), message: String(ev.message || ""),
       bargeIn: ev.bargeIn !== false, aec: String(ev.aec || ""), interrupt: String(ev.interrupt || ""),
-      interruptedAt: Number(ev.interruptedAt) || 0, voice: String(ev.voice || "phone"), voiceUsed: String(ev.voiceUsed || "") };
+      interruptedAt: Number(ev.interruptedAt) || 0, voice: String(ev.voice || "phone"), voiceUsed: String(ev.voiceUsed || ""),
+      micPaused: !!ev.micPaused };
   }
   function onCallMode(ev) {
     var st = callState(ev);

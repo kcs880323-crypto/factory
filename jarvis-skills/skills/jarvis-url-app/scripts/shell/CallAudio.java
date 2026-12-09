@@ -288,6 +288,36 @@ final class CallAudio {
         return o.toString();
     }
 
+    // ---------- 주머니 속 지지직 줄이기 (1.38) ----------
+
+    static final int REC_BUF_MIN_BYTES = 16384; // 16kHz 16비트 모노 약 0.5초
+
+    /**
+     * 녹음 버퍼 크기(바이트): 안드로이드 최소값의 4배와 16KB 중 큰 값 (1.38 — 주머니 속 전파가 흔들려도 버퍼가 비지 않게).
+     * getMinBufferSize 가 오류(0 이하)면 16KB.
+     */
+    static int recordBufferBytes(int min) {
+        if (min <= 0) return REC_BUF_MIN_BYTES;
+        long four = (long) min * 4;
+        return (int) Math.min(1 << 20, Math.max(four, REC_BUF_MIN_BYTES));
+    }
+
+    /**
+     * 자비스가 이 말을 읽는 동안 녹음을 쉴지 (1.38): 말로 끼어들기를 쓰지 않으면(설정 꺼짐, 또는 끝내기 전 마지막 말처럼 끊을 수 없는 말)
+     * 마이크를 들을 일이 없으므로 AudioRecord 를 멈춰 둔다 — 듣기로 돌아오면 다시 켠다.
+     */
+    static boolean restMicWhileSpeaking(boolean bargeSetting, boolean bargeThisSpeech) {
+        return !(bargeSetting && bargeThisSpeech);
+    }
+
+    /**
+     * 녹음에 붙일 소프트웨어 효과 (1.38): 에코 제거(AcousticEchoCanceler)는 말로 끼어들기를 쓸 때만 — 자기 목소리에 끊기지 않으려고.
+     * 소음 줄이기(NoiseSuppressor)는 붙이지 않는다 (버즈 같은 이어폰은 통화 소리를 이미 스스로 다듬어서, 겹치면 말이 뭉개진다).
+     */
+    static boolean wantEchoCanceler(boolean bargeSetting) {
+        return bargeSetting;
+    }
+
     // ---------- PC 무료 Edge 뉴럴 목소리 (1.37, POST /api/tts) ----------
 
     static final int TTS_PART_MAX = 180;     // 한 번에 받는 글 (서버는 400자까지 — 첫 소리가 빨리 나오게 문장 단위로)

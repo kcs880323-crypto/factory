@@ -329,9 +329,12 @@ function check(label, cond, detail) {
     const h = (e) => { got = e.detail; };
     window.addEventListener("urlappcallmode", h);
     window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "speaking", voice: "edge", voiceUsed: "phone" });
+    out.first = got;
     window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "listening" });
-    window.removeEventListener("urlappcallmode", h);
     out.last = got;
+    window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "speaking", micPaused: true });
+    out.paused = got;
+    window.removeEventListener("urlappcallmode", h);
     return out;
   });
   check("읽어주기 설정: urlappOpenTtsSettings 가 토큰과 함께 앱에 요청하고 true/false 로 답함 (앱 오류면 false)",
@@ -339,6 +342,8 @@ function check(label, cond, detail) {
     && JSON.stringify(ots.calls) === JSON.stringify([["openTtsSettings", true], ["openTtsSettings", true]]), ots);
   check("통화 모드 상태에 목소리 설정(voice)·마지막으로 읽은 목소리(voiceUsed), 없으면 phone·빈 값", ots.last && ots.last.voice === "phone"
     && ots.last.voiceUsed === "", ots.last);
+  check("통화 모드 상태의 micPaused (1.38 — 녹음을 쉬는 중), 없으면 false", ots.paused && ots.paused.micPaused === true
+    && ots.last.micPaused === false && ots.first.micPaused === false, [ots.paused, ots.last]);
 
   // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
   const nob = await browser.newPage();
