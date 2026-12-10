@@ -119,6 +119,8 @@ public class MainActivity extends Activity {
     // 사이트의 getUserMedia 마이크 허락, 마이크 모드(사이트의 urlappMic 또는 앱이 직접 하는 대화 VoiceChat + urlappAsk).
     private static final int REQ_MIC = 41;
     private String speechJs;
+    // 1.47: 음성·알림 도우미를 문서 시작 스크립트로 걸었으면 null, 못 걸었으면 그 이유 (그때는 예전처럼 페이지 시작·보임·끝에 넣는다)
+    private String docStartNote = "off";
     private Voice voice;
     private VoiceChat chat;
     private boolean pageReady;  // 자기 사이트 페이지를 다 읽었다
@@ -422,6 +424,7 @@ public class MainActivity extends Activity {
         notifyJs = readAssetOrNull("urlapp-notify.js");
         if (notifyJs != null) web.addJavascriptInterface(new NotifyBridge(), "UrlAppNotify");
         if (AlarmSync.enabled(this)) web.addJavascriptInterface(new AlarmBridge(), "UrlAppAlarms");
+        addDocStart();
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -433,6 +436,7 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView v, String url, Bitmap favicon) {
                 mainFrameError = false;
                 pageReady = false;
+                if (docStartNote != null) injectSpeech(url); // 1.47: 문서 시작 스크립트를 못 걸었으면 되도록 일찍 (그래도 늦을 수 있다)
             }
 
             @Override
@@ -446,6 +450,7 @@ public class MainActivity extends Activity {
                 injectHelpers(url);
                 updateBackHandling();
                 pageReady = !mainFrameError && url != null && isOwnHost(Uri.parse(url).getHost());
+                if (pageReady && speechJs != null) voice().warmTts(); // 1.47: 첫 인사가 엔진 준비를 기다리지 않게
                 if (pageReady && micPending) startMicMode();
                 if (pageReady) clickStartTab(url, false);
                 if (pageReady && CarBt.enabled(MainActivity.this)) { // 새 페이지: 이미 차에 연결돼 있으면 운전 모드
@@ -928,6 +933,22 @@ public class MainActivity extends Activity {
         public void sync() {
             AlarmSync.requestSync(getApplicationContext(), "web", 1500);
         }
+    }
+
+    /**
+     * 1.47: 음성·알림 도우미를 문서 시작 스크립트로 건다 — 문서가 만들어지자마자 사이트의 스크립트보다 먼저 돈다 (DocStart).
+     * 예전처럼 페이지가 보이기 시작할 때 넣으면, 저장해 둔 화면으로 빨리 다시 읽힐 때(앱이 뒤에 있는 동안 웹 화면이 정리돼 다시 열림 등)
+     * 사이트가 먼저 '음성 기능 없음'으로 판단했다 → 호출어 무응답·음성 입력 안 됨·폰 목소리 대신 PC 서버 목소리(남자 목소리일 수 있음).
+     * 자기 사이트(https, 맨 위 화면)에만. 못 걸면 이유를 남기고 예전 방식(페이지 시작·보임·끝)으로 넣는다.
+     */
+    private void addDocStart() {
+        if (speechJs == null && notifyJs == null) return;
+        String token = JSONObject.quote(dlToken);
+        java.util.List<String> parts = new ArrayList<>();
+        if (speechJs != null) parts.add(speechJs.replace("\"__URLAPP_TOKEN__\"", token));
+        if (notifyJs != null) parts.add(notifyJs.replace("\"__URLAPP_TOKEN__\"", token));
+        String[] rules = DocStart.originRules(ownHosts, startUrl);
+        docStartNote = rules.length == 0 ? "rules" : DocStart.add(web, DocStart.wrap(ownHosts, parts), rules);
     }
 
     /** 음성·알림 도우미는 되도록 일찍 (사이트가 그 기능을 찾기 전에). 두 번 넣어도 한 번만 돈다. */
@@ -1753,6 +1774,10 @@ public class MainActivity extends Activity {
         long away = pausedAt == 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
         if (away >= START_TAB_AGAIN_MS && pageReady && web != null) clickStartTab(web.getUrl(), true); // 오래 나가 있다 다시 열면 시작 탭으로
         maybeLiveReload();
+        if (speechJs != null && pageReady && web != null) {
+            voice().warmTts(); // 1.47: 돌아와서 첫 인사가 엔진 준비를 기다리지 않게
+            if (away >= 2000) web.postDelayed(this::notifyResumed, 1500);
+        }
         if (widgetJs != null) {
             WidgetProvider.scheduleAuto(this); // 위젯 자동 새로고침 (켠 앱·위젯이 놓여 있을 때만)
             WidgetProvider.refresh(this);      // 혹시 남아 있는 "새로고침 중…"을 지운다
@@ -1832,6 +1857,19 @@ public class MainActivity extends Activity {
     private boolean sameStart(String url) {
         String a = url.replaceAll("#.*$", "").replaceAll("/+$", ""), b = startUrl.replaceAll("#.*$", "").replaceAll("/+$", "");
         return a.equals(b);
+    }
+
+    /**
+     * 1.47: 앱에 돌아온 뒤(1.5초) 사이트에 알린다 — "urlappresume" 이벤트와 창 focus 이벤트. 웹 화면(WebView)은 앱에 돌아와도 창 focus 를
+     * 늘 보내 주지는 않아서, focus 때 호출어 듣기를 다시 켜는 사이트(돌아온 직후 마이크가 잠깐 바빠 몇 번 실패하면 쉬는 사이트)가
+     * 다시 켜지 않는 일이 있었다. 앱이 앞에 있고 자기 사이트 화면이 보일 때만.
+     */
+    private void notifyResumed() {
+        if (!resumed || web == null || !pageReady) return;
+        String u = web.getUrl();
+        if (u == null || !isOwnHost(Uri.parse(u).getHost())) return;
+        web.evaluateJavascript("(function(){if(document.hidden)return;try{window.dispatchEvent(new Event('urlappresume'));}catch(e){}"
+                + "try{window.dispatchEvent(new Event('focus'));}catch(e){}})()", null);
     }
 
     /** --live: 30분 넘게 다른 앱에 있다 돌아오면 사이트를 새로 고친다 (그 사이 사이트를 고쳤으면 새 화면으로). */

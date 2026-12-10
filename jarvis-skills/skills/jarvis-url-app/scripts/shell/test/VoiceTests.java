@@ -177,6 +177,62 @@ public class VoiceTests {
             check("남은 글을 최종 결과로", "result".equals(f.optString("type")) && f.optBoolean("final") && "내일 일정".equals(Voice.best(f)), f);
         }
 
+        System.out.println("\n음성 도우미 먼저 넣기·여성 목소리 고정·듣기 전 실패 다시 (1.47)");
+        {
+            check("문서 시작 기능 이름: DOCUMENT_START_SCRIPT:1 (옛 이름도), 개발판·없음은 아님",
+                    DocStart.supported(new String[] {"X", "DOCUMENT_START_SCRIPT:1"}) && DocStart.supported(new String[] {"DOCUMENT_START_SCRIPT"})
+                            && !DocStart.supported(new String[] {"DOCUMENT_START_SCRIPT:dev"}) && !DocStart.supported(null)
+                            && !DocStart.supported(new String[0]), "");
+            String[] r1 = DocStart.originRules(DocStart.list("Jarvis.Example.net"), "https://jarvis.example.net/app");
+            check("출처 규칙: https 의 그 주소와 하위 주소 (소문자)", java.util.Arrays.equals(r1,
+                    new String[] {"https://jarvis.example.net", "https://*.jarvis.example.net"}), java.util.Arrays.toString(r1));
+            String[] r2 = DocStart.originRules(DocStart.list("a.test", "b.test"), "https://a.test:8443/");
+            check("출처 규칙: 시작 주소의 포트는 그 주소에만 더함", java.util.Arrays.equals(r2, new String[] {"https://a.test",
+                    "https://*.a.test", "https://a.test:8443", "https://*.a.test:8443", "https://b.test", "https://*.b.test"}),
+                    java.util.Arrays.toString(r2));
+            String[] r3 = DocStart.originRules(DocStart.list("10.0.0.5", "bad host", "", "x..y", "*.evil"), "http://10.0.0.5/");
+            check("출처 규칙: IP 는 하위 주소 없이, 이상한 이름은 뺌, http 시작 주소의 포트는 안 씀",
+                    java.util.Arrays.equals(r3, new String[] {"https://10.0.0.5"}), java.util.Arrays.toString(r3));
+            String w = DocStart.wrap(DocStart.list("jarvis.test", "evil\"]"), DocStart.list("A();", null, ""));
+            check("감싼 스크립트: 맨 위 화면·자기 주소·https 일 때만, via start, 스크립트마다 try",
+                    w.startsWith("(function(){try{if(window.top!==window)return;}") && w.contains("own=[\"jarvis.test\"]")
+                            && w.contains("location.protocol!=='https:'") && w.contains("window.__urlappSpeechVia='start';")
+                            && w.contains("try{A();\n}catch(e){}") && w.indexOf("try{", w.indexOf("A();")) < 0 && w.endsWith("})();"), w);
+        }
+        {
+            java.util.List<TtsPick.Cand> maleOnly = java.util.Arrays.asList(
+                    new TtsPick.Cand("ko-kr-x-kod-local", "ko-KR", 500, false, false),
+                    new TtsPick.Cand("ko-KR-SMTm00", "ko-KR", 400, false, false));
+            check("남성 목소리만 있으면 고르지 않음 (null — 엔진 기본)", TtsPick.best(maleOnly, "ko-KR", true) == null, "");
+            java.util.List<TtsPick.Cand> lowFemale = java.util.Arrays.asList(
+                    new TtsPick.Cand("ko-kr-x-koc-local", "ko-KR", 400, false, false),
+                    new TtsPick.Cand("ko-kr-x-ism-local", "ko-KR", 300, false, false),
+                    new TtsPick.Cand("ko-kr-x-zzz-local", "ko-KR", 400, false, false));
+            TtsPick.Cand b2 = TtsPick.best(lowFemale, "ko-KR", true);
+            check("고음질 여성이 없으면 보통 음질 여성 (고음질 남성·성별 모름보다)", b2 != null && "ko-kr-x-ism-local".equals(b2.name),
+                    b2 == null ? null : b2.name);
+            java.util.List<TtsPick.Cand> offline = java.util.Arrays.asList(
+                    new TtsPick.Cand("ko-kr-x-ism-network", "ko-KR", 500, true, false),
+                    new TtsPick.Cand("ko-kr-x-kod-local", "ko-KR", 400, false, false),
+                    new TtsPick.Cand("ko-kr-x-zzz-local", "ko-KR", 400, false, false));
+            TtsPick.Cand b3 = TtsPick.best(offline, "ko-KR", false);
+            check("인터넷 없음 + 여성은 네트워크 목소리뿐: 남성 대신 성별 모름 고음질", b3 != null && "ko-kr-x-zzz-local".equals(b3.name),
+                    b3 == null ? null : b3.name);
+            check("성별 모름 보통 음질은 고르지 않음", TtsPick.best(java.util.Arrays.asList(
+                    new TtsPick.Cand("ko-kr-x-zzz-local", "ko-KR", 300, false, false)), "ko-KR", true) == null, "");
+        }
+        {
+            check("듣기 전 마이크 바쁨(오디오·바쁨·클라이언트·서버 끊김)은 3번까지 다시",
+                    Voice.retryStart(false, AUDIO, 0) && Voice.retryStart(false, BUSY, 1) && Voice.retryStart(false, CLIENT, 2)
+                            && Voice.retryStart(false, 11, 0) && !Voice.retryStart(false, AUDIO, 3), "");
+            check("듣기 시작한 뒤의 오류·말 없음·권한·네트워크는 다시 하지 않음 (예전대로)",
+                    !Voice.retryStart(true, AUDIO, 0) && !Voice.retryStart(false, NO_MATCH, 0) && !Voice.retryStart(false, PERM, 0)
+                            && !Voice.retryStart(false, SpeechRecognizer.ERROR_NETWORK, 0), "");
+            check("권한이 있는데 '권한 없음'이면 audio-capture (호출어를 끄지 않게), 정말 없으면 not-allowed",
+                    "audio-capture".equals(Voice.errorName(PERM, true)) && "not-allowed".equals(Voice.errorName(PERM, false))
+                            && "audio-capture".equals(Voice.errorName(AUDIO, true)) && "no-speech".equals(Voice.errorName(NO_MATCH, false)), "");
+        }
+
         System.out.println("\nvoice 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

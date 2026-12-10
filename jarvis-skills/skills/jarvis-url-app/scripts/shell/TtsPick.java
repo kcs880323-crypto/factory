@@ -6,6 +6,8 @@ package app.jarvis.urlapp;
 //  - 여성 톤을 먼저 (엔진이 성별을 알려 주지 않아 이름 규칙으로 짐작: 삼성 "SMTf00"=여성·"SMTm00"=남성,
 //    구글 한국어 "ko-kr-x-ism·kob"=여성·"koc·kod"=남성, 이름에 female/male). 그다음 음질(500 > 400), 폰 안 목소리, 나라까지 같은 말.
 //  - 인터넷이 없으면 네트워크가 필요한 목소리는 빼고, 아직 내려받지 않은 목소리(notInstalled)도 뺀다.
+//  - 1.47 (찰스님: 가끔 남자 목소리 — 고르지 않은 이상 기존 자비스 여성 목소리로 고정): 남성으로 보이는 목소리는 스스로 고르지 않는다.
+//    고음질 여성이 없으면 보통 음질이라도 여성(이름으로 알 수 있는 것)을 고르고, 그것도 없으면 null → 엔진 기본 그대로.
 //  - 엔진 고르기(설정 창): "" = 폰의 기본 엔진, com.samsung.SMT = 삼성 TTS, com.google.android.tts = Google 음성 서비스 (설치된 것만 보인다).
 
 import java.util.ArrayList;
@@ -66,13 +68,17 @@ final class TtsPick {
         return new String[] {lang, country};
     }
 
-    /** 고를 목소리. 고음질(400+)이 없으면 null (엔진 기본 그대로). online=false 면 네트워크가 필요한 목소리는 뺀다. */
+    /** 고를 목소리: 여성 고음질 > 여성 보통 음질 > 성별 모름 고음질 (남성은 고르지 않음). 없으면 null (엔진 기본 그대로).
+     *  online=false 면 네트워크가 필요한 목소리는 뺀다. */
     static Cand best(List<Cand> list, String want, boolean online) {
         Cand best = null;
         if (list == null) return null;
         for (Cand c : list) {
-            if (c == null || c.notInstalled || c.quality < QUALITY_HIGH || (c.network && !online)) continue;
+            if (c == null || c.notInstalled || (c.network && !online)) continue;
             if (langMatch(c.lang, want) == 0) continue;
+            int g = gender(c.name);
+            if (g < 0) continue; // 1.47: 남성 목소리는 스스로 고르지 않는다
+            if (c.quality < QUALITY_HIGH && g <= 0) continue; // 보통 음질은 여성으로 알 수 있는 것만 (고음질 여성이 없을 때)
             if (best == null || better(c, best, want)) best = c;
         }
         return best;

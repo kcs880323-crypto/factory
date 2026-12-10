@@ -41,11 +41,17 @@
 //       wakeLock(CPU 깨우기를 잡고 있나)·routedMic(OS 가 실제로 녹음에 배정한 장치 "bluetooth:제품명"·"phone")·micFallback(이어폰으로 듣기로
 //       했는데 폰 마이크로 떨어짐)·micSwitches(통화 중 바뀐 횟수)·btDrops(이 말 또는 마지막 말의 소리 끊김·튐 — 짐작한 수)·btGaps·btClicks·
 //       btDropsTotal(통화 전체).
+// 1.47: 이 도우미는 이제 문서가 만들어지자마자(사이트 스크립트보다 먼저) 들어간다 (안 되는 옛 WebView 는 예전처럼 나중에).
+//       window.urlappSpeechInfo() → {early, via, readyState}: via "start"(문서 시작에 들어감)·"page"(나중에), early — 사이트의 첫 스크립트보다
+//       먼저였을 가능성이 높은지. 나중에 들어갔으면(early=false) 그때 window 에 "urlappspeechready" 이벤트 — 사이트는 그때 음성 기능을 다시 확인.
+//       앱이 뒤에 있다가 돌아오면 window 에 "urlappresume" 이벤트 (화면이 다시 보인 뒤 약 1.5초).
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
   if (!B || window.__urlappSpeech) return;
   window.__urlappSpeech = true;
+  var installedAt = String(document.readyState || ""); // 1.47: "loading" 이면 문서를 읽는 중에 들어갔다
+  var via = window.__urlappSpeechVia === "start" ? "start" : "page";
 
   var active = null; // 지금 듣는 SpeechRecognition
   var utter = {};    // 읽는 중·기다리는 것: id → utterance
@@ -350,6 +356,14 @@
       if (!r || typeof r !== "object") return { ok: false, sent: false, call: false, phase: "" };
       return { ok: !!r.ok, sent: !!r.sent, call: !!r.call, phase: String(r.phase || "") };
     });
+  }
+
+  // 1.47: 언제 들어갔는지 (사이트·PC 진단용)
+  define("urlappSpeechInfo", function () {
+    return { early: via === "start" || installedAt === "loading", via: via, readyState: installedAt };
+  });
+  if (via !== "start" && installedAt !== "loading") {
+    try { window.dispatchEvent(new Event("urlappspeechready")); } catch (e) { /* 알림일 뿐 */ }
   }
 
   // 앱이 부른다 (안드로이드 쪽 결과)

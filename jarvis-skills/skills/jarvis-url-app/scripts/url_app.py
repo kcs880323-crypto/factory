@@ -3078,7 +3078,7 @@ def cmd_build(args):
     if opt["mic"]:
         say("  마이크·음성 대화: 있음 (마이크 권한은 처음 쓸 때 묻는다. 웹 음성 기능 → 폰의 음성 인식·읽어 주기, "
             "마이크 모드 = 사이트의 urlappMic 또는 urlappAsk. 말하기 볼륨 기본 70% — 사이트의 urlappTtsVolume, 시스템 볼륨은 그대로. "
-            "읽어 주기는 삼성·구글의 고음질 한국어 목소리(여성 먼저)를 골라 쓰고 설정 창에서 엔진·들어 보기, 사이트의 window.urlappOpenTtsSettings() 는 폰의 읽어 주기 설정을 연다)")
+            "읽어 주기는 삼성·구글의 고음질 한국어 목소리(여성 — 남성 목소리는 스스로 고르지 않음)를 골라 쓰고 설정 창에서 엔진·들어 보기, 사이트의 window.urlappOpenTtsSettings() 는 폰의 읽어 주기 설정을 연다)")
     if parse_start_tab(opt["start_tab"]):
         say(f"  시작 탭: {' / '.join(parse_start_tab(opt['start_tab']))} (앱을 열 때·10분 넘게 나가 있다 돌아올 때 그 탭을 눌러 준다)")
     say(f"  다른 사이트 링크: {'브라우저로' if opt['external'] == 'browser' else '앱 안에서'} | 앱 안에서 여는 사이트: "
@@ -3931,6 +3931,8 @@ def cmd_selftest(args):
                   and b"Lapp/jarvis/urlapp/CallAudio$DropMeter;" in dexc and b"noise_fx" in dexc and b"btDropsTotal" in dexc
                   and b"routedMic" in dexc and b"wakeLock" in dexc and "btDrops" in speechc and "routedMic" in speechc
                   and b"Lapp/jarvis/urlapp/CallAudio$ListenMerge;" in dexc and b"Lapp/jarvis/urlapp/CallAudio$RmsPause;" in dexc
+                  and b"Lapp/jarvis/urlapp/DocStart;" in dexc and b"DOCUMENT_START_SCRIPT:1" in dexc
+                  and b"addDocumentStartJavaScript" in dexc and "urlappSpeechInfo" in speechc
                   and b"/api/stt/partial" in dexc and "partialOn" in speechc and "partialSrc" in speechc and "sttGarbled" in speechc
                   and b"sttGarbled" in dexc and b"phone_primary" in dexc and b"phone_text" in dexc and "finalReason" in speechc
                   and b"end_silence_ms" in dexc and b"countdownSec" in dexc and b"mergedSegments" in dexc and b"callSendNow" in dexc

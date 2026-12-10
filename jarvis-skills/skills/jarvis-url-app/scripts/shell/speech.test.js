@@ -11,6 +11,7 @@ const NOTIFY = fs.readFileSync(path.join(__dirname, "notify.js"), "utf8");
 const MAIN = fs.readFileSync(path.join(__dirname, "MainActivity.java"), "utf8");
 const VOICE = fs.readFileSync(path.join(__dirname, "VoiceActivity.java"), "utf8");
 const WATCHJOB = fs.readFileSync(path.join(__dirname, "WatchAskJob.java"), "utf8");
+const DOCSTART = fs.readFileSync(path.join(__dirname, "DocStart.java"), "utf8");
 const TOKEN = "t0k3n";
 
 // MainActivity.askSite 의 자바 문자열 조각을 이어 붙여 같은 스크립트를 만든다
@@ -32,6 +33,16 @@ function watchAskScript(question, session) {
   const seg = /static String askJs\([\s\S]*?return ([\s\S]*?)\+ JSONObject\.quote\(question\)/.exec(WATCHJOB)[1];
   const lits = [...seg.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
   return lits.join("") + JSON.stringify(question) + "," + JSON.stringify(TOKEN) + "," + JSON.stringify(session || "") + ")";
+}
+
+// DocStart.wrap (1.47): 문서 시작 스크립트 — 자바 문자열 조각을 같은 순서로 이어 붙인다
+function docStartScript(hosts, scripts) {
+  const seg = /static String wrap\([\s\S]*?return b\.toString\(\);/.exec(DOCSTART)[0];
+  const lits = [...seg.matchAll(/append\("((?:[^"\\]|\\.)*)"\)/g)].map((m) => m[1].replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\"));
+  // [0] 맨 위 화면 확인, [1] own=, [2] ,ok=false;, [3] 주소 비교, [4] https 확인, [5] via, [6] try{, [7] \n}catch, [8] 끝
+  if (lits.length !== 9) throw new Error("DocStart.wrap 조각 수 " + lits.length);
+  return lits[0] + lits[1] + JSON.stringify(hosts) + lits[2] + lits[3] + lits[4] + lits[5]
+    + scripts.map((x) => lits[6] + x + lits[7]).join("") + lits[8];
 }
 
 // MainActivity.startTabJs (--start-tab): 앱을 열 때 사이트의 그 탭을 한 번 눌러 준다
@@ -585,6 +596,53 @@ function check(label, cond, detail) {
     JSON.stringify(n2.calls) === JSON.stringify([["show", true, "작업 끝", "블로그 글 작성 완료", "t1", "/tasks/1?x=1"],
       ["show", true, "다른 곳", "", "", ""], ["close", true, "w:t1"]]) && JSON.stringify(n2.ev) === JSON.stringify(["show", "error"])
       && n2.perm === "denied", n2);
+
+  // 1.47 문서 시작 스크립트: 사이트가 페이지를 읽을 때 한 번만 음성 기능을 확인해도(자비스) 도우미가 먼저 들어가 있다
+  {
+    const fake = (tok) => {
+      window.__dsCalls = [];
+      window.UrlAppSpeech = { listen: (t) => window.__dsCalls.push(["listen", t === tok]), stop() {}, abort() {}, speak() {}, cancelSpeak() {},
+        answer() {}, answer2() {}, btMic() {}, btMicBuilt: () => false, callMode() {}, callModeBuilt: () => false };
+    };
+    const wrapped = docStartScript(["jarvis.test"], [SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN))]);
+    const siteHtml = "<!doctype html><html><head><script>window.__cap={sr:typeof (window.SpeechRecognition||window.webkitSpeechRecognition),"
+      + "tts:('speechSynthesis' in window)&&typeof speechSynthesis.speak,info:window.urlappSpeechInfo&&window.urlappSpeechInfo()};"
+      + "window.__ready=0;addEventListener('urlappspeechready',function(){window.__ready++;});</script></head>"
+      + "<body><iframe src='/frame'></iframe></body></html>";
+    const ds = await browser.newPage();
+    await ds.route("https://jarvis.test/**", (r) => r.fulfill({ status: 200, contentType: "text/html",
+      body: r.request().url().endsWith("/frame") ? "<!doctype html><html><body>frame</body></html>" : siteHtml }));
+    await ds.addInitScript(fake, TOKEN);
+    await ds.addInitScript(wrapped);
+    await ds.goto("https://jarvis.test/");
+    await ds.waitForTimeout(100);
+    const cap = await ds.evaluate(() => ({ cap: window.__cap, ready: window.__ready,
+      frame: !!(document.querySelector("iframe").contentWindow.__urlappSpeech) }));
+    check("문서 시작 스크립트: 사이트 첫 스크립트가 이미 음성 인식·읽어 주기를 본다 (via start, early), iframe 에는 안 넣음",
+      cap.cap.sr === "function" && cap.cap.tts === "function" && cap.cap.info && cap.cap.info.via === "start"
+        && cap.cap.info.early === true && cap.cap.info.readyState === "loading" && cap.ready === 0 && cap.frame === false, cap);
+    const late = await ds.evaluate(() => { const r = new window.webkitSpeechRecognition(); r.start(); return window.__dsCalls.slice(); });
+    check("문서 시작 스크립트의 도우미도 토큰으로 앱을 부른다", JSON.stringify(late) === JSON.stringify([["listen", true]]), late);
+    await ds.close();
+    const other = await browser.newPage();
+    await other.route("https://evil.test/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: siteHtml }));
+    await other.addInitScript(fake, TOKEN);
+    await other.addInitScript(wrapped);
+    await other.goto("https://evil.test/");
+    const o = await other.evaluate(() => ({ cap: window.__cap, has: !!window.__urlappSpeech }));
+    check("문서 시작 스크립트: 다른 사이트에는 넣지 않음", o.has === false && !o.cap.info, o); // (크로미움은 자체 음성 기능이 있어 sr 은 그대로)
+    await other.close();
+    // 나중에 들어가면(예전 방식) 사이트는 이미 '없음'으로 봤다 — 그때는 urlappspeechready 이벤트로 알린다
+    const lp = await browser.newPage();
+    await lp.route("https://jarvis.test/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: siteHtml }));
+    await lp.addInitScript(fake, TOKEN);
+    await lp.goto("https://jarvis.test/");
+    await lp.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
+    const l = await lp.evaluate(() => ({ cap: window.__cap, ready: window.__ready, info: window.urlappSpeechInfo() }));
+    check("나중에 들어가면 via page·early false 이고 urlappspeechready 를 한 번 보냄",
+      !l.cap.info && l.ready === 1 && l.info.via === "page" && l.info.early === false, l);
+    await lp.close();
+  }
 
   await browser.close();
   const ok = results.filter(Boolean).length;

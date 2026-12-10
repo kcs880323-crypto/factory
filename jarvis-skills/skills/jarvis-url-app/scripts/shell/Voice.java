@@ -15,6 +15,12 @@ package app.jarvis.urlapp;
 // '앞 조각 + 지금 조각'으로 보내고(쉼은 onRmsChanged 소리 크기로 센다), 결과 없이 다시 들을 때는 남은 글을 최종 결과로 먼저 보낸다.
 // 목소리(1.37): 설정 창에서 고른 엔진(폰 기본·삼성 TTS·Google 음성 서비스)으로 읽고, 말마다 고음질 목소리(400+, 여성 톤 우선,
 // 인터넷이 없으면 폰 안 목소리 — TtsPick)를 고른다 (설정 창에서 끄면 엔진 기본 목소리). 설정이 바뀌면 다음 읽기부터 새 엔진으로.
+// 1.47 (찰스님: "안녕 자비스" 뒤 인사 목소리가 안 나옴·앱에 돌아오면 호출어 무응답): ① 읽기 엔진을 페이지가 열릴 때·앱에 돌아올 때
+// 미리 띄운다(warmTts — 첫 인사가 엔진 준비를 기다리다 사이트의 '4초 안에 소리 시작' 감시에 걸려 이후 읽기를 모두 보관해 버리던 것),
+// ② 엔진이 뜨기를 기다리던 읽기를 그만둘 때도 사이트에 canceled 를 알린다(예전엔 말없이 버려 사이트가 끝 신호를 못 받았다),
+// ③ 마이크가 잠깐 바빠(앱에 막 돌아옴·호출어 듣기가 마이크를 놓는 중) 인식기가 듣기 전에 실패하면 알리지 않고 0.3초 뒤 최대 3번 다시,
+// ④ 마이크 권한이 있는데 '권한 없음'으로 실패하면(앱이 뒤에 있던 순간 등) not-allowed 대신 audio-capture 로 알린다
+//    (사이트가 not-allowed 를 받으면 호출어 대기를 아예 꺼 버린다).
 
 import android.content.Context;
 import android.content.Intent;
@@ -84,19 +90,35 @@ final class Voice {
     static final int NEXT_FINISH = 0, NEXT_RESTART = 1, NEXT_RECREATE = 2;
     private boolean continuous, stopping;
     private int quiet, busy;
+    private boolean srReady;     // 1.47: 이번 인식기가 듣기 시작했나 (onReadyForSpeech)
+    private int startTries;      // 1.47: 듣기 전 실패로 다시 만든 횟수 (listen 마다 0)
+    static final int START_RETRY_MAX = 3;
     private Intent lastIntent;
     private final CallAudio.ListenMerge heard = new CallAudio.ListenMerge(); // 1.46: 회차마다 앞말 모으기 (메인 스레드)
 
     // 읽어 주기
     private TextToSpeech tts;
     private int ttsState; // 0 아직, 1 준비됨, -1 쓸 수 없음
-    private final ArrayList<Runnable> ttsWaiting = new ArrayList<>();
+    private final ArrayList<Waiting> ttsWaiting = new ArrayList<>();
     private final LinkedHashMap<String, Events> ttsEvents = new LinkedHashMap<>();
     private final HashSet<String> ttsStarted = new HashSet<>();
     private String ttsEngine = "";   // 지금 엔진 ("" = 폰 기본)
     private int ttsGen = -1;         // 이 엔진을 만든 때의 설정 차례 (설정이 바뀌면 다음 읽기에 새로 만든다)
     private static volatile int settingsGen;
     private final HashMap<String, String> voiceCache = new HashMap<>(); // 말|인터넷 → 고른 목소리 이름 ("" = 엔진 기본)
+
+    /** 엔진이 뜨기를 기다리는 읽기 (1.47: 그만두면 사이트에 canceled 를 알리려고 id·알릴 곳을 같이 둔다). */
+    private static final class Waiting {
+        final String id;
+        final Events ev;
+        final Runnable go;
+
+        Waiting(String id, Events ev, Runnable go) {
+            this.id = id;
+            this.ev = ev;
+            this.go = go;
+        }
+    }
 
     Voice(Context c) {
         ctx = c;
@@ -133,6 +155,7 @@ final class Voice {
         stopping = false;
         quiet = 0;
         busy = 0;
+        startTries = 0;
         heard.begin();
         if (!canListen()) {
             emit(ev, ev("error").put2("error", "service-not-allowed")
@@ -158,6 +181,7 @@ final class Voice {
     }
 
     private void startRecognizer(Object me, String lang, boolean partial, boolean onBt, Events ev) {
+        srReady = false;
         try {
             sr = SpeechRecognizer.createSpeechRecognizer(ctx);
         } catch (RuntimeException e) {
@@ -174,13 +198,16 @@ final class Voice {
 
             @Override
             public void onReadyForSpeech(Bundle b) {
-                if (mine()) emit(ev, ev("start").put2("mic", onBt ? "bluetooth" : "phone"));
+                if (!mine()) return;
+                srReady = true;
+                emit(ev, ev("start").put2("mic", onBt ? "bluetooth" : "phone"));
             }
 
             @Override
             public void onBeginningOfSpeech() {
                 if (!mine()) return;
                 quiet = 0;
+                startTries = 0; // 소리가 실제로 들어왔다 — 다음 '듣기 전 실패'는 다시 3번까지
                 emit(ev, ev("speechstart"));
             }
 
@@ -204,6 +231,11 @@ final class Voice {
             @Override
             public void onError(int code) {
                 if (!mine()) return;
+                if (!stopping && retryStart(srReady, code, startTries)) { // 1.47: 듣기 전에 마이크가 잠깐 바빴다 — 알리지 않고 다시
+                    startTries++;
+                    again(me, lang, partial, onBt, ev, true);
+                    return;
+                }
                 int next = next(continuous, stopping, code, quiet, busy);
                 String left = heard.pending(); // 1.46: 결과 없이 끝난 회차에 남은 중간 글 — 버리지 않고 최종 결과로 먼저 알린다
                 if (!left.isEmpty()) emit(ev, finalText(left));
@@ -219,7 +251,7 @@ final class Voice {
                     return;
                 }
                 finishSession();
-                emit(ev, ev("error").put2("error", errorName(code)));
+                emit(ev, ev("error").put2("error", errorName(code, micGranted())));
                 emit(ev, ev("end"));
             }
 
@@ -306,6 +338,7 @@ final class Voice {
                 emit(ev, ev("end"));
                 return;
             }
+            srReady = false; // 1.47: 다시 듣기 전 실패도 '듣기 전 실패'로 (마이크가 잠깐 바쁨)
             if (!fresh && sr != null && lastIntent != null) {
                 try {
                     sr.startListening(lastIntent);
@@ -418,6 +451,30 @@ final class Voice {
         return ev("result").put2("final", true).put2("alts", new JSONArray().put(alt));
     }
 
+    /** 1.47: 마이크 권한이 있는데 '권한 없음'이면 잠깐 막힌 것(앱이 뒤에 있던 순간 등) — audio-capture 로 (사이트가 호출어를 아예 끄지 않게). */
+    static String errorName(int code, boolean micGranted) {
+        if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && micGranted) return "audio-capture";
+        return errorName(code);
+    }
+
+    /**
+     * 1.47: 인식기가 듣기 시작하기 전(onReadyForSpeech 전)에 마이크가 잠깐 바빠 실패했으면 알리지 않고 다시 만든다 (최대 3번).
+     * 앱에 막 돌아왔을 때 호출어 듣기(하이 자비스)가 마이크를 놓는 중이거나, 앞 인식기가 아직 정리되는 중일 때.
+     */
+    static boolean retryStart(boolean ready, int code, int tries) {
+        if (ready || tries >= START_RETRY_MAX) return false;
+        return code == SpeechRecognizer.ERROR_AUDIO || code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                || code == SpeechRecognizer.ERROR_CLIENT || code == 11; // 11 = ERROR_SERVER_DISCONNECTED (안드로이드 11+)
+    }
+
+    private boolean micGranted() {
+        try {
+            return ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     static String errorName(int code) {
         switch (code) {
             case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
@@ -490,9 +547,18 @@ final class Voice {
             go.run();
             return;
         }
-        ttsWaiting.add(go);
+        ttsWaiting.add(new Waiting(id, ev, go));
         if (tts != null) return; // 준비 중
         initTts(engineSetting(ctx));
+    }
+
+    /**
+     * 1.47: 읽기 엔진을 미리 띄운다 (페이지가 열릴 때·앱에 돌아올 때). 첫 인사가 엔진 준비(삼성·구글 엔진 연결, 1~3초)를 기다리다
+     * 사이트의 '4초 안에 소리 시작' 감시에 걸리지 않게. 이미 떴거나 뜨는 중이면 그대로, 설정 창에서 엔진을 바꿨으면 새로.
+     */
+    void warmTts() {
+        if ((tts != null || ttsState < 0) && ttsGen != settingsGen && ttsEvents.isEmpty() && ttsWaiting.isEmpty()) shutdownTts();
+        if (tts == null && ttsState == 0) initTts(engineSetting(ctx));
     }
 
     /** 엔진을 만든다. 고른 엔진이 안 뜨면(지워짐 등) 폰 기본 엔진으로 한 번 더. */
@@ -547,9 +613,9 @@ final class Voice {
                     main.post(() -> ttsFinished(uid, interrupted ? "interrupted" : "canceled"));
                 }
             });
-            ArrayList<Runnable> waiting = new ArrayList<>(ttsWaiting);
+            ArrayList<Waiting> waiting = new ArrayList<>(ttsWaiting);
             ttsWaiting.clear();
-            for (Runnable r : waiting) r.run();
+            for (Waiting w : waiting) w.go.run();
         });
         try {
             tts = eng.isEmpty() ? new TextToSpeech(ctx, l) : new TextToSpeech(ctx, l, eng);
@@ -561,9 +627,9 @@ final class Voice {
                 return;
             }
             ttsState = -1;
-            ArrayList<Runnable> waiting = new ArrayList<>(ttsWaiting);
+            ArrayList<Waiting> waiting = new ArrayList<>(ttsWaiting);
             ttsWaiting.clear();
-            for (Runnable r : waiting) r.run(); // 모두 synthesis-unavailable 로
+            for (Waiting w : waiting) w.go.run(); // 모두 synthesis-unavailable 로
         }
     }
 
@@ -626,8 +692,9 @@ final class Voice {
         return !ttsEvents.isEmpty();
     }
 
-    /** 읽던 것과 기다리던 것을 모두 멈춘다 (읽던 것은 interrupted, 기다리던 것은 canceled). */
+    /** 읽던 것과 기다리던 것을 모두 멈춘다 (읽던 것은 interrupted, 기다리던 것은 canceled — 엔진이 뜨기를 기다리던 것도 1.47 부터 알린다). */
     void stopSpeaking() {
+        ArrayList<Waiting> waiting = new ArrayList<>(ttsWaiting);
         ttsWaiting.clear();
         if (tts != null && ttsState == 1) tts.stop();
         ArrayList<Map.Entry<String, Events>> left = new ArrayList<>(ttsEvents.entrySet());
@@ -636,6 +703,7 @@ final class Voice {
             boolean started = ttsStarted.remove(x.getKey());
             emit(x.getValue(), ev("tts-error").put2("id", x.getKey()).put2("error", started ? "interrupted" : "canceled"));
         }
+        for (Waiting w : waiting) emit(w.ev, ev("tts-error").put2("id", w.id).put2("error", "canceled"));
     }
 
     void destroy() {
