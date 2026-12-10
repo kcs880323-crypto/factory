@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 42,
- "version_name": "1.42",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v42.bin",
- "sha256": "99dec4b36817816cd9d84e37421d4b499f23ba0a2a639f7cf08b5330b5941852",
- "size": 2374733,
- "notes": "통화 모드: 폰 인식 글을 바로 자비스에 (짧거나 비면 PC)",
- "published_at": "2026-12-10 06:07",
+ "version_code": 43,
+ "version_name": "1.43",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v43.bin",
+ "sha256": "7dde761aa31b982a948ad8584e31802c5169511213d0035a33e9ed88befb1ecb",
+ "size": 2378829,
+ "notes": "이어폰 통화 모드: 말 끝 3초 기다리기(설정에서 1.5~5초)·쉬었다 이어 말해도 한 문장으로·'보내'로 바로 보내기",
+ "published_at": "2026-12-10 07:10",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "641e02b41c0b5b910087c402483aee2056a20c66f654a05303dfc86a685501bd"
+ "apk_sha256": "82dfcffb68c8bc381e11fbc885d1731e00173dd4b41e7ef539c5635cdec804dc"
 }
