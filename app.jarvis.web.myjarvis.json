@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 46,
- "version_name": "1.46",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v46.bin",
- "sha256": "b6ba4e630b695ba32e1f2a44308911648d74af5225180531e10e92567443d04b",
- "size": 2387021,
- "notes": "음성 듣기 개선 (말 사이 쉬어도 앞말 유지)",
- "published_at": "2026-12-10 13:13",
+ "version_code": 47,
+ "version_name": "1.47",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v47.bin",
+ "sha256": "2b748f35fd6aa2921f83bf35c094d49f1010924c34cf3111fcef5c9b75f95ae0",
+ "size": 2391117,
+ "notes": "음성 기능 안정화: 호출어·인사 목소리·여성 목소리 고정·앱 복귀 뒤 음성 입력",
+ "published_at": "2026-12-10 13:41",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "d8ac6254ac37b7345304a920bacf21d1a402206d14b1258bc1349d85da3b711f"
+ "apk_sha256": "fa4f72aeff26e840047b5720ef6c7470ace9bf47c1b6c0b497214bea13c4b99f"
 }
