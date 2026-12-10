@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 40,
- "version_name": "1.40",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v40.bin",
- "sha256": "87dadac57345870d86e22f740318b98b9198a3813dfccb6e5c92d71a80ac6899",
+ "version_code": 41,
+ "version_name": "1.41",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v41.bin",
+ "sha256": "19521bbcb25986917f0cd8ef53fd12d037ef65b032eab5c1f337f13e3d9fb741",
  "size": 2370637,
- "notes": "통화 모드: 말하는 중 글자를 폰 안에서 더 빨리 (안 되면 PC)",
- "published_at": "2026-12-10 02:20",
+ "notes": "통화 모드: 폰 인식 시작 점검, 깨진 인식 글은 다시 묻기",
+ "published_at": "2026-12-10 04:58",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "5fb85898fbf11cc48dbd037180ad017e9afe6431504571e9814c190563ca7437"
+ "apk_sha256": "a178a46656c8b8cd692782ea3434edf91cc4e790adad51117e0c0b6c155cb728"
 }
