@@ -9,6 +9,10 @@ package app.jarvis.urlapp;
 // 읽는 크기는 TtsVolume (말하기 볼륨, 기본 70%) — 시스템 볼륨은 건드리지 않는다 (1.33).
 // 계속 듣기(사이트의 continuous=true, 1.35): 말 사이 무음 허용 5초·최소 15초를 엔진에 부탁하고(중간 결과를 받는 사이트만),
 // 한 문장이 끝나도 같은 인식기로 바로 다시 듣는다 (마이크가 꺼졌다 켜지지 않게 — stop·abort 때만 end).
+// 앞말 지키기(1.46 — 찰스님: "안녕 자비스 하고 이어서 말하면 말이 뚝 끊기고 채팅방이 다시 써진다", 사이트가 12-09 부터 대화 듣기를
+// continuous=true 로): 이 폰의 인식 엔진은 숨 쉬는 틈에 onResults·오류 없이 중간 글을 처음부터 새로 쓰고, 빈 결과·'말 없음'으로 끝나
+// 다시 들을 때 남은 중간 글이 버려졌다. 이제 회차(엔진 한 번)마다 CallAudio.ListenMerge 로 앞 조각을 모아 중간 글·최종 글을
+// '앞 조각 + 지금 조각'으로 보내고(쉼은 onRmsChanged 소리 크기로 센다), 결과 없이 다시 들을 때는 남은 글을 최종 결과로 먼저 보낸다.
 // 목소리(1.37): 설정 창에서 고른 엔진(폰 기본·삼성 TTS·Google 음성 서비스)으로 읽고, 말마다 고음질 목소리(400+, 여성 톤 우선,
 // 인터넷이 없으면 폰 안 목소리 — TtsPick)를 고른다 (설정 창에서 끄면 엔진 기본 목소리). 설정이 바뀌면 다음 읽기부터 새 엔진으로.
 
@@ -25,6 +29,7 @@ import android.provider.Settings;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -80,6 +85,7 @@ final class Voice {
     private boolean continuous, stopping;
     private int quiet, busy;
     private Intent lastIntent;
+    private final CallAudio.ListenMerge heard = new CallAudio.ListenMerge(); // 1.46: 회차마다 앞말 모으기 (메인 스레드)
 
     // 읽어 주기
     private TextToSpeech tts;
@@ -127,6 +133,7 @@ final class Voice {
         stopping = false;
         quiet = 0;
         busy = 0;
+        heard.begin();
         if (!canListen()) {
             emit(ev, ev("error").put2("error", "service-not-allowed")
                     .put2("message", "이 폰에 음성 인식 서비스가 없어요 (Google 앱의 음성 인식이 필요해요)"));
@@ -179,8 +186,10 @@ final class Voice {
 
             @Override
             public void onRmsChanged(float v) {
+                if (!mine()) return;
+                heard.level(v, SystemClock.elapsedRealtime()); // 1.46: 쉼 세기
                 Level l = level;
-                if (l != null && mine()) l.on(v);
+                if (l != null) l.on(v);
             }
 
             @Override
@@ -196,8 +205,11 @@ final class Voice {
             public void onError(int code) {
                 if (!mine()) return;
                 int next = next(continuous, stopping, code, quiet, busy);
+                String left = heard.pending(); // 1.46: 결과 없이 끝난 회차에 남은 중간 글 — 버리지 않고 최종 결과로 먼저 알린다
+                if (!left.isEmpty()) emit(ev, finalText(left));
                 if (next == NEXT_RESTART) { // 계속 듣기: 잠깐 말이 없었을 뿐 — 알리지 않고 그 자리에서 다시
-                    quiet++;
+                    if (left.isEmpty()) quiet++;
+                    else quiet = 0;
                     again(me, lang, partial, onBt, ev, false);
                     return;
                 }
@@ -214,8 +226,10 @@ final class Voice {
             @Override
             public void onResults(Bundle b) {
                 if (!mine()) return;
+                JSONObject fin = result(b, true);
+                fin = withText(fin, heard.end(best(fin))); // 1.46: 이 회차의 앞 조각 + 마지막 글 (마지막 글이 비면 마지막 중간 글)
                 if (continuous && !stopping) { // 계속 듣기: 이 문장 결과만 알리고 바로 다시 (end 없음)
-                    JSONObject r = result(b, true);
+                    JSONObject r = fin;
                     if (hasText(r)) quiet = 0;
                     busy = 0;
                     emit(ev, r);
@@ -223,13 +237,15 @@ final class Voice {
                     return;
                 }
                 finishSession();
-                emit(ev, result(b, true));
+                emit(ev, fin);
                 emit(ev, ev("end"));
             }
 
             @Override
             public void onPartialResults(Bundle b) {
-                if (mine()) emit(ev, result(b, false));
+                if (!mine()) return;
+                JSONObject r = result(b, false);
+                emit(ev, withText(r, heard.partial(best(r), SystemClock.elapsedRealtime()))); // 1.46: 앞 조각 + 지금 조각
             }
 
             @Override
@@ -362,6 +378,44 @@ final class Voice {
             alts.put(a);
         }
         return ev("result").put2("final", isFinal).put2("alts", alts);
+    }
+
+    /** 결과의 첫 글 (없으면 ""). */
+    static String best(JSONObject r) {
+        JSONArray a = r == null ? null : r.optJSONArray("alts");
+        JSONObject x = a == null ? null : a.optJSONObject(0);
+        return x == null ? "" : x.optString("t", "").trim();
+    }
+
+    /**
+     * 1.46: 결과의 글을 text 로 (앞 조각을 모은 글). 같거나 text 가 비면 그대로, 다르면 그 글 하나만 (다른 후보는 앞 조각이 없어 뺀다 —
+     * 확신도는 첫 후보 것).
+     */
+    static JSONObject withText(JSONObject r, String text) {
+        String t = text == null ? "" : text.trim();
+        if (r == null || t.isEmpty() || t.equals(best(r))) return r;
+        JSONArray a = r.optJSONArray("alts");
+        JSONObject first = a == null ? null : a.optJSONObject(0);
+        JSONObject alt = new JSONObject();
+        try {
+            alt.put("t", t);
+            if (first != null && first.has("c")) alt.put("c", first.optDouble("c"));
+            r.put("alts", new JSONArray().put(alt));
+        } catch (Exception ignored) {
+            // 우리가 만든 값뿐
+        }
+        return r;
+    }
+
+    /** 1.46: 결과 없이 끝난 회차에 남은 글을 최종 결과로. */
+    static JSONObject finalText(String text) {
+        JSONObject alt = new JSONObject();
+        try {
+            alt.put("t", text);
+        } catch (Exception ignored) {
+            // 우리가 만든 값뿐
+        }
+        return ev("result").put2("final", true).put2("alts", new JSONArray().put(alt));
     }
 
     static String errorName(int code) {

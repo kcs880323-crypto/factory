@@ -95,6 +95,88 @@ public class VoiceTests {
         check("엔진 순서: 삼성 → 구글 → 그 밖 (겹치면 하나)", ord.size() == 3 && TtsPick.SAMSUNG.equals(ord.get(0)[0])
                 && TtsPick.GOOGLE.equals(ord.get(1)[0]) && "com.acme.tts".equals(ord.get(2)[0]), ord.size());
 
+        System.out.println("\n앞말 지키기 — 사이트 계속 듣기 (1.46, 찰스님: 안녕 자비스 뒤 이어 말하면 말이 끊기고 채팅방이 다시 써짐)");
+        {
+            // 소리 크기: 조용함 -2dB, 말 6dB. 0.6초 쉬었다 다시 말하면 쉼 한 번
+            CallAudio.ListenMerge h = new CallAudio.ListenMerge();
+            h.begin();
+            long t = 0;
+            for (; t < 300; t += 50) h.level(-2f, t);
+            for (; t < 1500; t += 50) h.level(6f, t);
+            String a = h.partial("안녕 자비스 오늘", 900);
+            String b2 = h.partial("안녕 자비스 오늘 날씨", 1400);
+            for (; t < 2100; t += 50) h.level(-2f, t);   // 0.6초 쉼
+            String late = h.partial("안녕 자비스 오늘 날씨", 2150); // 엔진이 쉼 뒤에 늦게 준 같은 글
+            for (; t < 3000; t += 50) h.level(6f, t);
+            String c = h.partial("어때", 2400);           // 엔진이 결과 없이 중간 글을 처음부터 새로 씀 (1.45 까지는 여기서 앞말이 사라짐)
+            check("쉼 전 중간 글은 그대로", "안녕 자비스 오늘".equals(a) && "안녕 자비스 오늘 날씨".equals(b2) && "안녕 자비스 오늘 날씨".equals(late), b2);
+            check("쉼 뒤 엔진이 처음부터 새로 쓰면 앞 글을 모아 이어 보인다", "안녕 자비스 오늘 날씨 어때".equals(c), c);
+            String d = h.partial("어때 우산 챙길까", 2900);
+            check("새 조각을 이어 쓰면 앞 글 + 새 조각", "안녕 자비스 오늘 날씨 어때 우산 챙길까".equals(d), d);
+            String fin = h.end("어때 우산 챙길까");
+            check("회차가 끝나면 최종 글도 앞 조각 + 마지막 글 (엔진의 마지막 글이 마지막 조각뿐이어도)", "안녕 자비스 오늘 날씨 어때 우산 챙길까".equals(fin), fin);
+            check("다음 회차는 새로 (앞 회차 글은 사이트가 이미 받음)", "".equals(h.partial("", 3100)) && h.pieces() == 0, h.pieces());
+        }
+        {
+            CallAudio.ListenMerge h = new CallAudio.ListenMerge();
+            h.begin();
+            h.partial("회의 자료", 100);
+            check("빈 최종 결과로 끝나도 마지막 중간 글을 최종 글로 (1.45 까지는 버림)", "회의 자료".equals(h.end("")), "");
+            h.partial("내일 일정", 2000);
+            check("'말 없음' 오류로 다시 들을 때 남은 중간 글", "내일 일정".equals(h.pending()), "");
+            check("남은 글이 없으면 빈 글", "".equals(h.pending()), "");
+        }
+        {
+            CallAudio.ListenMerge h = new CallAudio.ListenMerge();
+            h.begin();
+            for (long t = 0; t < 1000; t += 50) h.level(6f, t);
+            h.partial("지난", 200);
+            String r = h.partial("지금 내가", 400);
+            check("쉼 없이 말하는 중의 고침 (앞 글자가 바뀌어도) 은 그대로 바꾼다", "지금 내가".equals(r), r);
+            String g = h.partial("가방 챙겨", 1900); // 소리 크기를 못 받아도 중간 글이 1.2초 넘게 안 바뀌다 새로 시작하면 모은다
+            check("소리 크기 없이도 1.2초 넘게 중간 글이 안 바뀌다 새로 시작하면 앞 글을 모은다", "지금 내가 가방 챙겨".equals(g), g);
+            CallAudio.ListenMerge k = new CallAudio.ListenMerge();
+            k.begin();
+            k.partial("오늘 회의", 100);
+            k.partial("오늘 회의", 700);
+            k.partial("오늘 회의", 1300);
+            String s2 = k.partial("몇 시야", 1500); // 같은 글이 계속 와도 바뀐 때(0.1초)부터 잰다
+            check("같은 중간 글이 되풀이돼도 글이 바뀐 때부터 잰다", "오늘 회의 몇 시야".equals(s2), s2);
+        }
+        {
+            CallAudio.RmsPause p = new CallAudio.RmsPause();
+            long t = 0;
+            for (; t < 500; t += 50) p.offer(-2f, t);
+            for (; t < 1500; t += 50) p.offer(7f, t);
+            check("말하기 전 조용함은 쉼이 아님", p.pauses() == 0, p.pauses());
+            for (; t < 1800; t += 50) p.offer(-2f, t);   // 0.3초 — 짧은 숨
+            for (; t < 2500; t += 50) p.offer(7f, t);
+            check("0.4초 미만 숨은 쉼이 아님", p.pauses() == 0, p.pauses());
+            for (; t < 3000; t += 50) p.offer(-1f, t);   // 0.5초
+            for (; t < 3500; t += 50) p.offer(7f, t);
+            check("0.4초 넘게 조용했다 다시 말하면 쉼 한 번", p.pauses() == 1, p.pauses());
+            for (; t < 13500; t += 50) p.offer(t % 1000 < 150 ? 4.5f : 8f, t); // 10초 내리 말함 (음절 사이 조금 작아짐)
+            check("10초 내리 말하면 (바닥이 천천히 올라와도) 쉼으로 세지 않음", p.pauses() == 1, p.pauses());
+            CallAudio.RmsPause q = new CallAudio.RmsPause();
+            for (long u = 0; u < 5000; u += 50) q.offer(0f, u);
+            q.offer(Float.NaN, 5100);
+            check("소리 크기가 늘 같거나 이상한 값이면 쉼 0", q.pauses() == 0, q.pauses());
+        }
+        {
+            Voice.Ev r = Voice.ev("result").put2("final", false).put2("alts", new org.json.JSONArray()
+                    .put(new org.json.JSONObject().put("t", "어때").put("c", 0.8)).put(new org.json.JSONObject().put("t", "어 때")));
+            check("결과의 첫 글", "어때".equals(Voice.best(r)) && "".equals(Voice.best(Voice.ev("result"))), Voice.best(r));
+            org.json.JSONObject sameR = Voice.withText(r, "어때");
+            check("같은 글이면 그대로 (다른 후보도)", sameR.optJSONArray("alts").length() == 2, sameR);
+            org.json.JSONObject w = Voice.withText(Voice.ev("result").put2("final", false).put2("alts", new org.json.JSONArray()
+                    .put(new org.json.JSONObject().put("t", "어때").put("c", 0.8)).put(new org.json.JSONObject().put("t", "어 때"))), "오늘 날씨 어때");
+            org.json.JSONArray wa = w.optJSONArray("alts");
+            check("모은 글이면 그 글 하나만 (확신도는 첫 후보 것)", wa.length() == 1 && "오늘 날씨 어때".equals(wa.optJSONObject(0).optString("t"))
+                    && wa.optJSONObject(0).optDouble("c") == 0.8 && !w.optBoolean("final"), w);
+            org.json.JSONObject f = Voice.finalText("내일 일정");
+            check("남은 글을 최종 결과로", "result".equals(f.optString("type")) && f.optBoolean("final") && "내일 일정".equals(Voice.best(f)), f);
+        }
+
         System.out.println("\nvoice 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

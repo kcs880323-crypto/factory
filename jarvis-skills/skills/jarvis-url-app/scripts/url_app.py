@@ -3930,6 +3930,7 @@ def cmd_selftest(args):
                   and b"Landroid/media/audiofx/NoiseSuppressor;" in dexc and b"Landroid/media/audiofx/AutomaticGainControl;" in dexc
                   and b"Lapp/jarvis/urlapp/CallAudio$DropMeter;" in dexc and b"noise_fx" in dexc and b"btDropsTotal" in dexc
                   and b"routedMic" in dexc and b"wakeLock" in dexc and "btDrops" in speechc and "routedMic" in speechc
+                  and b"Lapp/jarvis/urlapp/CallAudio$ListenMerge;" in dexc and b"Lapp/jarvis/urlapp/CallAudio$RmsPause;" in dexc
                   and b"/api/stt/partial" in dexc and "partialOn" in speechc and "partialSrc" in speechc and "sttGarbled" in speechc
                   and b"sttGarbled" in dexc and b"phone_primary" in dexc and b"phone_text" in dexc and "finalReason" in speechc
                   and b"end_silence_ms" in dexc and b"countdownSec" in dexc and b"mergedSegments" in dexc and b"callSendNow" in dexc

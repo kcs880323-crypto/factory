@@ -1133,6 +1133,84 @@ final class CallAudio {
         }
     }
 
+    /**
+     * 소리 크기(onRmsChanged dB)로 쉼을 센다 (1.46 — 일반 듣기는 녹음 조각이 없어 엔진이 주는 소리 크기로).
+     * 바닥(가장 조용한 값, 1초에 0.3dB 씩 천천히 따라 올라감)보다 4dB 넘게 크면 말, 말한 뒤 0.4초 넘게 조용했다가 다시 말하면 쉼 한 번.
+     * 엔진이 소리 크기를 안 주거나 늘 같은 값이면 쉼은 0 (그래도 Merge 의 '중간 글이 1.2초 넘게 안 오다 새로 시작' 규칙은 돈다).
+     */
+    static final class RmsPause {
+        static final float SPEECH_DB = 4f, RISE_DB_PER_S = 0.3f;
+        static final long PAUSE_MS = 400;
+        private float floor = Float.NaN;
+        private long quietSince, lastAt;
+        private boolean spoke;
+        private int pauses;
+
+        int offer(float db, long now) {
+            if (Float.isNaN(db) || Float.isInfinite(db)) return pauses;
+            if (Float.isNaN(floor) || db < floor) floor = db;
+            else if (lastAt > 0 && now > lastAt) floor += Math.min(db - floor, (now - lastAt) / 1000f * RISE_DB_PER_S);
+            lastAt = now;
+            if (db >= floor + SPEECH_DB) {
+                if (spoke && quietSince > 0 && now - quietSince >= PAUSE_MS) pauses++;
+                spoke = true;
+                quietSince = 0;
+            } else if (quietSince == 0) {
+                quietSince = now;
+            }
+            return pauses;
+        }
+
+        int pauses() {
+            return pauses;
+        }
+    }
+
+    /**
+     * 사이트의 듣기(일반 대화·호출어 — 1.46): 폰 인식 엔진이 숨 쉬는 틈에 onResults·오류 없이 중간 글을 처음부터 새로 쓰거나,
+     * 빈 결과·'말 없음'으로 끝나 다시 들을 때 앞말이 사라지지 않게 한다 (통화 모드 1.44 의 Merge 를 엔진 한 번(회차)마다 쓴다).
+     * 같은 중간 글이 또 오면 넘긴다 (중간 글이 바뀐 때를 기준으로 '1.2초 넘게 안 오다 새로 시작'을 잰다).
+     */
+    static final class ListenMerge {
+        private final Merge m = new Merge();
+        private final RmsPause p = new RmsPause();
+        private String last = "";
+
+        /** 엔진의 새 회차 (듣기 시작·다시 듣기). */
+        void begin() {
+            m.begin(p.pauses());
+            last = "";
+        }
+
+        void level(float db, long now) {
+            p.offer(db, now);
+        }
+
+        /** 중간 글 → 보일 글 (이 회차의 앞 조각 + 지금 조각). */
+        String partial(String t, long now) {
+            String x = t == null ? "" : t.trim();
+            if (x.isEmpty() || x.equals(last)) return m.display();
+            last = x;
+            return m.partial(x, p.pauses(), now);
+        }
+
+        /** 회차가 결과로 끝남: 보낼 글 (앞 조각 + 마지막 글, 마지막 글이 비면 마지막 중간 글). 다음 회차를 새로 시작한다. */
+        String end(String fin) {
+            String all = m.finish(fin);
+            begin();
+            return all;
+        }
+
+        /** 회차가 결과 없이 끝남 ('말 없음'·오류): 남아 있던 글 (없으면 ""). 다음 회차를 새로 시작한다. */
+        String pending() {
+            return end("");
+        }
+
+        int pieces() {
+            return m.pieces();
+        }
+    }
+
     private static final String[] SEND_OBJECTS = {"메일", "이메일", "문자", "메시지", "메세지", "카톡", "카카오", "톡", "답장", "답",
             "사진", "파일", "링크", "초대", "알림", "편지", "팩스", "견적", "보고", "자료", "결과", "이거", "그거", "저거", "이것", "그것",
             "저것", "내용", "연락", "디엠", "dm", "메모", "일정", "문서", "주소", "위치", "선물", "돈", "송금", "공유"};
