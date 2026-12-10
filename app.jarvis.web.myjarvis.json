@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 39,
- "version_name": "1.39",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v39.bin",
- "sha256": "6866b7787d2102c1298cb6c0b2daf7823f0af8a5236f22f7af8e18b6b1006fe3",
- "size": 2362445,
- "notes": "통화 모드: 이어폰으로 말하는 동안 입력창에 글자가 바로 보이게 (설정에서 끔)",
- "published_at": "2026-12-10 02:04",
+ "version_code": 40,
+ "version_name": "1.40",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v40.bin",
+ "sha256": "87dadac57345870d86e22f740318b98b9198a3813dfccb6e5c92d71a80ac6899",
+ "size": 2370637,
+ "notes": "통화 모드: 말하는 중 글자를 폰 안에서 더 빨리 (안 되면 PC)",
+ "published_at": "2026-12-10 02:20",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "0b60c38683dbcf9e70b22931f50b591759c91225c41fe908324c0a27f136fadf"
+ "apk_sha256": "5fb85898fbf11cc48dbd037180ad017e9afe6431504571e9814c190563ca7437"
 }
