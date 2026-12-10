@@ -37,6 +37,10 @@
 //       (듣는 중이 아니면 sent=false). 말 끝 '보내'·'전송'(앞 낱말이 보낼 것·받을 사람·이어진 일이면 제외)도 그 낱말을 떼고 바로 보낸다.
 // 1.44: mergedLengths — 폰 인식 조각별 글자 수 "12,18,24" (글은 없이, 폰 인식을 안 쓴 말이면 ""). 쉼 뒤 엔진이 중간 글을 새로 써도
 //       partial·보내는 글은 늘 앞 조각 + 지금 조각.
+// 1.45: 주머니 속 잡음 — noiseFx(앱 설정 both·ns·off)·ns·agc(잡음 억제·자동 음량이 실제로 붙었나)·fxAvail("ns,agc,aec" 폰이 가진 것)·
+//       wakeLock(CPU 깨우기를 잡고 있나)·routedMic(OS 가 실제로 녹음에 배정한 장치 "bluetooth:제품명"·"phone")·micFallback(이어폰으로 듣기로
+//       했는데 폰 마이크로 떨어짐)·micSwitches(통화 중 바뀐 횟수)·btDrops(이 말 또는 마지막 말의 소리 끊김·튐 — 짐작한 수)·btGaps·btClicks·
+//       btDropsTotal(통화 전체).
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -307,7 +311,11 @@
       partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || ""),
       sttGarbled: Number(ev.sttGarbled) || 0, finalSrc: String(ev.finalSrc || ""), finalReason: String(ev.finalReason || ""),
       endSilenceMs: Number(ev.endSilenceMs) || 0, mergedSegments: Number(ev.mergedSegments) || 0,
-      countdownSec: Number(ev.countdownSec) || 0, endBy: String(ev.endBy || ""), mergedLengths: String(ev.mergedLengths || "") };
+      countdownSec: Number(ev.countdownSec) || 0, endBy: String(ev.endBy || ""), mergedLengths: String(ev.mergedLengths || ""),
+      noiseFx: String(ev.noiseFx || ""), ns: !!ev.ns, agc: !!ev.agc, fxAvail: String(ev.fxAvail || ""), wakeLock: !!ev.wakeLock,
+      routedMic: String(ev.routedMic || ""), micFallback: !!ev.micFallback, micSwitches: Number(ev.micSwitches) || 0,
+      btDrops: Number(ev.btDrops) || 0, btGaps: Number(ev.btGaps) || 0, btClicks: Number(ev.btClicks) || 0,
+      btDropsTotal: Number(ev.btDropsTotal) || 0 };
   }
   function onCallMode(ev) {
     var st = callState(ev);

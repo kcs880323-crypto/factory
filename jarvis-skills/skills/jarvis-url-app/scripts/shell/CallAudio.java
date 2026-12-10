@@ -390,10 +390,151 @@ final class CallAudio {
 
     /**
      * 녹음에 붙일 소프트웨어 효과 (1.38): 에코 제거(AcousticEchoCanceler)는 말로 끼어들기를 쓸 때만 — 자기 목소리에 끊기지 않으려고.
-     * 소음 줄이기(NoiseSuppressor)는 붙이지 않는다 (버즈 같은 이어폰은 통화 소리를 이미 스스로 다듬어서, 겹치면 말이 뭉개진다).
+     * 소음 줄이기(NoiseSuppressor)는 붙이지 않았다 (버즈 같은 이어폰은 통화 소리를 이미 스스로 다듬어서, 겹치면 말이 뭉개질까 봐).
+     * 1.45: 주머니 속 잡음 실사용 보고로 잡음 억제·자동 음량을 설정 '🔇 잡음 줄이기'(기본 켬)로 붙인다 — 뭉개지면 설정에서 끈다.
      */
     static boolean wantEchoCanceler(boolean bargeSetting) {
         return bargeSetting;
+    }
+
+    // ---------- 주머니 속 잡음 (1.45, PC 요청 20261210-183535-server-656e) ----------
+
+    /**
+     * 잡음 줄이기 설정 (설정 창 '🔇 잡음 줄이기', 기본 both): both = 폰 기본 잡음 억제(NoiseSuppressor)+자동 음량(AutomaticGainControl),
+     * ns = 잡음 억제만, off = 둘 다 끔 (1.38 처럼 — 이어폰이 이미 소리를 다듬어 겹쳐서 말이 뭉개지면).
+     */
+    static final String NOISE_FX_DEFAULT = "both";
+
+    static String noiseFx(String v) {
+        if ("ns".equals(v) || "off".equals(v)) return v;
+        return NOISE_FX_DEFAULT;
+    }
+
+    /** 설정 창 단추를 누를 때마다 both → ns → off → both. */
+    static String nextNoiseFx(String v) {
+        switch (noiseFx(v)) {
+            case "both": return "ns";
+            case "ns": return "off";
+            default: return "both";
+        }
+    }
+
+    static boolean wantNoiseSuppressor(String mode) {
+        return !"off".equals(noiseFx(mode));
+    }
+
+    static boolean wantGainControl(String mode) {
+        return "both".equals(noiseFx(mode));
+    }
+
+    static String noiseFxText(String mode) {
+        switch (noiseFx(mode)) {
+            case "ns": return "잡음 억제만";
+            case "off": return "끔";
+            default: return "잡음 억제 + 자동 음량";
+        }
+    }
+
+    /** 설정 창의 '이번 통화' 한 줄: 잡음 억제·자동 음량이 실제로 붙었는지, 녹음 장치가 폰 마이크로 떨어졌는지, 끊김 수. */
+    static String fxStatusText(String mode, boolean ns, boolean agc, String avail, boolean fallback, int dropsTotal) {
+        String a = avail == null ? "" : avail;
+        StringBuilder t = new StringBuilder("이번 통화: ");
+        if (wantNoiseSuppressor(mode)) t.append(ns ? "잡음 억제 켜짐" : a.contains("ns") ? "잡음 억제 못 켬" : "이 폰엔 잡음 억제 없음");
+        else t.append("잡음 억제 끔");
+        if (wantGainControl(mode)) t.append(" · ").append(agc ? "자동 음량 켜짐" : a.contains("agc") ? "자동 음량 못 켬" : "이 폰엔 자동 음량 없음");
+        if (fallback) t.append(" · ⚠ 이어폰이 아니라 폰 마이크로 녹음 중");
+        if (dropsTotal > 0) t.append(" · 소리 끊김 ").append(dropsTotal).append("번 (짐작)");
+        return t.toString();
+    }
+
+    /** 녹음에 붙일 효과 묶음의 열쇠 — 바뀌면 효과를 떼고 다시 붙인다. */
+    static String effectsKey(boolean aec, String noiseMode) {
+        return (aec ? "aec" : "-") + "|" + noiseFx(noiseMode);
+    }
+
+    /** 상태 routedMic: OS 가 실제로 녹음에 배정한 장치 "bluetooth:Galaxy Buds2 Pro" (종류:제품명, 이름은 40자까지). */
+    static String routedMicId(int type, String name) {
+        String n = name == null ? "" : name.trim().replaceAll("[\\r\\n\\t]", " ");
+        if (n.length() > 40) n = n.substring(0, 40);
+        String k = micKind(type);
+        if (k.isEmpty()) return n;
+        return n.isEmpty() || "phone".equals(k) ? k : k + ":" + n;
+    }
+
+    /** 이어폰(블루투스·유선)으로 듣기로 했는데 OS 가 폰 마이크로 녹음하고 있으면 true (주머니 속에서 이어폰 통화 길이 풀린 경우). */
+    static boolean micFallback(String wantedKind, String routedKind) {
+        return ("bluetooth".equals(wantedKind) || "wired".equals(wantedKind)) && "phone".equals(routedKind);
+    }
+
+    /**
+     * 녹음 소리에서 끊김을 세는 추정 진단 (상태 btDrops — 블루투스 패킷이 빠지면 소리가 0 으로 뚝 끊기거나 '딱' 튄다).
+     * gap = 소리가 나던 중에 3~100ms 동안 정확히 0 인 구간 (앞뒤 소리가 커서 갑자기 끊긴 것 — 조용해지며 0 이 되는 이어폰의 잡음 문
+     * 닫힘은 세지 않는다. 100ms 넘는 0 은 마이크를 쉰 것). click = 한 조각 안에서 바로 옆 소리 차이가 크고(9000) 그 조각의 평균 차이의
+     * 8배 넘게 튐 (조각마다 한 번까지, 같은 조각에 gap 이 있으면 세지 않는다). 정확한 패킷 손실 수가 아니라 소리 모양으로 짐작한 수다.
+     */
+    static final class DropMeter {
+        static final int GAP_MIN = 48, GAP_MAX = 1600, GAP_EDGE = 400;
+        static final int CLICK_ABS = 9000, CLICK_RATIO = 8;
+        private int zeroRun, lastSound, prev;
+        private boolean seenSound, havePrev;
+        private int gaps, clicks;
+
+        /** 이 조각에서 찾은 끊김 수 (0~2). */
+        int offer(short[] b, int n) {
+            int found = 0, maxDiff = 0;
+            long sumDiff = 0;
+            int diffs = 0;
+            for (int i = 0; i < n; i++) {
+                int s = b[i];
+                if (s == 0) {
+                    zeroRun++;
+                } else {
+                    if (seenSound && zeroRun >= GAP_MIN && zeroRun <= GAP_MAX
+                            && Math.max(Math.abs(lastSound), Math.abs(s)) >= GAP_EDGE) {
+                        gaps++;
+                        found++;
+                    }
+                    zeroRun = 0;
+                    seenSound = true;
+                    lastSound = s;
+                }
+                if (havePrev) {
+                    int d = Math.abs(s - prev);
+                    sumDiff += d;
+                    diffs++;
+                    if (d > maxDiff) maxDiff = d;
+                }
+                prev = s;
+                havePrev = true;
+            }
+            if (found == 0 && diffs > 1 && maxDiff >= CLICK_ABS) {
+                double mean = (double) (sumDiff - maxDiff) / (diffs - 1);
+                if (maxDiff >= CLICK_RATIO * Math.max(mean, 1.0)) {
+                    clicks++;
+                    found++;
+                }
+            }
+            return found;
+        }
+
+        /** 녹음을 멈췄다 다시 켤 때 (앞뒤를 잇지 않는다). 센 수는 그대로. */
+        void restart() {
+            zeroRun = 0;
+            seenSound = false;
+            havePrev = false;
+        }
+
+        int gaps() {
+            return gaps;
+        }
+
+        int clicks() {
+            return clicks;
+        }
+
+        int total() {
+            return gaps + clicks;
+        }
     }
 
     // ---------- 말하는 중 실시간 글자 (1.39, POST /api/stt/partial) ----------

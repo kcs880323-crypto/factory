@@ -51,6 +51,13 @@ package app.jarvis.urlapp;
 //  - 1.44 (PC 요청 20261210-174234-server-68c0 — 1.43 실사용 17:35: 쉬어 가며 말한 세 조각 중 마지막 조각만 자비스에 감): 폰 엔진이
 //    숨 쉬는 틈에 중간 글만 처음부터 새로 쓰는 것을 알아채 앞 글을 먼저 모은다 (LivePreview·CallAudio.Merge). 상태 mergedLengths =
 //    폰 인식 조각별 글자 수 "12,18,24" (글은 없이 — 앞 조각이 빠졌는지 보는 진단용).
+//  - 1.45 (PC 요청 20261210-183535-server-656e — 찰스님: "주머니에 넣고 말하면 잡음이 섞이고, 꺼내면 잘 들린다"): 녹음에 폰 기본
+//    잡음 억제(NoiseSuppressor)·자동 음량(AutomaticGainControl)을 붙인다 (설정 창 '🔇 잡음 줄이기' — 둘 다(기본)·잡음 억제만·끔,
+//    1.38 은 이어폰의 다듬기와 겹칠까 봐 뺐었다). 상태 noiseFx·ns·agc(실제로 붙었는지)·fxAvail. CPU 깨우기(PARTIAL_WAKE_LOCK)는
+//    1.32 부터 통화 모드 동안 잡혀 있고 이제 30분마다 늘리며 상태 wakeLock 으로 보인다. 상태 routedMic = OS 가 실제로 녹음에 배정한
+//    장치(getRoutedDevice, "bluetooth:제품명"), micFallback = 이어폰으로 듣기로 했는데 폰 마이크로 떨어짐, micSwitches = 통화 중 바뀐 횟수.
+//    btDrops = 이 말(또는 마지막 말)에서 소리가 뚝 끊기거나(0) '딱' 튄 횟수 (CallAudio.DropMeter — 소리 모양으로 짐작한 진단),
+//    btGaps·btClicks 는 그 나눔, btDropsTotal 은 통화 전체.
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -78,6 +85,8 @@ import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.media.ToneGenerator;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
+import android.media.audiofx.NoiseSuppressor;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -116,6 +125,7 @@ public class CallService extends Service {
     static final long IDLE_END_MS = 30 * 60_000L;   // 이만큼 말이 없으면 끝 (배터리)
     static final long ECHO_MUTE_MS = 300;           // 읽기가 끝난 직후의 울림은 듣지 않는다
     static final long WAKE_MAX_MS = 4 * 3600_000L;
+    static final long WAKE_RENEW_MS = 30 * 60_000L; // 1.45: 이만큼마다 CPU 깨우기를 다시 4시간으로
     private static final int RATE = CallAudio.RATE, FRAME = CallAudio.FRAME;
 
     interface Listener {
@@ -145,6 +155,9 @@ public class CallService extends Service {
     private static volatile int countdownSec, vadPieces, phonePieces;  // 1.43: 보내기까지 남은 초·이어 붙인 조각 수(녹음·폰 인식)
     private static volatile String endBy = "";                         // 1.43: 마지막 말이 끝난 방법 (silence·word·button·max)
     private static volatile String mergedLengths = "";                 // 1.44: 폰 인식 조각별 글자 수 (진단용 — 글은 없이)
+    private static volatile boolean nsOn, agcOn, micFallback;          // 1.45: 잡음 억제·자동 음량이 실제로 붙었나, 폰 마이크로 떨어졌나
+    private static volatile String fxAvail = "", routedMic = "";       // 1.45: 폰이 가진 효과(ns,agc,aec), 실제 녹음 장치 (종류:제품명)
+    private static volatile int micSwitches, btDrops, btGaps, btClicks, btDropsTotal; // 1.45: 녹음 장치가 바뀐 횟수, 끊김 진단
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -197,6 +210,16 @@ public class CallService extends Service {
 
     static String finalReason() {
         return finalReason;
+    }
+
+    /** 1.45 잡음 줄이기: both(잡음 억제+자동 음량, 기본) · ns(잡음 억제만) · off (설정 창). */
+    static String noiseFx(Context c) {
+        return CallAudio.noiseFx(c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getString("noise_fx", CallAudio.NOISE_FX_DEFAULT));
+    }
+
+    static void setNoiseFx(Context c, String mode) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putString("noise_fx", CallAudio.noiseFx(mode)).apply();
+        changed();
     }
 
     /** 1.43 말 끝으로 볼 조용한 시간 (ms, 기본 3초 — 설정 창). */
@@ -377,6 +400,19 @@ public class CallService extends Service {
             o.put("countdownSec", on() && phase == CallAudio.HEARING ? countdownSec : 0);
             o.put("endBy", on() ? endBy : "");
             o.put("mergedLengths", on() ? mergedLengths : "");
+            o.put("noiseFx", noiseFx(c));                          // 1.45
+            o.put("ns", on() && nsOn);
+            o.put("agc", on() && agcOn);
+            o.put("fxAvail", on() ? fxAvail : "");
+            CallService r = running;
+            o.put("wakeLock", r != null && r.wake != null && r.wake.isHeld());
+            o.put("routedMic", on() ? routedMic : "");
+            o.put("micFallback", on() && micFallback);
+            o.put("micSwitches", on() ? micSwitches : 0);
+            o.put("btDrops", on() ? btDrops : 0);
+            o.put("btGaps", on() ? btGaps : 0);
+            o.put("btClicks", on() ? btClicks : 0);
+            o.put("btDropsTotal", on() ? btDropsTotal : 0);
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -430,7 +466,10 @@ public class CallService extends Service {
     private MediaPlayer player;                  // PC 목소리를 트는 중 (메인)
     private long edgeDownUntil;                  // PC 목소리가 안 되면 이때까지 폰 목소리로
     private AcousticEchoCanceler aec;            // 녹음 스레드만
-    private boolean effectsFor;                  // 에코 제거를 붙일 때 본 끼어들기 설정 (녹음 스레드만)
+    private String effectsFor = "";              // 붙인 효과 묶음 (CallAudio.effectsKey — 끼어들기·잡음 줄이기 설정, 녹음 스레드만)
+    private NoiseSuppressor ns;                  // 1.45: 녹음 스레드만
+    private AutomaticGainControl agc;
+    private volatile long wakeAt;                // 1.45: CPU 깨우기를 마지막으로 늘린 때 (메인이 쓰고 녹음 스레드가 본다)
     private volatile boolean micRest;            // 1.38: 끼어들 수 없는 말을 읽는 중 — 녹음을 쉰다
     private static volatile boolean micPaused;   // 1.38: 지금 녹음을 쉬는 중 (상태 칸)
     private boolean kicked;                      // 1.38: 이어폰 단추용 무음을 이번 통화 모드에서 냈는지
@@ -529,6 +568,16 @@ public class CallService extends Service {
         phonePieces = 0;
         endBy = "";
         mergedLengths = "";
+        nsOn = false;
+        agcOn = false;
+        micFallback = false;
+        fxAvail = "";
+        routedMic = "";
+        micSwitches = 0;
+        btDrops = 0;
+        btGaps = 0;
+        btClicks = 0;
+        btDropsTotal = 0;
         sendNowReq = false;
         sendWordId = -1;
         piecesFor = -1;
@@ -547,6 +596,7 @@ public class CallService extends Service {
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "urlapp:call");
             wake.setReferenceCounted(false);
             wake.acquire(WAKE_MAX_MS);
+            wakeAt = SystemClock.elapsedRealtime();
         }
         HotwordService.hold("callmode", true); // '하이 자비스'는 마이크를 놓는다
         requestFocus();
@@ -646,6 +696,8 @@ public class CallService extends Service {
         CallAudio.Barge gate = null; // 말로 끼어들기 (자비스가 말하는 동안)
         int gateGen = -1;
         boolean aecOn = aec != null;
+        CallAudio.DropMeter drops = new CallAudio.DropMeter(); // 1.45: 끊김 진단 (btDrops)
+        int gapBase = 0, clickBase = 0, dropsSeen = 0;          // 지금 말이 시작될 때의 수 · 마지막으로 알린 통화 전체 수
         long hearStart = 0, partialSent = 0;         // 1.39: 이 말이 시작된 때·중간 글자를 마지막으로 보낸 때
         boolean partialPref = partialOn(this);
         LivePreview.Pipe feed = null;                // 1.40: 지금 말을 폰 안 인식에 넣는 통로 (없으면 PC 중간 인식)
@@ -679,10 +731,12 @@ public class CallService extends Service {
                         hearStart = 0;
                     } else {
                         boolean want = CallAudio.wantEchoCanceler(bargeOn(this));
-                        if (want != effectsFor) {
-                            attachEffects(rec.getAudioSessionId(), want);
+                        String fx = noiseFx(this);
+                        if (!CallAudio.effectsKey(want, fx).equals(effectsFor)) {
+                            attachEffects(rec.getAudioSessionId(), want, fx);
                             aecOn = aec != null;
                         }
+                        drops.restart(); // 멈췄다 켠 사이의 0 은 끊김이 아니다
                         for (int k = 0; k < 3 && rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING; k++) {
                             if (k > 0) SystemClock.sleep(150); // 마이크가 잠깐 바쁠 수 있다 — 세 번까지
                             try {
@@ -724,6 +778,16 @@ public class CallService extends Service {
                 }
                 errors = 0;
                 long now = SystemClock.elapsedRealtime();
+                if (drops.offer(buf, n) > 0 || drops.total() != dropsSeen) { // 1.45: 끊김 진단 — 이 말(듣는 중이면)과 통화 전체
+                    dropsSeen = drops.total();
+                    btDropsTotal = dropsSeen;
+                    if (wasHearing || vad.hearing()) {
+                        btGaps = drops.gaps() - gapBase;
+                        btClicks = drops.clicks() - clickBase;
+                        btDrops = btGaps + btClicks;
+                    }
+                    MAIN.post(CallService::changed);
+                }
                 if (now - lastCheck >= 500) {
                     lastCheck = now;
                     if (CallAudio.phoneCall(am == null ? 0 : am.getMode())) {
@@ -734,16 +798,26 @@ public class CallService extends Service {
                     int type = d == null ? 0 : d.getType();
                     String label = CallAudio.micLabel(type, d == null ? "" : String.valueOf(d.getProductName()));
                     if (!label.equals(routed)) { // 실제로 녹음되는 마이크 (getRoutedDevice)
+                        if (routed != null) micSwitches++; // 1.45: 통화 중에 바뀜 (주머니 속에서 이어폰 길이 풀리는 등)
                         routed = label;
                         String kind = CallAudio.micKind(type);
+                        routedMic = CallAudio.routedMicId(type, d == null ? "" : String.valueOf(d.getProductName()));
                         MAIN.post(() -> setMic(label, kind));
                     }
+                    AudioDeviceInfo pd = preferred; // 1.45: 이어폰으로 듣기로 했는데 폰 마이크로 떨어졌나
+                    boolean fb = CallAudio.micFallback(CallAudio.micKind(pd == null ? 0 : pd.getType()), CallAudio.micKind(type));
+                    if (fb != micFallback) {
+                        micFallback = fb;
+                        MAIN.post(CallService::changed);
+                    }
                     boolean want = CallAudio.wantEchoCanceler(bargeOn(this));
-                    if (want != effectsFor) { // 통화 중에 끼어들기 설정을 바꿈 — 에코 제거를 붙이거나 뗀다
-                        attachEffects(rec.getAudioSessionId(), want);
+                    String fx = noiseFx(this);
+                    if (!CallAudio.effectsKey(want, fx).equals(effectsFor)) { // 통화 중에 끼어들기·잡음 줄이기 설정을 바꿈 — 효과를 다시 붙인다
+                        attachEffects(rec.getAudioSessionId(), want, fx);
                         aecOn = aec != null;
                         gate = null;
                     }
+                    if (wake != null && now - wakeAt >= WAKE_RENEW_MS) MAIN.post(this::renewWake); // 1.45: 4시간 한도 전에 늘린다
                     partialPref = partialOn(this);
                     int es = endSilenceMs(this);
                     if (es != vad.endMs()) vad.setEndMs(es); // 1.43: 통화 중에 설정을 바꿔도
@@ -771,6 +845,9 @@ public class CallService extends Service {
                             vad.begin(gate.pre(), gate.voicedSamples());
                             partialId++; // 1.39: 끼어든 말도 새 말 — 중간 글자를 처음부터
                             newPieces(partialId);
+                            gapBase = drops.gaps(); // 1.45: 이 말의 끊김을 처음부터 센다
+                            clickBase = drops.clicks();
+                            btDrops = btGaps = btClicks = 0;
                             hearStart = now;
                             partialSent = 0;
                             feed = endFeed(feed);
@@ -811,6 +888,9 @@ public class CallService extends Service {
                 if (h && !wasHearing) { // 1.39: 새 말 — 중간 글자 번호를 올린다 (앞 말의 늦은 답은 버려진다)
                     partialId++;
                     newPieces(partialId);
+                    gapBase = drops.gaps(); // 1.45: 이 말의 끊김을 여기서부터 센다
+                    clickBase = drops.clicks();
+                    btDrops = btGaps = btClicks = 0;
                     hearStart = now;
                     partialSent = 0;
                     feed = endFeed(feed);
@@ -894,7 +974,7 @@ public class CallService extends Service {
                 return null;
             }
             setPreferred(r, preferred);
-            attachEffects(r.getAudioSessionId(), CallAudio.wantEchoCanceler(bargeOn(this)));
+            attachEffects(r.getAudioSessionId(), CallAudio.wantEchoCanceler(bargeOn(this)), noiseFx(this));
             r.startRecording();
             LivePreview.ownChanged(); // 1.41: 우리 녹음이 켜짐 — 폰 인식 점검이 이 변화를 엔진 탓으로 보지 않게
             if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
@@ -910,13 +990,16 @@ public class CallService extends Service {
 
     /**
      * 에코 제거를 녹음에 붙인다 (1.36 — 말하는 동안 자기 목소리에 끊기지 않게, 없으면 끼어들기 문턱을 높인다).
-     * 1.38: 말로 끼어들기를 쓸 때만 붙이고, 소음 줄이기(NoiseSuppressor)는 붙이지 않는다 (이어폰의 통화 다듬기와 겹치면 뭉개진다).
+     * 1.38: 말로 끼어들기를 쓸 때만. 1.45: 설정 '🔇 잡음 줄이기'에 따라 폰 기본 잡음 억제(NoiseSuppressor)·자동 음량
+     * (AutomaticGainControl)도 — 폰에 없거나 켜지지 않으면 붙이지 않고 상태 ns·agc 가 false (녹음은 그대로).
      */
-    private void attachEffects(int session, boolean useAec) {
+    private void attachEffects(int session, boolean useAec, String noiseMode) {
         releaseEffects();
-        effectsFor = useAec;
+        effectsFor = CallAudio.effectsKey(useAec, noiseMode);
+        boolean aecAv = false, nsAv = false, agcAv = false;
         try {
-            if (useAec && AcousticEchoCanceler.isAvailable()) {
+            aecAv = AcousticEchoCanceler.isAvailable();
+            if (useAec && aecAv) {
                 aec = AcousticEchoCanceler.create(session);
                 if (aec != null && aec.setEnabled(true) != android.media.audiofx.AudioEffect.SUCCESS) {
                     aec.release();
@@ -926,7 +1009,39 @@ public class CallService extends Service {
         } catch (RuntimeException e) {
             aec = null;
         }
-        aecState = aec != null ? "on" : AcousticEchoCanceler.isAvailable() ? "off" : "none";
+        try {
+            nsAv = NoiseSuppressor.isAvailable();
+            if (CallAudio.wantNoiseSuppressor(noiseMode) && nsAv) {
+                ns = NoiseSuppressor.create(session);
+                if (ns != null && ns.setEnabled(true) != android.media.audiofx.AudioEffect.SUCCESS) {
+                    ns.release();
+                    ns = null;
+                }
+            }
+        } catch (RuntimeException e) {
+            ns = null;
+        }
+        try {
+            agcAv = AutomaticGainControl.isAvailable();
+            if (CallAudio.wantGainControl(noiseMode) && agcAv) {
+                agc = AutomaticGainControl.create(session);
+                if (agc != null && agc.setEnabled(true) != android.media.audiofx.AudioEffect.SUCCESS) {
+                    agc.release();
+                    agc = null;
+                }
+            }
+        } catch (RuntimeException e) {
+            agc = null;
+        }
+        aecState = aec != null ? "on" : aecAv ? "off" : "none";
+        nsOn = ns != null;
+        agcOn = agc != null;
+        StringBuilder av = new StringBuilder();
+        if (nsAv) av.append("ns");
+        if (agcAv) av.append(av.length() > 0 ? "," : "").append("agc");
+        if (aecAv) av.append(av.length() > 0 ? "," : "").append("aec");
+        fxAvail = av.toString();
+        MAIN.post(CallService::changed);
     }
 
     private void releaseEffects() {
@@ -935,7 +1050,34 @@ public class CallService extends Service {
         } catch (RuntimeException ignored) {
             // 이미 놓음
         }
+        try {
+            if (ns != null) ns.release();
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
+        try {
+            if (agc != null) agc.release();
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
         aec = null;
+        ns = null;
+        agc = null;
+        nsOn = false;
+        agcOn = false;
+    }
+
+    /** 1.45: 통화 모드가 4시간 넘게 이어져도 CPU 깨우기가 풀리지 않게 30분마다 늘린다 (메인 — 끝난 뒤에는 다시 잡지 않는다). */
+    private void renewWake() {
+        if (ended || wake == null || running != this) return;
+        long t = SystemClock.elapsedRealtime();
+        if (t - wakeAt < WAKE_RENEW_MS) return;
+        wakeAt = t;
+        try {
+            wake.acquire(WAKE_MAX_MS);
+        } catch (RuntimeException ignored) {
+            // 다음에 다시
+        }
     }
 
     private static void setPreferred(AudioRecord r, AudioDeviceInfo d) {

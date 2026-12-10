@@ -163,6 +163,24 @@ public class CarSettingsActivity extends Activity {
         ebInfo.setText("말을 멈춘 뒤 이만큼 조용하면 자비스에 보내요 (누를 때마다 1.5 → 2 → 3 → 4 → 5초). 그 사이 이어 말하면 한 문장으로 "
                 + "이어 붙여요. 기다리지 않으려면 말 끝에 \"보내\" 또는 \"전송\"이라고 하세요 (그 낱말은 빼고 보내요 — \"메일 보내\"처럼 "
                 + "할 일이면 그대로 기다려요).");
+        String fx = CallService.noiseFx(this); // 1.45
+        Button nb = button("🔇 잡음 줄이기: " + CallAudio.noiseFxText(fx), false);
+        nb.setOnClickListener(v -> {
+            CallService.setNoiseFx(this, CallAudio.nextNoiseFx(fx));
+            render();
+        });
+        TextView nbInfo = text(13, GRAY, false);
+        nbInfo.setPadding(0, dp(2), 0, dp(2));
+        nbInfo.setText("폰에 들어 있는 잡음 억제와 자동 음량을 녹음에 붙여요 — 주머니 속에서 옷 스치는 소리·웅웅거림이 섞일 때. "
+                + "누를 때마다 잡음 억제 + 자동 음량(기본) → 잡음 억제만 → 끔. 이어폰이 이미 소리를 다듬어서 말이 뭉개지거나 "
+                + "자비스가 말하는 중에 저절로 끊기면 '잡음 억제만'이나 '끔'으로 바꿔 보세요. 통화 중에 바꿔도 바로 적용돼요.");
+        if (CallService.on()) {
+            org.json.JSONObject cs = CallService.state(this);
+            TextView nbNow = text(13, GRAY, false);
+            nbNow.setPadding(0, 0, 0, dp(2));
+            nbNow.setText(CallAudio.fxStatusText(fx, cs.optBoolean("ns"), cs.optBoolean("agc"), cs.optString("fxAvail"),
+                    cs.optBoolean("micFallback"), cs.optInt("btDropsTotal")));
+        }
         boolean edge = CallService.edgeOn(this);
         Button vb = button(edge ? "🗣 통화 목소리: PC 무료 Edge 뉴럴 (선희)" : "🗣 통화 목소리: 폰 고음질 TTS (기본)", false);
         vb.setOnClickListener(v -> {

@@ -348,6 +348,10 @@ function check(label, cond, detail) {
     window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "hearing", endSilenceMs: 3000, mergedSegments: 2,
       countdownSec: 2, endBy: "word", mergedLengths: "11,5,6" });
     out.wait = got;
+    window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "hearing", noiseFx: "both", ns: true, agc: true,
+      fxAvail: "ns,agc,aec", wakeLock: true, routedMic: "bluetooth:Galaxy Buds4 Pro", micFallback: false, micSwitches: 1,
+      btDrops: 3, btGaps: 1, btClicks: 2, btDropsTotal: 7 });
+    out.noise = got;
     window.removeEventListener("urlappcallmode", h);
     return out;
   });
@@ -370,6 +374,13 @@ function check(label, cond, detail) {
     && ots.last.endSilenceMs === 0 && ots.last.mergedSegments === 0 && ots.last.countdownSec === 0 && ots.last.endBy === "", [ots.wait, ots.last]);
   check("통화 모드 상태의 mergedLengths (1.44 — 폰 인식 조각별 글자 수, 글은 없이), 없으면 빈 글",
     ots.wait && ots.wait.mergedLengths === "11,5,6" && ots.last.mergedLengths === "", [ots.wait, ots.last]);
+  check("통화 모드 상태의 noiseFx·ns·agc·fxAvail·wakeLock·routedMic·micFallback·micSwitches·btDrops·btGaps·btClicks·btDropsTotal (1.45 — 주머니 속 잡음), 없으면 빈 글·false·0",
+    ots.noise && ots.noise.noiseFx === "both" && ots.noise.ns === true && ots.noise.agc === true && ots.noise.fxAvail === "ns,agc,aec"
+    && ots.noise.wakeLock === true && ots.noise.routedMic === "bluetooth:Galaxy Buds4 Pro" && ots.noise.micFallback === false
+    && ots.noise.micSwitches === 1 && ots.noise.btDrops === 3 && ots.noise.btGaps === 1 && ots.noise.btClicks === 2
+    && ots.noise.btDropsTotal === 7 && ots.last.noiseFx === "" && ots.last.ns === false && ots.last.agc === false
+    && ots.last.wakeLock === false && ots.last.routedMic === "" && ots.last.btDrops === 0 && ots.last.btDropsTotal === 0,
+    [ots.noise, ots.last]);
 
   // 바로 보내기 (1.43): window.urlappCallSendNow — 듣는 중인 말을 3초 기다리지 않고
   const snd = await page.evaluate(() => {

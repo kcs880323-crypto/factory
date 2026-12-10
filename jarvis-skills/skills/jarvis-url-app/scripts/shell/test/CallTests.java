@@ -759,6 +759,112 @@ public class CallTests {
                     && CallAudio.RESET_GAP_MS == 1200, "");
         }
 
+        System.out.println("\n[주머니 속 잡음 1.45 — 잡음 억제·자동 음량 설정·끊김 진단·녹음 장치]");
+        {
+            check("잡음 줄이기 기본은 둘 다 (모르는 값도)", "both".equals(CallAudio.noiseFx(null)) && "both".equals(CallAudio.noiseFx("x"))
+                    && "both".equals(CallAudio.NOISE_FX_DEFAULT), CallAudio.noiseFx(null));
+            check("누를 때마다 둘 다 → 잡음 억제만 → 끔 → 둘 다", "ns".equals(CallAudio.nextNoiseFx("both"))
+                    && "off".equals(CallAudio.nextNoiseFx("ns")) && "both".equals(CallAudio.nextNoiseFx("off")), "");
+            check("둘 다: 잡음 억제·자동 음량 모두", CallAudio.wantNoiseSuppressor("both") && CallAudio.wantGainControl("both"), "");
+            check("잡음 억제만: 자동 음량은 안 붙임", CallAudio.wantNoiseSuppressor("ns") && !CallAudio.wantGainControl("ns"), "");
+            check("끔: 둘 다 안 붙임 (1.38 처럼)", !CallAudio.wantNoiseSuppressor("off") && !CallAudio.wantGainControl("off"), "");
+            check("효과 열쇠: 끼어들기·잡음 설정이 바뀌면 달라짐", !CallAudio.effectsKey(true, "both").equals(CallAudio.effectsKey(true, "ns"))
+                    && !CallAudio.effectsKey(true, "both").equals(CallAudio.effectsKey(false, "both"))
+                    && CallAudio.effectsKey(false, null).equals(CallAudio.effectsKey(false, "both")), CallAudio.effectsKey(true, "both"));
+            check("설정 이름", "잡음 억제 + 자동 음량".equals(CallAudio.noiseFxText("both")) && "잡음 억제만".equals(CallAudio.noiseFxText("ns"))
+                    && "끔".equals(CallAudio.noiseFxText("off")), "");
+        }
+        {
+            check("녹음 장치: 블루투스 이어폰 '종류:제품명'", "bluetooth:Galaxy Buds4 Pro".equals(CallAudio.routedMicId(CallAudio.TYPE_BLUETOOTH_SCO, " Galaxy Buds4 Pro ")),
+                    CallAudio.routedMicId(CallAudio.TYPE_BLUETOOTH_SCO, "Galaxy Buds4 Pro"));
+            check("녹음 장치: 폰 마이크는 이름 없이 phone, 이름 없는 이어폰은 종류만, 모르면 빈 글",
+                    "phone".equals(CallAudio.routedMicId(CallAudio.TYPE_BUILTIN_MIC, "SM-F981N"))
+                            && "bluetooth".equals(CallAudio.routedMicId(CallAudio.TYPE_BLUETOOTH_SCO, ""))
+                            && "".equals(CallAudio.routedMicId(0, null)), CallAudio.routedMicId(CallAudio.TYPE_BUILTIN_MIC, "SM-F981N"));
+            String longName = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하";
+            String id = CallAudio.routedMicId(CallAudio.TYPE_WIRED_HEADSET, longName + "\n");
+            check("녹음 장치 이름은 40자까지·줄바꿈 없음", id.startsWith("wired:") && id.length() == 46 && !id.contains("\n"), id);
+            check("이어폰으로 듣기로 했는데 폰 마이크면 폰 마이크로 떨어짐", CallAudio.micFallback("bluetooth", "phone")
+                    && CallAudio.micFallback("wired", "phone"), "");
+            check("이어폰 그대로·처음부터 폰 마이크·모름은 떨어짐 아님", !CallAudio.micFallback("bluetooth", "bluetooth")
+                    && !CallAudio.micFallback("phone", "phone") && !CallAudio.micFallback("", "phone")
+                    && !CallAudio.micFallback("bluetooth", ""), "");
+        }
+        {
+            // 끊김 진단 (DropMeter): 20ms 조각에 말소리(사인파 3000)를 넣고, 사이에 정확히 0 인 구간·'딱' 튐을 넣는다
+            Random rnd45 = new Random(45);
+            CallAudio.DropMeter m = new CallAudio.DropMeter();
+            int ev = 0;
+            for (int i = 0; i < 50; i++) ev += m.offer(frame(3000, i, rnd45), F);
+            check("말소리·작은 잡음만이면 끊김 0", ev == 0 && m.total() == 0, m.gaps() + "/" + m.clicks());
+            CallAudio.DropMeter hm = new CallAudio.DropMeter();
+            int hev = 0;
+            for (int k = 0; k < 100; k++) { // 큰 목소리 (배음 4kHz 까지 합 약 12000) + 'ㅅ' 같은 센 바람 소리 (잡음 4000)
+                short[] f = new short[F];
+                for (int i = 0; i < F; i++) {
+                    double t = (double) (k * F + i) / R, v = 0;
+                    for (int hn = 1; hn <= 18; hn++) v += 1300.0 / hn * Math.sin(2 * Math.PI * 220 * hn * t + hn);
+                    if (k % 5 == 0) v += rnd45.nextGaussian() * 4000 * Math.sin(Math.PI * i / F); // 바람 소리는 서서히 커졌다 작아진다
+                    f[i] = (short) Math.max(-32768, Math.min(32767, Math.round(v * 2.5)));
+                }
+                hev += hm.offer(f, F);
+            }
+            check("큰 목소리·센 바람 소리도 끊김 0 (평균 차이의 8배를 넘어야 튐)", hev == 0, hm.gaps() + "/" + hm.clicks());
+            short[] g = frame(3000, 50, rnd45);
+            for (int i = 100; i < 220; i++) g[i] = 0; // 7.5ms 패킷 하나가 0 으로
+            int e1 = m.offer(g, F);
+            check("말하는 중 7.5ms 가 정확히 0 으로 뚝 끊기면 gap 1", e1 == 1 && m.gaps() == 1 && m.clicks() == 0, e1 + " " + m.gaps() + "/" + m.clicks());
+            short[] c = frame(3000, 51, rnd45);
+            c[160] = 25000;
+            int e2 = m.offer(c, F);
+            check("한 샘플이 '딱' 튀면 click 1", e2 == 1 && m.clicks() == 1, m.clicks());
+            short[] c2 = frame(3000, 52, rnd45);
+            c2[50] = 25000;
+            c2[200] = -25000;
+            check("한 조각에 튐이 여러 번이어도 1번만", m.offer(c2, F) == 1 && m.clicks() == 2, m.clicks());
+            short[] gc = frame(3000, 53, rnd45);
+            for (int i = 100; i < 200; i++) gc[i] = 0;
+            gc[200] = 20000; // 끊겼다 다시 이어지는 곳의 튐은 gap 하나로만
+            check("끊김 뒤 튐은 gap 으로만 (같은 조각에서 click 을 또 세지 않음)", m.offer(gc, F) == 1 && m.gaps() == 2 && m.clicks() == 2,
+                    m.gaps() + "/" + m.clicks());
+            check("total = gap + click", m.total() == 4, m.total());
+        }
+        {
+            Random rnd7 = new Random(7);
+            CallAudio.DropMeter m = new CallAudio.DropMeter();
+            short[] z = new short[F];
+            for (int i = 0; i < 10; i++) m.offer(z, F);  // 녹음 처음의 0 (마이크가 켜지는 중)
+            m.offer(frame(3000, 0, rnd7), F);
+            check("녹음 처음의 0 은 끊김이 아님", m.total() == 0, m.total());
+            for (int i = 0; i < 10; i++) m.offer(z, F);  // 200ms 0 = 마이크를 쉰 것 (100ms 넘음)
+            m.offer(frame(3000, 1, rnd7), F);
+            check("100ms 넘게 0 이면 쉰 것 — 끊김 아님", m.total() == 0, m.total());
+            short[] fade = new short[F];
+            for (int i = 0; i < 100; i++) fade[i] = (short) (100 - i);   // 조용해지며 0 으로 (이어폰의 잡음 문 닫힘)
+            for (int i = 200; i < F; i++) fade[i] = (short) (i - 199);     // 다시 작게 열림
+            check("작은 소리 끝에서 0 이 되었다 작게 열리는 잡음 문은 끊김 아님", m.offer(fade, F) == 0, m.total());
+            short[] quiet = new short[F];
+            for (int i = 0; i < F; i++) quiet[i] = (short) (rnd7.nextGaussian() * 40);
+            quiet[100] = 300; // 조용한 방의 작은 튐 (9000 미만)
+            check("작은 튐은 click 아님", m.offer(quiet, F) == 0, m.total());
+            short[] g = frame(3000, 3, rnd7);
+            for (int i = 0; i < 60; i++) g[i] = 0;
+            m.restart(); // 녹음을 멈췄다 켬 — 앞뒤를 잇지 않는다
+            check("녹음을 멈췄다 켠 직후의 0 은 끊김 아님", m.offer(g, F) == 0, m.total());
+            check("끊김 기준: 3ms~100ms·앞뒤 소리 400 이상·튐 9000·평균의 8배",
+                    CallAudio.DropMeter.GAP_MIN == 48 && CallAudio.DropMeter.GAP_MAX == 1600 && CallAudio.DropMeter.GAP_EDGE == 400
+                            && CallAudio.DropMeter.CLICK_ABS == 9000 && CallAudio.DropMeter.CLICK_RATIO == 8, "");
+        }
+        {
+            check("설정 창 한 줄: 둘 다 붙음·끊김 2번", "이번 통화: 잡음 억제 켜짐 · 자동 음량 켜짐 · 소리 끊김 2번 (짐작)"
+                    .equals(CallAudio.fxStatusText("both", true, true, "ns,agc,aec", false, 2)), CallAudio.fxStatusText("both", true, true, "ns,agc,aec", false, 2));
+            check("설정 창 한 줄: 폰에 없으면 없다고·폰 마이크로 떨어지면 경고",
+                    "이번 통화: 이 폰엔 잡음 억제 없음 · 자동 음량 못 켬 · ⚠ 이어폰이 아니라 폰 마이크로 녹음 중"
+                            .equals(CallAudio.fxStatusText("both", false, false, "agc", true, 0)), CallAudio.fxStatusText("both", false, false, "agc", true, 0));
+            check("설정 창 한 줄: 끔·잡음 억제만", "이번 통화: 잡음 억제 끔".equals(CallAudio.fxStatusText("off", false, false, "ns,agc", false, 0))
+                    && "이번 통화: 잡음 억제 켜짐".equals(CallAudio.fxStatusText("ns", true, false, "ns,agc", false, 0)), "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }
