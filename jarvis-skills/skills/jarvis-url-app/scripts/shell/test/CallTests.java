@@ -683,6 +683,82 @@ public class CallTests {
                     && CallAudio.SEND_WORD_SILENCE_MS == 400 && CallAudio.COUNTDOWN_FROM_MS == 500 && CallAudio.PREVIEW_MAX_RESTARTS == 15, "");
         }
 
+        System.out.println("\n[앞말 지키기 1.44 — 17:35 실사용: 쉬어 가며 말한 세 조각 중 마지막만 감]");
+        {
+            // 엔진이 onResults·오류 없이 쉼 뒤 중간 글만 처음부터 새로 쓴다 (1.43 은 여기서 앞말을 잃었다)
+            CallAudio.Merge m = new CallAudio.Merge();
+            m.begin(0);
+            m.partial("지금 내가", 0, 100);
+            m.partial("지금 내가 방금 자릿수 단계", 0, 600);
+            String late = m.partial("지금 내가 방금 자릿수 단계", 1, 1550);   // 쉼 뒤 엔진의 늦은 같은 글
+            String s2 = m.partial("얘기한", 1, 1700);                         // 엔진이 새로 쓰기 시작
+            check("쉼 뒤 엔진이 늦게 준 같은 글은 그대로", "지금 내가 방금 자릿수 단계".equals(late), late);
+            check("쉼 뒤 중간 글이 새로 시작하면 앞 글을 모아 이어 보인다", "지금 내가 방금 자릿수 단계 얘기한".equals(s2), s2);
+            String s3 = m.partial("애기한 거를", 1, 1900);                    // 새 조각 안의 고침 (앞 글자가 바뀌어도)
+            check("모은 뒤 같은 조각 안의 고침은 앞 글을 또 모으지 않는다", "지금 내가 방금 자릿수 단계 애기한 거를".equals(s3), s3);
+            String s4 = m.partial("한번 봐주다가", 2, 4000);
+            check("두 번째 쉼 뒤에도", "지금 내가 방금 자릿수 단계 애기한 거를 한번 봐주다가".equals(s4), s4);
+            check("조각 수 3·조각별 글자 수 (글 없이)", m.pieces() == 3 && "11,5,6".equals(m.lengths()), m.pieces() + " " + m.lengths());
+            String fin = m.finish("한번 봐주다가");
+            check("말이 끝나면 엔진의 마지막 글이 마지막 조각뿐이어도 세 조각 모두 보낸다",
+                    "지금 내가 방금 자릿수 단계 애기한 거를 한번 봐주다가".equals(fin), fin);
+            check("끝난 뒤 조각 수·글자 수", m.pieces() == 3 && "11,5,6".equals(m.lengths()), m.lengths());
+        }
+        {
+            CallAudio.Merge m = new CallAudio.Merge();
+            m.begin(0);
+            m.partial("지금 내가 방금", 0, 100);
+            m.partial("얘기한 거를", 1, 1500);
+            String fin = m.finish("지금 내가 방금 얘기한 거를 봐 줘");
+            check("엔진의 마지막 글이 그 세션 전체면 겹치지 않게 그것만", "지금 내가 방금 얘기한 거를 봐 줘".equals(fin), fin);
+        }
+        {
+            CallAudio.Merge m = new CallAudio.Merge();
+            m.begin(0);
+            m.partial("지난", 0, 100);
+            String r = m.partial("지금 내가", 0, 300);
+            check("쉼 없이 말하는 중의 고침 (앞 글자가 바뀌어도) 은 그대로 바꾼다", "지금 내가".equals(r) && m.pieces() == 1, r);
+            String c = m.partial("지금 내가 방금 말한", 1, 1500);
+            check("쉼 뒤에도 앞 글을 이어 쓰면 그대로", "지금 내가 방금 말한".equals(c) && m.pieces() == 1, c);
+            String g = m.partial("이거 봐", 1, 3200); // 같은 쉼 수지만 중간 글이 1.2초 넘게 안 오다가 옴
+            check("중간 글이 1.2초 넘게 안 오다 새로 시작해도 앞 글을 모은다", "지금 내가 방금 말한 이거 봐".equals(g), g);
+        }
+        {
+            CallAudio.Merge m = new CallAudio.Merge();
+            m.begin(0);
+            m.partial("오늘 회의", 0, 100);
+            m.sessionEnd("");                       // 엔진이 빈 onResults 로 끝냄 (1.43 은 이때 중간 글을 버렸다)
+            String a = m.partial("몇 시야", 0, 1600); // 다시 켠 엔진의 새 세션
+            check("빈 onResults 로 세션이 끝나도 마지막 중간 글을 모은다", "오늘 회의 몇 시야".equals(a), a);
+            String fin = m.finish("몇 시야");
+            check("다시 켠 세션의 마지막 글과 합쳐 보낸다", "오늘 회의 몇 시야".equals(fin) && m.pieces() == 2, fin);
+            CallAudio.Merge e = new CallAudio.Merge();
+            e.begin(0);
+            e.partial("네 알겠어요", 0, 100);
+            check("오류로 끝나 마지막 글이 없어도 마지막 중간 글", "네 알겠어요".equals(e.finish("")), "");
+            CallAudio.Merge z = new CallAudio.Merge();
+            z.begin(5);
+            check("아무 글도 없으면 빈 글·조각 0", "".equals(z.finish("")) && z.pieces() == 0 && "".equals(z.lengths()), "");
+        }
+        {
+            check("새로 시작 판정: 쉼 없으면 아님", !CallAudio.partialReset("지금 내가", "얘기한", false), "");
+            check("새로 시작 판정: 앞 글자 2개가 다르면", CallAudio.partialReset("지금 내가", "얘기한", true), "");
+            check("새로 시작 판정: 앞 글을 이어 쓰면 아님", !CallAudio.partialReset("지금 내가", "지금 내가 방금", true), "");
+            check("새로 시작 판정: 같은 말로 시작해도 크게 짧아지면 (앞 글의 60% 미만)", CallAudio.partialReset("지금 내가 방금 자릿수 단계", "지금", true), "");
+            check("새로 시작 판정: 앞 글이 1글자면 아님·빈 글은 아님", !CallAudio.partialReset("네", "알겠어요", true)
+                    && !CallAudio.partialReset("지금 내가", "", true), "");
+            check("이어 붙이기: 다음 글이 앞 글 전체로 시작하면 다음 글만 (띄어쓰기 무시)",
+                    "오늘 회의 몇 시야".equals(CallAudio.joinText("오늘회의", "오늘 회의 몇 시야")), CallAudio.joinText("오늘회의", "오늘 회의 몇 시야"));
+            check("이어 붙이기: 앞 글이 다음 글로 끝나면 앞 글만", "오늘 회의 몇 시야".equals(CallAudio.joinText("오늘 회의 몇 시야", "몇 시야")), "");
+            check("세션 글: 마지막 글이 모은 글 거의 전체(80%)로 시작하면 마지막 글만, 아니면 이어 붙임",
+                    "지금 내가 방금 얘기한".equals(CallAudio.joinSession("지금 내가 방금", "지금 내가 방금 얘기한"))
+                            && "지금 내가 얘기한".equals(CallAudio.joinSession("지금 내가", "얘기한"))
+                            && "지금".equals(CallAudio.joinSession("지금", "")), CallAudio.joinSession("지금 내가", "얘기한"));
+            check("글자만 비교 (띄어쓰기·문장부호 뺌)", "지금내가1".equals(CallAudio.normText(" 지금, 내가 1! ")) && CallAudio.commonPrefix("지금내가", "지금은") == 2, "");
+            check("쉼 기준 0.4초·쉼 뒤 2.5초 동안 보기·중간 글 1.2초 틈", CallAudio.RESET_PAUSE_FRAMES == 20 && CallAudio.RESET_WINDOW_MS == 2500
+                    && CallAudio.RESET_GAP_MS == 1200, "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

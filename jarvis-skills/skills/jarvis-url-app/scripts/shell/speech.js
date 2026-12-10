@@ -35,6 +35,8 @@
 //       남은 초 3·2·1 (아니면 0). endBy — 마지막 말이 끝난 방법 silence(조용해서)·word(말 끝 '보내'·'전송')·button(보내기)·max(30초).
 //       window.urlappCallSendNow() → {ok, sent, call, phase} (바로 돌려줌): 듣는 중인 말을 기다리지 않고 바로 보낸다
 //       (듣는 중이 아니면 sent=false). 말 끝 '보내'·'전송'(앞 낱말이 보낼 것·받을 사람·이어진 일이면 제외)도 그 낱말을 떼고 바로 보낸다.
+// 1.44: mergedLengths — 폰 인식 조각별 글자 수 "12,18,24" (글은 없이, 폰 인식을 안 쓴 말이면 ""). 쉼 뒤 엔진이 중간 글을 새로 써도
+//       partial·보내는 글은 늘 앞 조각 + 지금 조각.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -305,7 +307,7 @@
       partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || ""),
       sttGarbled: Number(ev.sttGarbled) || 0, finalSrc: String(ev.finalSrc || ""), finalReason: String(ev.finalReason || ""),
       endSilenceMs: Number(ev.endSilenceMs) || 0, mergedSegments: Number(ev.mergedSegments) || 0,
-      countdownSec: Number(ev.countdownSec) || 0, endBy: String(ev.endBy || "") };
+      countdownSec: Number(ev.countdownSec) || 0, endBy: String(ev.endBy || ""), mergedLengths: String(ev.mergedLengths || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);

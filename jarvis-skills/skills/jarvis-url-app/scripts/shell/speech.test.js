@@ -346,7 +346,7 @@ function check(label, cond, detail) {
       finalReason: "phone_primary" });
     out.phone = got;
     window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "hearing", endSilenceMs: 3000, mergedSegments: 2,
-      countdownSec: 2, endBy: "word" });
+      countdownSec: 2, endBy: "word", mergedLengths: "11,5,6" });
     out.wait = got;
     window.removeEventListener("urlappcallmode", h);
     return out;
@@ -368,6 +368,8 @@ function check(label, cond, detail) {
   check("통화 모드 상태의 endSilenceMs·mergedSegments·countdownSec·endBy (1.43 — 말끝 3초 기다리기), 없으면 0·빈 글",
     ots.wait && ots.wait.endSilenceMs === 3000 && ots.wait.mergedSegments === 2 && ots.wait.countdownSec === 2 && ots.wait.endBy === "word"
     && ots.last.endSilenceMs === 0 && ots.last.mergedSegments === 0 && ots.last.countdownSec === 0 && ots.last.endBy === "", [ots.wait, ots.last]);
+  check("통화 모드 상태의 mergedLengths (1.44 — 폰 인식 조각별 글자 수, 글은 없이), 없으면 빈 글",
+    ots.wait && ots.wait.mergedLengths === "11,5,6" && ots.last.mergedLengths === "", [ots.wait, ots.last]);
 
   // 바로 보내기 (1.43): window.urlappCallSendNow — 듣는 중인 말을 3초 기다리지 않고
   const snd = await page.evaluate(() => {

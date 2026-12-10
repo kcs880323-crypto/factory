@@ -3056,7 +3056,8 @@ def cmd_build(args):
             "안 되면 1.3초마다 POST /api/stt/partial → 상태의 partial(urlappcallmode)·partialSrc — 설정 창에서 방식 고르기·끄기. "
             "말이 끝나면 폰 인식 글이 3글자 이상이면 그대로 자비스에(아니면 POST /api/stt 에 phone_text 와 함께 — low_confidence·garbled 면 폰 글, 없으면 다시 묻기), "
             "최종 인식 글이 깨졌으면(�) 자비스에 보내지 않고 다시 묻는다. 말 끝은 3초 조용할 때(설정 창 1.5~5초) — 그 사이 이어 말하면 한 말로 "
-            "이어 붙이고(폰 인식 엔진도 같은 말 안에서 다시 켜 조각 글을 잇는다), 말 끝 '보내'·'전송'이나 사이트의 window.urlappCallSendNow() 면 바로 보낸다)")
+            "이어 붙이고(폰 인식 엔진도 같은 말 안에서 다시 켜 조각 글을 잇고, 쉼 뒤 엔진이 중간 글을 새로 써도 앞 글을 먼저 모은다), "
+            "말 끝 '보내'·'전송'이나 사이트의 window.urlappCallSendNow() 면 바로 보낸다)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3931,6 +3932,7 @@ def cmd_selftest(args):
                   and b"sttGarbled" in dexc and b"phone_primary" in dexc and b"phone_text" in dexc and "finalReason" in speechc
                   and b"end_silence_ms" in dexc and b"countdownSec" in dexc and b"mergedSegments" in dexc and b"callSendNow" in dexc
                   and b"Lapp/jarvis/urlapp/LivePreview$Chan;" in dexc and "urlappCallSendNow" in speechc and "countdownSec" in speechc
+                  and b"Lapp/jarvis/urlapp/CallAudio$Merge;" in dexc and b"mergedLengths" in dexc and "mergedLengths" in speechc
                   and "urlappCallMode" in speechc and "urlappStopSpeak" in speechc,
                   (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
             check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",

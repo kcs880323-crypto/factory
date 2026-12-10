@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
@@ -815,11 +816,17 @@ final class CallAudio {
         return remain <= 0 ? 0 : (remain + 999) / 1000;
     }
 
-    /** 앞 조각 글에 다음 조각 글을 이어 붙인다 (공백 하나). 엔진을 다시 켤 때 겹친 앞머리 낱말(3개까지)은 한 번만. */
+    /**
+     * 앞 조각 글에 다음 조각 글을 이어 붙인다 (공백 하나). 엔진을 다시 켤 때 겹친 앞머리 낱말(3개까지)은 한 번만.
+     * 1.44: 다음 글이 앞 글 전체로 시작하면(엔진이 앞말까지 다시 준 경우) 다음 글만, 앞 글이 다음 글로 끝나면 앞 글만 (띄어쓰기·문장부호 무시).
+     */
     static String joinText(String a, String b) {
         String x = a == null ? "" : a.trim(), y = b == null ? "" : b.trim();
         if (x.isEmpty()) return y;
         if (y.isEmpty()) return x;
+        String nx = normText(x), ny = normText(y);
+        if (!nx.isEmpty() && ny.startsWith(nx)) return y;
+        if (!ny.isEmpty() && nx.endsWith(ny)) return x;
         String[] xs = x.split("\\s+"), ys = y.split("\\s+");
         for (int k = Math.min(3, Math.min(xs.length, ys.length)); k >= 1; k--) {
             boolean same = true;
@@ -850,6 +857,139 @@ final class CallAudio {
             }
         }
         return Math.max(0, n - RESUME_FALLBACK_FRAMES);
+    }
+
+    // ---------- 1.44 앞말 지키기 (1.43 실사용 17:35: 세 조각을 쉬어 가며 말했는데 마지막 조각만 감 — mergedSegments=3) ----------
+    // 이 폰의 인식 엔진은 숨 쉬는 틈에 onResults·오류 없이 중간 글만 처음부터 새로 쓴다 (앞말이 사라진 중간 글). 1.43 은 onResults·오류 때만
+    // 조각을 모아서 그 앞말을 잃었다. 이제 쉼 뒤에 중간 글이 앞 글을 잇지 않고 새로 시작하면 앞 글을 먼저 모은다 (Merge).
+
+    static final int RESET_PAUSE_FRAMES = 20;    // 0.4초 넘게 조용했다 다시 말하면 '쉼'으로 센다 (폰 인식 통로가 센다)
+    static final long RESET_WINDOW_MS = 2500;    // 쉼 뒤 이 동안 오는 중간 글은 '새로 시작했나'를 본다 (엔진의 늦은 고침 글이 먼저 와도)
+    static final long RESET_GAP_MS = 1200;       // 중간 글이 이만큼 안 오다가 오면 그것도 쉼으로 본다
+
+    /** 비교용: 글자·숫자만 (띄어쓰기·문장부호 뺌). */
+    static String normText(String t) {
+        if (t == null) return "";
+        StringBuilder b = new StringBuilder(t.length());
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (Character.isLetterOrDigit(c)) b.append(c);
+        }
+        return b.toString();
+    }
+
+    static int commonPrefix(String a, String b) {
+        int n = Math.min(a.length(), b.length()), i = 0;
+        while (i < n && a.charAt(i) == b.charAt(i)) i++;
+        return i;
+    }
+
+    /**
+     * 쉼(paused) 뒤에 온 중간 글(next)이 앞 중간 글(prev)을 잇지 않고 새로 시작했나 — 앞 글자 2개가 다르거나 앞 글의 60% 보다 짧아졌으면.
+     * 쉼이 없으면(말하는 중 엔진의 고침 글) 늘 false. 앞 글이 2글자 미만이면 false.
+     */
+    static boolean partialReset(String prev, String next, boolean paused) {
+        if (!paused) return false;
+        String p = normText(prev), n = normText(next);
+        if (p.length() < 2 || n.isEmpty()) return false;
+        return commonPrefix(p, n) < 2 || n.length() * 10 < p.length() * 6;
+    }
+
+    /** 엔진 한 번(세션) 안에서 모은 앞 조각(sess) + 그 세션의 마지막 글(fin): 마지막 글이 앞 조각 전체로 시작하면 마지막 글만 (엔진이 전체를 준 경우). */
+    static String joinSession(String sess, String fin) {
+        String s = sess == null ? "" : sess.trim(), f = fin == null ? "" : fin.trim();
+        if (f.isEmpty()) return s;
+        if (s.isEmpty()) return f;
+        String ns = normText(s), nf = normText(f);
+        if (nf.length() >= ns.length() && commonPrefix(ns, nf) * 10 >= ns.length() * 8) return f;
+        return joinText(s, f);
+    }
+
+    /**
+     * 말 하나의 폰 인식 글 모으기 (LivePreview 가 메인 스레드에서 쓴다 — 안드로이드 없이 시험할 수 있게 여기 둔다).
+     *  - merged: 끝난 엔진 세션들의 글, sess: 지금 세션에서 쉼 뒤 새로 시작해 모아 둔 앞 글, part: 지금 중간 글.
+     *  - 화면·자비스로 보낼 글은 늘 merged + sess + part 를 이은 것 (앞말이 사라지지 않게).
+     */
+    static final class Merge {
+        private String merged = "", sess = "", part = "";
+        private final ArrayList<Integer> lens = new ArrayList<>();
+        private int segs, lastPauses;
+        private long window, lastAt;
+
+        /** 새 말 (pauses = 지금 통로의 쉼 수). */
+        void begin(int pauses) {
+            merged = "";
+            sess = "";
+            part = "";
+            lens.clear();
+            segs = 0;
+            lastPauses = pauses;
+            window = 0;
+            lastAt = 0;
+        }
+
+        /** 중간 글 t (pauses = 통로가 센 쉼 수, now = ms). 보일 글을 돌려준다. */
+        String partial(String t, int pauses, long now) {
+            if (pauses != lastPauses) {
+                lastPauses = pauses;
+                window = now + RESET_WINDOW_MS;
+            }
+            boolean paused = now < window || (lastAt > 0 && now - lastAt >= RESET_GAP_MS);
+            lastAt = now;
+            String x = t == null ? "" : t.trim();
+            if (x.isEmpty()) return display();
+            if (partialReset(part, x, paused)) { // 엔진이 앞말을 버리고 새로 쓰기 시작 — 앞 글을 모은다
+                sess = joinText(sess, part);
+                lens.add(letters(part));
+                segs++;
+                window = 0;
+            }
+            part = x;
+            return display();
+        }
+
+        /** 엔진 세션이 끝났는데 말은 이어진다 (onResults·오류 — 엔진을 다시 켠다). t = 그 세션의 마지막 글 (비면 마지막 중간 글). */
+        void sessionEnd(String t) {
+            merged = joinText(merged, sessionText(t));
+            sess = "";
+            part = "";
+        }
+
+        /** 말이 끝났다: 자비스로 보낼 글 전체. t = 마지막 세션의 마지막 글 (비면 마지막 중간 글). */
+        String finish(String t) {
+            merged = joinText(merged, sessionText(t));
+            sess = "";
+            part = "";
+            return merged;
+        }
+
+        private String sessionText(String t) {
+            String fin = t == null || t.trim().isEmpty() ? part : t.trim();
+            String all = joinSession(sess, fin);
+            int add = letters(all) - letters(sess);
+            if (!fin.isEmpty() && add > 0) {
+                lens.add(add);
+                segs++;
+            }
+            return all;
+        }
+
+        String display() {
+            return joinText(merged, joinText(sess, part));
+        }
+
+        /** 조각 수 (모은 것 + 지금 중간 글). */
+        int pieces() {
+            return segs + (part.isEmpty() ? 0 : 1);
+        }
+
+        /** 조각별 글자 수 "12,18,24" (글은 없이 — 진단용). */
+        String lengths() {
+            StringBuilder b = new StringBuilder();
+            for (int n : lens) b.append(b.length() == 0 ? "" : ",").append(n);
+            if (!part.isEmpty()) b.append(b.length() == 0 ? "" : ",").append(letters(part));
+            return b.toString();
+        }
     }
 
     private static final String[] SEND_OBJECTS = {"메일", "이메일", "문자", "메시지", "메세지", "카톡", "카카오", "톡", "답장", "답",

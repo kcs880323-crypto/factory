@@ -48,6 +48,9 @@ package app.jarvis.urlapp;
 //    조각 글을 이어 붙인다 (LivePreview). 말 뒤 0.5초 넘게 조용하면 상태 countdownSec 3·2·1. 바로 보내기: 말 끝 '보내'·'전송'
 //    (앞 낱말이 '메일'·'철수한테'·'정리해서' 처럼 업무 지시면 제외 — CallAudio.sendTail) 뒤 0.4초 조용하면 그 낱말을 떼고 바로,
 //    또는 사이트의 window.urlappCallSendNow(). 상태 endBy = silence·word·button·max.
+//  - 1.44 (PC 요청 20261210-174234-server-68c0 — 1.43 실사용 17:35: 쉬어 가며 말한 세 조각 중 마지막 조각만 자비스에 감): 폰 엔진이
+//    숨 쉬는 틈에 중간 글만 처음부터 새로 쓰는 것을 알아채 앞 글을 먼저 모은다 (LivePreview·CallAudio.Merge). 상태 mergedLengths =
+//    폰 인식 조각별 글자 수 "12,18,24" (글은 없이 — 앞 조각이 빠졌는지 보는 진단용).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -141,6 +144,7 @@ public class CallService extends Service {
     private static volatile String finalSrc = "", finalReason = "";   // 1.42: 마지막 말을 자비스에 보낸 글의 출처(phone·server)·이유
     private static volatile int countdownSec, vadPieces, phonePieces;  // 1.43: 보내기까지 남은 초·이어 붙인 조각 수(녹음·폰 인식)
     private static volatile String endBy = "";                         // 1.43: 마지막 말이 끝난 방법 (silence·word·button·max)
+    private static volatile String mergedLengths = "";                 // 1.44: 폰 인식 조각별 글자 수 (진단용 — 글은 없이)
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -372,6 +376,7 @@ public class CallService extends Service {
             o.put("mergedSegments", on() ? Math.max(vadPieces, phonePieces) : 0);
             o.put("countdownSec", on() && phase == CallAudio.HEARING ? countdownSec : 0);
             o.put("endBy", on() ? endBy : "");
+            o.put("mergedLengths", on() ? mergedLengths : "");
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -523,6 +528,7 @@ public class CallService extends Service {
         vadPieces = 0;
         phonePieces = 0;
         endBy = "";
+        mergedLengths = "";
         sendNowReq = false;
         sendWordId = -1;
         piecesFor = -1;
@@ -1667,8 +1673,11 @@ public class CallService extends Service {
         previewNote = "";
         preview = new LivePreview(this, new LivePreview.Sink() {
             @Override
-            public void text(int id, String text, int pieces) {
-                if (id == piecesFor && pieces > phonePieces) phonePieces = pieces;
+            public void text(int id, String text, int pieces, String lengths) {
+                if (id == piecesFor) {
+                    if (pieces > phonePieces) phonePieces = pieces;
+                    mergedLengths = lengths == null ? "" : lengths;
+                }
                 phoneFor = id;
                 if (id >= phoneTextId) {
                     phoneTextId = id;
@@ -1678,9 +1687,10 @@ public class CallService extends Service {
             }
 
             @Override
-            public void done(int id, String text, int pieces) {
-                if (id == piecesFor && pieces > phonePieces) {
-                    phonePieces = pieces;
+            public void done(int id, String text, int pieces, String lengths) {
+                if (id == piecesFor) {
+                    if (pieces > phonePieces) phonePieces = pieces;
+                    mergedLengths = lengths == null ? "" : lengths;
                     changed();
                 }
                 if (text != null && !text.isEmpty() && id >= phoneTextId) {
@@ -1753,6 +1763,7 @@ public class CallService extends Service {
         piecesFor = id;
         vadPieces = 1;
         phonePieces = 0;
+        mergedLengths = "";
         sendNowReq = false;
         sendWordId = -1;
     }
