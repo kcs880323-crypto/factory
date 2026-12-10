@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 44,
- "version_name": "1.44",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v44.bin",
- "sha256": "61f8338359c4082dc86314960a6eb7098869f99a7deda4fdebf0442f82aa95b3",
+ "version_code": 45,
+ "version_name": "1.45",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v45.bin",
+ "sha256": "069035e72c4bd7a6efb5d834b07e21c0236252686f358739e40630caab38cd78",
  "size": 2382925,
- "notes": "이어폰 통화 모드: 잠깐 쉬었다 이어 말할 때 앞말이 사라지던 문제 고침",
- "published_at": "2026-12-10 08:53",
+ "notes": "통화 모드 개선 (잡음 줄이기 설정·진단)",
+ "published_at": "2026-12-10 09:49",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "780e21572603f02b673efdea99683f0dca4dbb8f7d17207f0895255690ada5af"
+ "apk_sha256": "7987fba054e9d8ceca93920a5354cae724136807b6000c35fb9d7ea2333ec496"
 }
