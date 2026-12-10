@@ -584,6 +584,105 @@ public class CallTests {
             check("폰 마지막 글 기다림 0.7초·최소 3글자", CallAudio.PHONE_FINAL_WAIT_MS == 700 && CallAudio.PHONE_PRIMARY_MIN == 3, "");
         }
 
+        System.out.println("\n[말끝 3초 기다리기·조각 합치기·바로 보내기 1.43]");
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R, 3000, CallAudio.Vad.CALL_MAX_MS);
+            int[] idx = {0};
+            int[] outs = {0};
+            feed(v, 0, 600, idx, rnd, null, outs);
+            feed(v, 3000, 1500, idx, rnd, null, outs);          // "동해물과 백두산이"
+            byte[] mid = feed(v, 0, 1200, idx, rnd, null, outs); // 1.2초 숨
+            check("3초 기준: 1.2초 쉬어도 말이 끝나지 않는다 (예전 0.9초면 끊김)", mid == null && v.hearing() && outs[0] == 0, outs[0]);
+            check("쉬는 동안 조용한 시간 1.2초 안팎", v.silentMs() >= 1100 && v.silentMs() <= 1300, v.silentMs());
+            feed(v, 3000, 1500, idx, rnd, null, outs);          // "마르고 닳도록"
+            check("이어 말하면 조각 2개로 센다", v.pieces() == 2 && v.silentMs() == 0, v.pieces());
+            byte[] wait = feed(v, 0, 2800, idx, rnd, null, outs);
+            check("2.8초 조용해도 아직", wait == null && v.hearing(), v.silentMs());
+            byte[] utt = feed(v, 0, 400, idx, rnd, null, outs);
+            check("3초 조용하면 한 말로 끝 (두 조각이 한 녹음에)", utt != null && outs[0] == 1 && !v.hearing(), outs[0]);
+            double sec = utt == null ? 0 : utt.length / 2.0 / R;
+            check("길이 = 앞 0.3 + 1.5 + 1.2 + 1.5 + 뒤 0.3초 안팎", sec >= 4.5 && sec <= 5.0, sec);
+            check("끝난 뒤에도 마지막 말의 조각 수는 남고, 조용해서 끝남", v.pieces() == 2 && !v.endedByMax(), v.pieces());
+        }
+        {
+            CallAudio.Vad v = new CallAudio.Vad(R, 3000, CallAudio.Vad.CALL_MAX_MS);
+            int[] idx = {0};
+            int[] outs = {0};
+            feed(v, 0, 400, idx, rnd, null, outs);
+            feed(v, 3000, 1000, idx, rnd, null, outs);
+            feed(v, 0, 600, idx, rnd, null, outs);
+            check("말 중 0.6초 숨은 조각으로 세지 않는다", v.pieces() == 1, v.pieces());
+            byte[] now = v.finish();
+            check("바로 보내기(finish): 기다리지 않고 지금까지의 말", now != null && !v.hearing() && outs[0] == 0, now == null ? 0 : now.length);
+            check("듣는 중이 아니면 finish 는 null", v.finish() == null, "");
+            feed(v, 0, 400, idx, rnd, null, outs);
+            feed(v, 3000, 100, idx, rnd, null, outs);
+            check("너무 짧은 소리를 바로 보내면 null (보낼 말 없음)", v.finish() == null && !v.hearing(), "");
+            check("기본 생성자는 예전 값 (0.9초·15초)", new CallAudio.Vad(R).endMs() == 900, "");
+            CallAudio.Vad w = new CallAudio.Vad(R, 3000, CallAudio.Vad.CALL_MAX_MS);
+            w.setEndMs(1500);
+            check("통화 중 설정 바꾸기", w.endMs() == 1500, w.endMs());
+            int[] i2 = {0};
+            int[] o2 = {0};
+            feed(w, 0, 400, i2, rnd, null, o2);
+            byte[] longU = feed(w, 3000, 31_000, i2, rnd, null, o2);
+            check("한 말은 30초까지 (넘으면 끊고 max)", longU != null && w.endedByMax(), o2[0]);
+        }
+        {
+            check("남은 초: 0.4초 조용 → 0 (낱말 사이 숨)", CallAudio.countdownSec(400, 3000) == 0, "");
+            check("남은 초: 0.5초 → 3, 1초 → 2, 2.2초 → 1, 3초 → 0", CallAudio.countdownSec(500, 3000) == 3
+                    && CallAudio.countdownSec(1000, 3000) == 2 && CallAudio.countdownSec(2200, 3000) == 1
+                    && CallAudio.countdownSec(3000, 3000) == 0, "");
+            check("1.5초 설정이면 0.6초 → 1", CallAudio.countdownSec(600, 1500) == 1, CallAudio.countdownSec(600, 1500));
+            check("설정값 범위·기본", CallAudio.clampEndSilence(0) == 3000 && CallAudio.clampEndSilence(200) == 1000
+                    && CallAudio.clampEndSilence(20_000) == 8000 && CallAudio.clampEndSilence(2000) == 2000, "");
+            check("설정 단추 1.5 → 2 → 3 → 4 → 5 → 1.5", CallAudio.nextEndSilence(1500) == 2000 && CallAudio.nextEndSilence(3000) == 4000
+                    && CallAudio.nextEndSilence(5000) == 1500 && CallAudio.nextEndSilence(2500) == 3000, "");
+            check("설정 창 글 1.5 / 3", "1.5".equals(CallAudio.secText(1500)) && "3".equals(CallAudio.secText(3000)), "");
+        }
+        {
+            check("조각 이어 붙이기", "동해물과 백두산이 마르고 닳도록".equals(CallAudio.joinText("동해물과 백두산이", "마르고 닳도록")),
+                    CallAudio.joinText("동해물과 백두산이", "마르고 닳도록"));
+            check("다시 켤 때 겹친 낱말은 한 번만", "동해물과 백두산이 마르고 닳도록".equals(CallAudio.joinText("동해물과 백두산이", "백두산이 마르고 닳도록")),
+                    CallAudio.joinText("동해물과 백두산이", "백두산이 마르고 닳도록"));
+            check("빈 조각·null", "가나".equals(CallAudio.joinText("", " 가나 ")) && "가나".equals(CallAudio.joinText("가나", null))
+                    && "".equals(CallAudio.joinText(null, "")), "");
+        }
+        {
+            boolean[] a = new boolean[100]; // 앞 1초 말, 1초 쉼(엔진이 확정)
+            for (int i = 0; i < 50; i++) a[i] = true;
+            int f1 = CallAudio.resumeFrom(a);
+            check("아직 조용 → 마지막 0.3초부터 (앞말을 다시 넣지 않음)", f1 == 85, f1);
+            boolean[] b = new boolean[100]; // 말 0~39, 쉼 40~79, 다시 말 80~99 (엔진이 늦게 확정)
+            for (int i = 0; i < 40; i++) b[i] = true;
+            for (int i = 80; i < 100; i++) b[i] = true;
+            int f2 = CallAudio.resumeFrom(b);
+            check("이어 말했으면 그 앞 쉼 끝 0.3초부터 (앞머리를 놓치지 않음)", f2 == 65, f2);
+            boolean[] c = new boolean[100];
+            java.util.Arrays.fill(c, true);
+            for (int i = 70; i < 80; i++) c[i] = false; // 0.2초 숨은 쉼으로 보지 않음
+            check("0.6초 넘는 쉼이 없으면 최근 0.5초", CallAudio.resumeFrom(c) == 75 && CallAudio.resumeFrom(new boolean[10]) == 0
+                    && CallAudio.resumeFrom(null) == 0, CallAudio.resumeFrom(c));
+        }
+        {
+            check("말 끝 '보내' → 떼고 바로", "오늘 날씨 알려줘".equals(CallAudio.sendTail("오늘 날씨 알려줘 보내")), CallAudio.sendTail("오늘 날씨 알려줘 보내"));
+            check("'전송'·문장부호도", "내일 회의 몇 시야".equals(CallAudio.sendTail("내일 회의 몇 시야 전송.")), CallAudio.sendTail("내일 회의 몇 시야 전송."));
+            check("업무 지시는 제외: 메일 보내·문자 보내·철수한테 보내·정리해서 보내·그거 보내·카톡으로 보내",
+                    CallAudio.sendTail("김 대리에게 메일 보내") == null && CallAudio.sendTail("엄마한테 문자 보내") == null
+                            && CallAudio.sendTail("철수한테 보내") == null && CallAudio.sendTail("보고서 정리해서 보내") == null
+                            && CallAudio.sendTail("그거 보내") == null && CallAudio.sendTail("사진 카톡으로 보내") == null
+                            && CallAudio.sendTail("견적서를 보내") == null, "");
+            check("남는 말이 한 낱말이면 그대로 바로 ('응 보내' — 보낼까요? 에 대한 답일 수 있음)", "응 보내".equals(CallAudio.sendTail("응 보내")),
+                    CallAudio.sendTail("응 보내"));
+            check("'보내' 하나뿐·'보내줘'·중간의 보내·빈 글은 아님", CallAudio.sendTail("보내") == null && CallAudio.sendTail("오늘 일정 보내줘") == null
+                    && CallAudio.sendTail("보내 주신 자료 정리해 줘") == null && CallAudio.sendTail("") == null && CallAudio.sendTail(null) == null, "");
+            String j = CallAudio.sendNowJson(true, true, "thinking");
+            check("urlappCallSendNow 답 모양", j.contains("\"ok\":true") && j.contains("\"sent\":true") && j.contains("\"call\":true")
+                    && j.contains("\"phase\":\"thinking\"") && CallAudio.sendNowJson(false, false, "").contains("\"phase\":\"idle\""), j);
+            check("기본 3초·보내 뒤 0.4초·카운트다운은 0.5초부터·엔진 다시 켜기 15번", CallAudio.END_SILENCE_DEFAULT_MS == 3000
+                    && CallAudio.SEND_WORD_SILENCE_MS == 400 && CallAudio.COUNTDOWN_FROM_MS == 500 && CallAudio.PREVIEW_MAX_RESTARTS == 15, "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

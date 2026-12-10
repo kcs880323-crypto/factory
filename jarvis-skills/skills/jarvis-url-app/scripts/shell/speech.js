@@ -30,6 +30,11 @@
 //       finalReason — phone_primary(폰 글 3글자 이상)·server_ok·server_low_confidence·server_garbled·server_empty_phone·
 //       server_failed_phone(폰 글로 대신)·server_low_confidence_stop·server_low_confidence_used·reask_garbled·reask_low_confidence
 //       (다시 물음)·server_empty(소음 — 조용히 다시 들음).
+// 1.43: 말 끝으로 보는 조용한 시간 endSilenceMs(기본 3000 — 앱 설정 창 1.5~5초). 그 사이 쉬었다 이어 말하면 한 말로 이어 붙인다
+//       (mergedSegments — 이번(마지막) 말의 조각 수, 쉬지 않았으면 1). countdownSec — 듣는 중 말 뒤 0.5초 넘게 조용하면 보내기까지
+//       남은 초 3·2·1 (아니면 0). endBy — 마지막 말이 끝난 방법 silence(조용해서)·word(말 끝 '보내'·'전송')·button(보내기)·max(30초).
+//       window.urlappCallSendNow() → {ok, sent, call, phase} (바로 돌려줌): 듣는 중인 말을 기다리지 않고 바로 보낸다
+//       (듣는 중이 아니면 sent=false). 말 끝 '보내'·'전송'(앞 낱말이 보낼 것·받을 사람·이어진 일이면 제외)도 그 낱말을 떼고 바로 보낸다.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -298,7 +303,9 @@
       micPaused: !!ev.micPaused, partial: String(ev.partial || ""), partialOn: ev.partialOn !== false,
       partialSrc: String(ev.partialSrc || ""), partialFirstMs: Number(ev.partialFirstMs) || 0,
       partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || ""),
-      sttGarbled: Number(ev.sttGarbled) || 0, finalSrc: String(ev.finalSrc || ""), finalReason: String(ev.finalReason || "") };
+      sttGarbled: Number(ev.sttGarbled) || 0, finalSrc: String(ev.finalSrc || ""), finalReason: String(ev.finalReason || ""),
+      endSilenceMs: Number(ev.endSilenceMs) || 0, mergedSegments: Number(ev.mergedSegments) || 0,
+      countdownSec: Number(ev.countdownSec) || 0, endBy: String(ev.endBy || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);
@@ -322,6 +329,16 @@
           resolve(callState({ reason: "error" }));
         }
       });
+    });
+  }
+
+  if (callBuilt && typeof B.callSendNow === "function") {
+    // 1.43: 이어폰 통화 모드에서 듣는 중인 말을 3초 기다리지 않고 바로 자비스에 보낸다
+    define("urlappCallSendNow", function () {
+      var r = null;
+      try { r = JSON.parse(String(B.callSendNow(token) || "")); } catch (e) { r = null; }
+      if (!r || typeof r !== "object") return { ok: false, sent: false, call: false, phase: "" };
+      return { ok: !!r.ok, sent: !!r.sent, call: !!r.call, phase: String(r.phase || "") };
     });
   }
 

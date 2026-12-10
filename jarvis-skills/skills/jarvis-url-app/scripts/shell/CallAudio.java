@@ -46,16 +46,20 @@ final class CallAudio {
     static final class Vad {
         static final int PRE_FRAMES = 15;        // 말 앞 0.3초
         static final int START_FRAMES = 3;       // 0.06초 넘게 커야 말 시작으로 본다 (톡 치는 소리는 무시)
-        static final int END_MS = 900;           // 이만큼 조용하면 말 끝
-        static final int MAX_MS = 15_000;        // 한 번에 15초까지
+        static final int END_MS = 900;           // 이만큼 조용하면 말 끝 (기본 — 1.43 통화 모드는 설정값, 기본 3초)
+        static final int MAX_MS = 15_000;        // 한 번에 15초까지 (기본 — 1.43 통화 모드는 CALL_MAX_MS)
+        static final int CALL_MAX_MS = 30_000;   // 1.43: 3초까지 쉬며 이어 말해도 한 말로 — 한 번에 30초까지
+        static final int PAUSE_MS = 900;         // 1.43: 이보다 길게 쉬었다 이어 말하면 '이어 붙인 조각'으로 센다 (예전 말 끝 기준)
         static final int MIN_VOICED_MS = 240;    // 이보다 짧은 소리는 말로 보지 않는다
         static final int TAIL_MS = 300;          // 말 뒤 조용한 부분은 0.3초만 남긴다
 
         private final int rate;
+        private int endMs;
+        private final int maxMs;
         private double floor = -1;
         private double level;
-        private boolean open;
-        private int loudRun;
+        private boolean open, lastVoiced, inPause, endedLong;
+        private int loudRun, pieces;
         private long voiced, silent, total;
         private double sumRms;
         private int frames;
@@ -63,7 +67,38 @@ final class CallAudio {
         private final ArrayDeque<short[]> ring = new ArrayDeque<>();
 
         Vad(int rate) {
+            this(rate, END_MS, MAX_MS);
+        }
+
+        /** 1.43: 말 끝(조용한 시간)·한 번 최대 길이를 정해서. */
+        Vad(int rate, int endMs, int maxMs) {
             this.rate = rate;
+            this.endMs = Math.max(200, endMs);
+            this.maxMs = Math.max(this.endMs + 1000, maxMs);
+        }
+
+        int endMs() {
+            return endMs;
+        }
+
+        /** 1.43: 통화 중에 설정을 바꾸면 다음 조각부터. */
+        void setEndMs(int ms) {
+            endMs = Math.max(200, Math.min(ms, maxMs - 1000));
+        }
+
+        /** 1.43: 듣는 중 말 뒤로 지금까지 조용했던 시간 (ms). 듣는 중이 아니면 0. */
+        int silentMs() {
+            return open ? (int) (silent * 1000 / rate) : 0;
+        }
+
+        /** 1.43: 이번(또는 마지막) 말에 이어 붙인 조각 수 — 0.9초 넘게 쉬었다 이어 말한 만큼 + 1. 말을 한 번도 안 들었으면 0. */
+        int pieces() {
+            return pieces;
+        }
+
+        /** 1.43: 마지막 조각이 말소리였는지 (폰 인식을 다시 켤 때 '쉼'을 찾는다). */
+        boolean lastVoiced() {
+            return lastVoiced;
         }
 
         /** 지금 말을 듣는 중인지 (말 시작 뒤 끝나기 전). */
@@ -84,6 +119,7 @@ final class CallAudio {
             open = false;
             loudRun = 0;
             pcm = null;
+            inPause = false;
             ring.clear();
         }
 
@@ -91,6 +127,8 @@ final class CallAudio {
         void begin(Iterable<short[]> pre, long voicedSamples) {
             open = true;
             loudRun = 0;
+            pieces = 1;
+            inPause = false;
             pcm = new ByteArrayOutputStream(rate * 4);
             voiced = Math.max(0, voicedSamples);
             silent = 0;
@@ -112,6 +150,7 @@ final class CallAudio {
             if (floor < 0) floor = Math.min(r, 300); // 처음 조각이 말이어도 기준이 너무 높아지지 않게
             if (!open) {
                 boolean loud = r > Math.max(floor * 3.0, 120);
+                lastVoiced = loud;
                 if (loud) {
                     loudRun++;
                 } else {
@@ -122,6 +161,8 @@ final class CallAudio {
                 while (ring.size() > PRE_FRAMES) ring.removeFirst();
                 if (loudRun < START_FRAMES) return null;
                 open = true;
+                pieces = 1;
+                inPause = false;
                 pcm = new ByteArrayOutputStream(rate * 4);
                 voiced = (long) loudRun * n;
                 silent = 0;
@@ -139,15 +180,40 @@ final class CallAudio {
             total += n;
             sumRms += r;
             frames++;
-            if (r > Math.max(floor * 2.0, 90)) {
+            lastVoiced = r > Math.max(floor * 2.0, 90);
+            if (lastVoiced) {
+                if (inPause) { // 1.43: 쉬었다 다시 말함 — 예전엔 여기서 끊겼던 조각을 이어 붙인다
+                    inPause = false;
+                    pieces++;
+                }
                 voiced += n;
                 silent = 0;
             } else {
                 silent += n;
+                if (silent >= (long) PAUSE_MS * rate / 1000) inPause = true;
             }
-            boolean ended = silent >= (long) END_MS * rate / 1000;
-            boolean tooLong = total >= (long) MAX_MS * rate / 1000;
+            boolean ended = silent >= (long) endMs * rate / 1000;
+            boolean tooLong = total >= (long) maxMs * rate / 1000;
             if (!ended && !tooLong) return null;
+            return close(tooLong);
+        }
+
+        /**
+         * 1.43: 지금 듣는 말을 바로 끝낸다 ('보내'·보내기 단추). 그 말의 PCM (너무 짧으면 null). 듣는 중이 아니면 null.
+         */
+        byte[] finish() {
+            if (!open || pcm == null) return null;
+            return close(false);
+        }
+
+        /** 1.43: 마지막 말이 한 번 최대 길이에 닿아 끝났는지 (아니면 조용해서·바로 보내기로). */
+        boolean endedByMax() {
+            return endedLong;
+        }
+
+        private byte[] close(boolean tooLong) {
+            inPause = false;
+            endedLong = tooLong;
             byte[] all = pcm.toByteArray();
             long cut = Math.max(0, silent - (long) TAIL_MS * rate / 1000) * 2;
             byte[] out = voiced >= (long) MIN_VOICED_MS * rate / 1000 ? Arrays.copyOf(all, (int) Math.max(0, all.length - cut)) : null;
@@ -710,6 +776,132 @@ final class CallAudio {
         if (!sv.isEmpty()) return new Final("use", sv, "server", "server_ok", "");
         if (!ph.isEmpty()) return new Final("use", ph, "phone", "server_empty_phone", "");
         return new Final("silent", "", "", "server_empty", "");
+    }
+
+    // ---------- 1.43 말끝 3초 기다리기·조각 합치기·즉시 전송 (PC 요청, 찰스님: "내 말을 끝까지 듣고 끝나면 3초 뒤에 보내 줘") ----------
+
+    static final int END_SILENCE_DEFAULT_MS = 3000;   // 말 끝으로 볼 조용한 시간 (설정 창에서 바꿈)
+    static final int[] END_SILENCE_CHOICES = {1500, 2000, 3000, 4000, 5000};
+    static final int COUNTDOWN_FROM_MS = 500;          // 이만큼 조용해야 '⏱ N초 뒤 전송'을 보인다 (낱말 사이 숨은 세지 않게)
+    static final int SEND_WORD_SILENCE_MS = 400;       // 말 끝 '보내'·'전송' 뒤 이만큼 조용하면 바로 보낸다 (낱말을 끝까지 말하게)
+    static final int PC_PARTIAL_QUIET_MS = 1500;       // 이만큼 조용하면 PC 중간 인식을 더 보내지 않는다 (같은 소리)
+    static final int PREVIEW_MAX_RESTARTS = 15;        // 한 말 안에서 폰 인식 엔진을 다시 켜는 횟수 한도
+    static final int PREVIEW_RING_FRAMES = 100;        // 다시 켤 때 먼저 넣을 최근 소리 (2초)
+    static final int RESUME_GAP_FRAMES = 30;           // 0.6초 넘게 쉰 곳을 '엔진이 끊은 쉼'으로 본다
+    static final int RESUME_KEEP_FRAMES = 15;          // 그 쉼의 끝 0.3초부터 넣는다
+    static final int RESUME_FALLBACK_FRAMES = 25;      // 쉼이 없으면 최근 0.5초만
+
+    /** 설정값을 고를 수 있는 범위로 (1~8초, 모르는 값이면 기본 3초). */
+    static int clampEndSilence(int ms) {
+        if (ms <= 0) return END_SILENCE_DEFAULT_MS;
+        return Math.max(1000, Math.min(8000, ms));
+    }
+
+    /** 설정 창 단추: 다음 선택지 (1.5 → 2 → 3 → 4 → 5 → 1.5초). */
+    static int nextEndSilence(int ms) {
+        for (int c : END_SILENCE_CHOICES) if (c > ms) return c;
+        return END_SILENCE_CHOICES[0];
+    }
+
+    /** 설정 창 글: 1500 → "1.5", 3000 → "3". */
+    static String secText(int ms) {
+        return ms % 1000 == 0 ? String.valueOf(ms / 1000) : String.format(java.util.Locale.ROOT, "%.1f", ms / 1000.0);
+    }
+
+    /** 남은 초 (3·2·1) — 말 뒤로 0.5초 넘게 조용할 때만, 아니면 0. */
+    static int countdownSec(int silentMs, int endMs) {
+        if (silentMs < COUNTDOWN_FROM_MS) return 0;
+        int remain = endMs - silentMs;
+        return remain <= 0 ? 0 : (remain + 999) / 1000;
+    }
+
+    /** 앞 조각 글에 다음 조각 글을 이어 붙인다 (공백 하나). 엔진을 다시 켤 때 겹친 앞머리 낱말(3개까지)은 한 번만. */
+    static String joinText(String a, String b) {
+        String x = a == null ? "" : a.trim(), y = b == null ? "" : b.trim();
+        if (x.isEmpty()) return y;
+        if (y.isEmpty()) return x;
+        String[] xs = x.split("\\s+"), ys = y.split("\\s+");
+        for (int k = Math.min(3, Math.min(xs.length, ys.length)); k >= 1; k--) {
+            boolean same = true;
+            for (int i = 0; i < k && same; i++) same = xs[xs.length - k + i].equals(ys[i]);
+            if (!same) continue;
+            StringBuilder r = new StringBuilder(x);
+            for (int i = k; i < ys.length; i++) r.append(' ').append(ys[i]);
+            return r.toString();
+        }
+        return x + " " + y;
+    }
+
+    /**
+     * 폰 인식 엔진을 다시 켤 때 최근 소리(voiced = 조각마다 말소리였는지, 오래된 것부터) 중 어디부터 넣을지.
+     * 0.6초 넘게 쉰 가장 최근 쉼을 찾아 그 쉼의 끝 0.3초부터 (엔진이 이미 받아 적은 앞말은 다시 넣지 않고, 이어 말한 앞머리는 놓치지 않게).
+     * 쉼이 없으면 최근 0.5초.
+     */
+    static int resumeFrom(boolean[] voiced) {
+        int n = voiced == null ? 0 : voiced.length, run = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            if (voiced[i]) {
+                run = 0;
+                continue;
+            }
+            if (++run >= RESUME_GAP_FRAMES) {
+                int lastSilent = i + run - 1;
+                return Math.max(0, lastSilent - RESUME_KEEP_FRAMES + 1);
+            }
+        }
+        return Math.max(0, n - RESUME_FALLBACK_FRAMES);
+    }
+
+    private static final String[] SEND_OBJECTS = {"메일", "이메일", "문자", "메시지", "메세지", "카톡", "카카오", "톡", "답장", "답",
+            "사진", "파일", "링크", "초대", "알림", "편지", "팩스", "견적", "보고", "자료", "결과", "이거", "그거", "저거", "이것", "그것",
+            "저것", "내용", "연락", "디엠", "dm", "메모", "일정", "문서", "주소", "위치", "선물", "돈", "송금", "공유"};
+    private static final String[] SEND_OBJECT_ENDS = {"을", "를", "에게", "한테", "께", "에", "로", "서", "고", "도", "해", "어", "아",
+            "랑", "와", "과"};
+
+    /** '보내'·'전송' 앞 낱말이 보낼 것·받을 사람·이어진 일이면 (메일 보내·철수한테 보내·정리해서 보내) — 업무 지시라 바로 보내기가 아니다. */
+    static boolean sendObject(String prev) {
+        String w = prev == null ? "" : prev.trim().toLowerCase(java.util.Locale.ROOT);
+        if (w.isEmpty()) return true;
+        for (String o : SEND_OBJECTS) if (w.startsWith(o)) return true;
+        for (String e : SEND_OBJECT_ENDS) if (w.endsWith(e)) return true;
+        return false;
+    }
+
+    /**
+     * 말 끝의 '보내'·'전송' (바로 보내 달라는 말)이면 자비스에 보낼 글, 아니면 null.
+     * 꼬리 낱말을 떼고 보낸다 — 단, 남는 말이 한 낱말뿐이면(예: '응 보내' — 자비스가 '보낼까요?' 물은 데 대한 답일 수 있다) 그대로.
+     * '메일 보내'·'철수한테 보내'·'정리해서 보내'처럼 앞 낱말이 보낼 것·사람·이어진 일이면 업무 지시라 null (3초 기다림 그대로).
+     * '보내' 하나만 말했으면 null.
+     */
+    static String sendTail(String text) {
+        if (text == null) return null;
+        String t = text.trim();
+        int end = t.length();
+        while (end > 0 && ".,!?~…。 ".indexOf(t.charAt(end - 1)) >= 0) end--;
+        t = t.substring(0, end).trim();
+        if (t.isEmpty()) return null;
+        String[] w = t.split("\\s+");
+        int n = w.length;
+        if (n < 2 || !("보내".equals(w[n - 1]) || "전송".equals(w[n - 1]))) return null;
+        if (sendObject(w[n - 2])) return null;
+        if (n - 1 < 2) return t;
+        StringBuilder r = new StringBuilder(w[0]);
+        for (int i = 1; i < n - 1; i++) r.append(' ').append(w[i]);
+        return r.toString();
+    }
+
+    /** window.urlappCallSendNow() 답: {"ok":true, "sent":바로 보냈나, "call":통화 모드인지, "phase":…}. */
+    static String sendNowJson(boolean sent, boolean call, String phase) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("sent", sent);
+            o.put("call", call);
+            o.put("phase", phase == null || phase.isEmpty() ? "idle" : phase);
+        } catch (Exception ignored) {
+            // 값은 우리가 만든 것뿐
+        }
+        return o.toString();
     }
 
     /** /api/stt 응답에서 알아들은 글. 못 읽으면 "". */

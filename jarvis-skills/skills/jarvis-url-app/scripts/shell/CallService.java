@@ -42,6 +42,12 @@ package app.jarvis.urlapp;
 //    폰 인식의 마지막 글을 0.7초까지 기다려 3글자 이상이면 PC /api/stt 없이 그대로 /api/urlapp/ask (finalSrc=phone, finalReason=
 //    phone_primary). 아니면 /api/stt 에 phone_text 와 함께, 응답의 garbled·low_confidence 면 폰 글(없으면 다시 묻기 —
 //    CallAudio.pickFinal). PC 가 실패해도 폰 글이 있으면 그 글로. 설정 창에서 '늘 PC 로 다시 받아 적기'를 고를 수 있다.
+//  - 1.43 (PC 요청 20261210-152157-server-6a71, 찰스님: "말하는 중간에 끊어 버린다 — 끝까지 듣고 끝나면 3초 뒤에 보내 줘"):
+//    말 끝으로 보는 조용한 시간을 0.9초 → 3초(설정 창 1.5~5초, 상태 endSilenceMs)로, 한 말은 30초까지. 그 사이 쉬었다 이어 말하면
+//    한 말로 이어 붙인다 (상태 mergedSegments). 폰 인식 엔진이 숨 쉬는 틈에 글을 확정하고 멈추면 같은 말 안에서 새 파이프로 다시 켜
+//    조각 글을 이어 붙인다 (LivePreview). 말 뒤 0.5초 넘게 조용하면 상태 countdownSec 3·2·1. 바로 보내기: 말 끝 '보내'·'전송'
+//    (앞 낱말이 '메일'·'철수한테'·'정리해서' 처럼 업무 지시면 제외 — CallAudio.sendTail) 뒤 0.4초 조용하면 그 낱말을 떼고 바로,
+//    또는 사이트의 window.urlappCallSendNow(). 상태 endBy = silence·word·button·max.
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -133,6 +139,8 @@ public class CallService extends Service {
     private static volatile long partialFirstMs, partialMs;            // 1.40: 마지막 말의 '말 시작 → 첫 글자', PC 중간 인식 왕복
     private static volatile int garbledCount;                          // 1.41: 이번 통화에서 깨진 글·겹친 말로 다시 물은 횟수
     private static volatile String finalSrc = "", finalReason = "";   // 1.42: 마지막 말을 자비스에 보낸 글의 출처(phone·server)·이유
+    private static volatile int countdownSec, vadPieces, phonePieces;  // 1.43: 보내기까지 남은 초·이어 붙인 조각 수(녹음·폰 인식)
+    private static volatile String endBy = "";                         // 1.43: 마지막 말이 끝난 방법 (silence·word·button·max)
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -185,6 +193,31 @@ public class CallService extends Service {
 
     static String finalReason() {
         return finalReason;
+    }
+
+    /** 1.43 말 끝으로 볼 조용한 시간 (ms, 기본 3초 — 설정 창). */
+    static int endSilenceMs(Context c) {
+        return CallAudio.clampEndSilence(c.getSharedPreferences("urlapp_call", MODE_PRIVATE)
+                .getInt("end_silence_ms", CallAudio.END_SILENCE_DEFAULT_MS));
+    }
+
+    static void setEndSilenceMs(Context c, int ms) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putInt("end_silence_ms", CallAudio.clampEndSilence(ms)).apply();
+        changed();
+    }
+
+    /**
+     * 1.43 window.urlappCallSendNow(): 듣는 중인 말을 3초 기다리지 않고 바로 보낸다 (메인). 듣는 중(hearing)이 아니면 false.
+     */
+    static boolean sendNow() {
+        CallService r = running;
+        return r != null && r.forceSend();
+    }
+
+    private boolean forceSend() {
+        if (ended || !listening || phase != CallAudio.HEARING) return false;
+        sendNowReq = true;
+        return true;
     }
 
     static void setPartial(Context c, boolean on) {
@@ -335,6 +368,10 @@ public class CallService extends Service {
             o.put("sttGarbled", garbledCount);
             o.put("finalSrc", on() ? finalSrc : "");
             o.put("finalReason", on() ? finalReason : "");
+            o.put("endSilenceMs", endSilenceMs(c));
+            o.put("mergedSegments", on() ? Math.max(vadPieces, phonePieces) : 0);
+            o.put("countdownSec", on() && phase == CallAudio.HEARING ? countdownSec : 0);
+            o.put("endBy", on() ? endBy : "");
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -401,6 +438,9 @@ public class CallService extends Service {
     private boolean clash;                       // 1.41: 말하는 중에 엔진이 마이크를 따로 열었다 — 그 말의 녹음은 믿지 않고 다시 묻는다
     private int phoneTextId = -1, phoneDoneId = -1; // 1.42 (메인): 폰 인식 글이 마지막으로 온 말 번호·인식이 끝난 말 번호
     private String phoneTextLast = "";           // 그 말의 마지막 폰 인식 글
+    private volatile boolean sendNowReq;         // 1.43: 사이트 보내기 단추 — 녹음 스레드가 지금 말을 바로 끝낸다
+    private volatile int sendWordId = -1;        // 1.43: 말 끝에 '보내'·'전송'이 들린 말 번호 (조금 조용해지면 바로 끝낸다)
+    private volatile int piecesFor = -1;         // 1.43: mergedSegments 를 세는 말 번호
     private int lastStartId;
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
@@ -479,6 +519,13 @@ public class CallService extends Service {
         garbledCount = 0;
         finalSrc = "";
         finalReason = "";
+        countdownSec = 0;
+        vadPieces = 0;
+        phonePieces = 0;
+        endBy = "";
+        sendNowReq = false;
+        sendWordId = -1;
+        piecesFor = -1;
         phoneTextId = -1;
         phoneDoneId = -1;
         phoneTextLast = "";
@@ -585,7 +632,7 @@ public class CallService extends Service {
             return;
         }
         short[] buf = new short[FRAME];
-        CallAudio.Vad vad = new CallAudio.Vad(RATE);
+        CallAudio.Vad vad = new CallAudio.Vad(RATE, endSilenceMs(this), CallAudio.Vad.CALL_MAX_MS); // 1.43: 말 끝 3초
         long lastSpeech = SystemClock.elapsedRealtime(), lastCheck = 0;
         boolean wasHearing = false;
         int errors = 0;
@@ -692,6 +739,8 @@ public class CallService extends Service {
                         gate = null;
                     }
                     partialPref = partialOn(this);
+                    int es = endSilenceMs(this);
+                    if (es != vad.endMs()) vad.setEndMs(es); // 1.43: 통화 중에 설정을 바꿔도
                     if (feed != null && micSilenced(rec)) { // 1.40: 폰 인식 엔진이 마이크를 따로 잡아 이 앱 녹음이 막혔다
                         LivePreview pv = preview;
                         if (pv != null) MAIN.post(() -> pv.fail("mic-taken"));
@@ -715,6 +764,7 @@ public class CallService extends Service {
                             bargeArmed = false;
                             vad.begin(gate.pre(), gate.voicedSamples());
                             partialId++; // 1.39: 끼어든 말도 새 말 — 중간 글자를 처음부터
+                            newPieces(partialId);
                             hearStart = now;
                             partialSent = 0;
                             feed = endFeed(feed);
@@ -739,10 +789,22 @@ public class CallService extends Service {
                     continue;
                 }
                 byte[] utt = vad.offer(buf, n);
+                String endHow = utt == null ? null : vad.endedByMax() ? "max" : "silence";
+                if (utt == null && wasHearing && vad.hearing()) { // 1.43: 보내기 단추 · 말 끝 '보내'(뒤 0.4초 조용) — 3초 기다리지 않고
+                    boolean button = sendNowReq;
+                    boolean word = !button && sendWordId == partialId && vad.silentMs() >= CallAudio.SEND_WORD_SILENCE_MS;
+                    if (button || word) {
+                        sendNowReq = false;
+                        sendWordId = -1;
+                        utt = vad.finish();
+                        endHow = button ? "button" : "word";
+                    }
+                }
                 boolean h = vad.hearing();
                 if (!h) barging = false;
                 if (h && !wasHearing) { // 1.39: 새 말 — 중간 글자 번호를 올린다 (앞 말의 늦은 답은 버려진다)
                     partialId++;
+                    newPieces(partialId);
                     hearStart = now;
                     partialSent = 0;
                     feed = endFeed(feed);
@@ -750,7 +812,7 @@ public class CallService extends Service {
                 } else if (h && feed != null) {
                     LivePreview pv = preview;
                     if (pv == null || !pv.ready()) feed = endFeed(feed); // 도중에 폰 인식이 안 됨 — 이 말부터 PC 로
-                    else feed.put(CallAudio.pcmBytes(buf, n));
+                    else feed.put(CallAudio.pcmBytes(buf, n), vad.lastVoiced()); // 1.43: 말소리인지도 (엔진을 다시 켤 때 쉼을 찾는다)
                 } else if (!h && wasHearing) {
                     endedId = partialId;
                     endedFed = feed != null;
@@ -768,7 +830,15 @@ public class CallService extends Service {
                         if (h && SystemClock.elapsedRealtime() - lastNetAt > REWARM_AFTER_MS) warm(); // 말하는 사이에 데운다
                     });
                 }
-                if (h && partialPref && !partialDown && CallAudio.pcBackupDue(feed != null, phoneFor == partialId, now, hearStart)
+                int cd = h ? CallAudio.countdownSec(vad.silentMs(), vad.endMs()) : 0; // 1.43: ⏱ N초 뒤 전송
+                int pcs = h ? vad.pieces() : vadPieces;
+                if (cd != countdownSec || pcs != vadPieces) {
+                    countdownSec = cd;
+                    vadPieces = pcs;
+                    MAIN.post(CallService::changed);
+                }
+                if (h && partialPref && !partialDown && vad.silentMs() < CallAudio.PC_PARTIAL_QUIET_MS // 1.43: 조용히 기다리는 동안은 같은 소리
+                        && CallAudio.pcBackupDue(feed != null, phoneFor == partialId, now, hearStart)
                         && CallAudio.partialDue(now, hearStart, partialSent, partialBusy)) { // 1.40: 폰이 2초 넘게 글을 안 주면 PC 로도
                     byte[] snap = vad.snapshot(CallAudio.PARTIAL_MAX_MS); // 지금까지의 말 (최근 12초)
                     if (snap != null && snap.length >= CallAudio.PARTIAL_MIN_MS * RATE / 1000 * 2) {
@@ -782,9 +852,14 @@ public class CallService extends Service {
                     lastSpeech = now;
                     final int uid = endedId;
                     final boolean fedU = endedFed;
+                    final byte[] u = utt;
+                    final String how = endHow;
                     endedId = -1;
                     endedFed = false;
-                    MAIN.post(() -> heard(utt, uid, fedU));
+                    MAIN.post(() -> {
+                        endBy = how == null ? "silence" : how;
+                        heard(u, uid, fedU);
+                    });
                 }
             }
         } finally {
@@ -1112,6 +1187,8 @@ public class CallService extends Service {
     private void accept(int t, String text) {
         if (ended || t != turn) return;
         try {
+            String sent = CallAudio.sendTail(text); // 1.43: 말 끝 '보내'·'전송'은 떼고 (남는 말이 한 낱말뿐이면 그대로)
+            if (sent != null) text = sent;
             sttFails = 0;
             heard = clip(text, 200);
             answer = "";
@@ -1590,7 +1667,8 @@ public class CallService extends Service {
         previewNote = "";
         preview = new LivePreview(this, new LivePreview.Sink() {
             @Override
-            public void text(int id, String text) {
+            public void text(int id, String text, int pieces) {
+                if (id == piecesFor && pieces > phonePieces) phonePieces = pieces;
                 phoneFor = id;
                 if (id >= phoneTextId) {
                     phoneTextId = id;
@@ -1600,7 +1678,11 @@ public class CallService extends Service {
             }
 
             @Override
-            public void done(int id, String text) {
+            public void done(int id, String text, int pieces) {
+                if (id == piecesFor && pieces > phonePieces) {
+                    phonePieces = pieces;
+                    changed();
+                }
                 if (text != null && !text.isEmpty() && id >= phoneTextId) {
                     phoneTextId = id;
                     phoneTextLast = text;
@@ -1661,7 +1743,18 @@ public class CallService extends Service {
             partialSrc = src; // 마지막 말의 첫 글자가 어디서 왔나 (폰이 늦어 PC 가 먼저 줬으면 pc)
         }
         partialText = text.length() > CallAudio.PARTIAL_TEXT_MAX ? text.substring(text.length() - CallAudio.PARTIAL_TEXT_MAX) : text;
+        if (CallAudio.sendTail(text) != null) sendWordId = id; // 1.43: 말 끝 '보내'·'전송' — 조금 조용해지면 바로 보낸다
+        else if (sendWordId == id) sendWordId = -1;         // 이어 말했다 ('보내주신 자료…')
         changed();
+    }
+
+    /** 녹음 스레드 (1.43): 새 말 — 이어 붙인 조각 수·바로 보내기 표시를 처음부터. */
+    private void newPieces(int id) {
+        piecesFor = id;
+        vadPieces = 1;
+        phonePieces = 0;
+        sendNowReq = false;
+        sendWordId = -1;
     }
 
     // ---------- /api/stt/partial (1.39 — 말하는 중 실시간 글자) ----------

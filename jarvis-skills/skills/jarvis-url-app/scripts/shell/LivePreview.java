@@ -16,6 +16,10 @@ package app.jarvis.urlapp;
 //    만들고 아주 작은 잡음 1초를 넣어 엔진이 정말 읽는지(파이프 크기보다 0.3초 넘게 들어가는지)와, 그 사이 녹음 수가 늘지 않는지
 //    (AudioManager.getActiveRecordingConfigurations — 우리 녹음이 켜고 꺼질 때는 기준을 새로 잡음)를 본 뒤에야 쓴다 (그 전엔 PC).
 //    말마다 엔진을 켤 때도 1초·2.5초 뒤 녹음 수를 다시 본다. 늘었으면 mic-taken, 못 읽으면 not-reading → 일주일 동안 PC.
+//  - 1.43 (PC 요청 — 찰스님 "말하는 중간에 끊어 버린다"): 통화 모드가 말 끝을 3초로 늘려 쉬었다 이어 말해도 한 말(파이프 하나)이 된다.
+//    엔진이 숨 쉬는 틈에 글을 확정(onResults)하거나 조용해서 멈춰도(말 없음 오류) 파이프가 아직 열려 있으면 끝으로 보지 않고, 그 글을
+//    모아 두고(merged) 새 파이프로 바꿔(Pipe.swap — 최근 2초 중 마지막 쉼부터 먼저 넣음) 엔진을 다시 켠다 (한 말에 15번까지).
+//    중간 글자·마지막 글(Sink.done)은 모은 조각 + 지금 조각을 이어 붙인 글이고 pieces = 조각 수.
 
 import android.content.Context;
 import android.content.Intent;
@@ -38,14 +42,15 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 final class LivePreview {
     interface Sink {
-        /** 메인: 말 id 의 중간 글자. */
-        void text(int id, String text);
+        /** 메인: 말 id 의 중간 글자 (1.43: 엔진이 앞서 확정한 조각들 + 지금 조각, pieces = 그 조각 수). */
+        void text(int id, String text, int pieces);
 
         /** 메인: 이 통화 동안 폰 인식을 못 쓴다 (why = 짧은 이유 코드). */
         void failed(String why);
 
-        /** 메인 (1.42): 말 id 의 인식이 끝났다 — text 는 마지막 글(없으면 ""). 자비스로 보낼 글을 고를 때 기다린다. */
-        void done(int id, String text);
+        /** 메인 (1.42): 말 id 의 인식이 끝났다 — text 는 마지막 글(없으면 ""). 자비스로 보낼 글을 고를 때 기다린다.
+         *  1.43: 말 하나 안에서 엔진을 여러 번 다시 켰으면 그 조각 글을 모두 이어 붙인 글 (pieces = 조각 수). */
+        void done(int id, String text, int pieces);
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -61,6 +66,11 @@ final class LivePreview {
     private int cur = -1;
     private long curStart;
     private boolean curGot, cancelling;
+    // 1.43 지금 말의 조각 (메인): 엔진이 숨 쉬는 틈에 확정한 글을 모아 두고 엔진을 다시 켠다
+    private String merged = "", segPartial = "";
+    private int segs, restarts;
+    private boolean listeningNow, doneSent;
+    private long restartAt;
     private int texts, soft, silent;
     private boolean probeStarted, probing;
 
@@ -174,7 +184,7 @@ final class LivePreview {
             cancelling = true;
             sr.cancel();
             cancelling = false;
-            sr.startListening(intent(p.read));
+            sr.startListening(intent(p.read()));
         } catch (RuntimeException e) {
             cancelling = false;
             probing = false;
@@ -262,12 +272,19 @@ final class LivePreview {
         cur = p.id;
         curStart = SystemClock.elapsedRealtime();
         curGot = false;
+        merged = "";
+        segPartial = "";
+        segs = 0;
+        restarts = 0;
+        doneSent = false;
+        listeningNow = false;
         final int[] base = {recordings(ctx), ownGen};
         try {
             cancelling = true;
             sr.cancel(); // 앞 말이 아직 끝나지 않았으면
             cancelling = false;
-            sr.startListening(intent(p.read));
+            sr.startListening(intent(p.read()));
+            listeningNow = true;
         } catch (RuntimeException e) {
             cancelling = false;
             fail("start");
@@ -291,9 +308,15 @@ final class LivePreview {
             return;
         }
         if (mine && !got && dur >= CallAudio.PREVIEW_SILENT_MS) silent++;
-        if (CallAudio.previewGiveUp(soft, texts, silent)) fail("no-partials");
+        if (CallAudio.previewGiveUp(soft, texts, silent)) {
+            if (mine) finishUtt(p.id, CallAudio.joinText(merged, segPartial));
+            fail("no-partials");
+            return;
+        }
+        if (mine && !listeningNow) finishUtt(p.id, merged); // 1.43: 엔진이 이미 쉬는 중 (다시 켜기 한도·실패) — 모은 글로 끝
         MAIN.postDelayed(() -> { // 마지막 글을 받을 틈을 두고 엔진을 쉬게 한다
             if (!dead && pipe == p) {
+                finishUtt(p.id, CallAudio.joinText(merged, segPartial)); // 엔진이 끝내 답이 없으면 지금까지의 글로
                 try {
                     cancelling = true;
                     sr.cancel();
@@ -311,6 +334,7 @@ final class LivePreview {
     /** 녹음 스레드가 '이 앱 녹음이 막혔다'(엔진이 마이크를 따로 잡음)를 알릴 때도. 메인. */
     void fail(String why) {
         if (dead) return;
+        if (!probing && cur >= 0 && pipe != null) finishUtt(cur, CallAudio.joinText(merged, segPartial));
         dead = true;
         ready = false;
         probing = false;
@@ -378,14 +402,31 @@ final class LivePreview {
 
         @Override
         public void onResults(Bundle b) {
+            if (dead || probing || cur < 0) return;
+            listeningNow = false;
+            String t = text(b);
+            Pipe p = pipe;
+            if (p != null && p.id == cur && !p.closed()) { // 1.43: 말이 아직 이어지는데 엔진이 숨 쉬는 틈에 확정했다 — 모으고 다시 켠다
+                if (!t.isEmpty()) {
+                    merged = CallAudio.joinText(merged, t);
+                    segs++;
+                    curGot = true;
+                    texts++;
+                    soft = 0;
+                    sink.text(cur, merged, segs);
+                }
+                segPartial = "";
+                again(p);
+                return;
+            }
             got(b);
-            if (!dead && !probing && cur >= 0) sink.done(cur, text(b));
+            finishUtt(cur, CallAudio.joinText(merged, t.isEmpty() ? segPartial : t));
         }
 
         @Override
         public void onError(int error) {
             if (dead || cancelling) return;
-            if (!probing && cur >= 0) sink.done(cur, ""); // 1.42: 이 말은 더 기다릴 글이 없다 (말 없음·오류)
+            listeningNow = false;
             String why = CallAudio.previewError(error);
             if (probing) { // 시작 점검 중: 잡음이라 '말 없음'은 당연 — 심한 오류만 (읽었는지는 poll 이 본다)
                 if (why != null && !"network".equals(why)) fail(why);
@@ -395,6 +436,17 @@ final class LivePreview {
                 fail(why);
                 return;
             }
+            Pipe p = pipe;
+            if (cur >= 0 && p != null && p.id == cur && !p.closed()) { // 1.43: 말이 이어지는 중 (조용해서 엔진이 멈춤 등) — 다시 켠다
+                if (!segPartial.isEmpty()) {
+                    merged = CallAudio.joinText(merged, segPartial);
+                    segs++;
+                    segPartial = "";
+                }
+                again(p);
+                return;
+            }
+            if (cur >= 0) finishUtt(cur, CallAudio.joinText(merged, segPartial)); // 1.42: 이 말은 더 기다릴 글이 없다 (말 없음·오류)
             if (CallAudio.previewSoftError(error)) soft++;
             if (CallAudio.previewGiveUp(soft, texts, silent)) fail("error-" + error);
         }
@@ -433,23 +485,151 @@ final class LivePreview {
         curGot = true;
         texts++;
         soft = 0;
-        sink.text(cur, t);
+        segPartial = t;
+        sink.text(cur, CallAudio.joinText(merged, t), segs + 1);
+    }
+
+    /** 메인 (1.43): 같은 말의 다음 조각을 받게 엔진을 다시 켠다 (새 파이프 + 최근 소리). 너무 빨리 되풀이되면 0.3초 뒤에. */
+    private void again(Pipe p) {
+        long since = SystemClock.elapsedRealtime() - restartAt;
+        if (since < 600) MAIN.postDelayed(() -> restart(p), 300);
+        else MAIN.post(() -> restart(p));
+    }
+
+    private void restart(Pipe p) {
+        if (dead || sr == null || pipe != p || p.id != cur || listeningNow) return;
+        if (p.closed()) { // 그 사이 말이 끝났다
+            finishUtt(p.id, merged);
+            return;
+        }
+        if (restarts >= CallAudio.PREVIEW_MAX_RESTARTS) return; // 말이 끝나면(ended) 모은 글로 끝낸다
+        ParcelFileDescriptor rd;
+        try {
+            rd = p.swap();
+        } catch (Exception e) {
+            return;
+        }
+        if (rd == null) {
+            finishUtt(p.id, merged);
+            return;
+        }
+        restarts++;
+        restartAt = SystemClock.elapsedRealtime();
+        try {
+            cancelling = true;
+            sr.cancel();
+            cancelling = false;
+            sr.startListening(intent(rd));
+            listeningNow = true;
+        } catch (RuntimeException e) {
+            cancelling = false; // 이번 말만 여기까지 — 말이 끝나면 모은 글로
+        }
+    }
+
+    /** 메인: 이 말의 마지막 글을 한 번만 알린다. */
+    private void finishUtt(int id, String text) {
+        if (doneSent || id != cur) return;
+        doneSent = true;
+        String t = text == null ? "" : text;
+        sink.done(id, t, segs + (segPartial.isEmpty() || t.equals(merged) ? 0 : 1));
     }
 
     // ---------- 소리 통로 ----------
 
-    /** 말 하나의 소리 통로: 녹음 스레드가 넣고(put), 따로 도는 스레드가 파이프에 쓴다. */
+    /**
+     * 말 하나의 소리 통로: 녹음 스레드가 넣고(put), 따로 도는 스레드가 파이프에 쓴다.
+     * 1.43: 말 하나 안에서 엔진이 숨 쉬는 틈에 글을 확정하고 멈추면 새 파이프(Chan)로 바꿔(swap) 엔진을 다시 켠다 — 최근 2초 소리(ring) 중
+     * 마지막 쉼부터 먼저 넣어 이어 말한 앞머리를 놓치지 않는다. 녹음 스레드는 바뀐 줄 모르고 같은 Pipe 에 계속 넣는다.
+     */
     static final class Pipe {
         final int id;
-        final ParcelFileDescriptor read, write;
-        final int capacity;                      // 파이프 크기 (모르면 -1) — 1.41: 4KB 로 줄여 엔진이 읽는지 금방 안다
-        private final ArrayBlockingQueue<byte[]> q = new ArrayBlockingQueue<>(QUEUE_FRAMES);
+        final int capacity;                      // 첫 파이프 크기 (모르면 -1) — 1.41: 4KB 로 줄여 엔진이 읽는지 금방 안다
         volatile boolean overflow;
-        private volatile boolean closed, readClosed;
-        private volatile long written;
+        private volatile boolean closed;
+        private Chan chan;                       // 지금 엔진이 읽는 파이프 (this 로 잠금)
+        private final Chan first;                // 첫 파이프 — '엔진이 안 읽음(overflow)'은 이것만 본다 (다시 켜기 한도 뒤의 파이프는 안 읽혀도 정상)
+        private final java.util.ArrayDeque<byte[]> ring = new java.util.ArrayDeque<>();
+        private final java.util.ArrayDeque<Boolean> ringVoiced = new java.util.ArrayDeque<>();
 
         Pipe(int id) throws java.io.IOException {
             this.id = id;
+            chan = first = new Chan(this);
+            capacity = chan.capacity;
+        }
+
+        /** 지금 파이프의 읽는 끝 (엔진에 넘긴다). */
+        synchronized ParcelFileDescriptor read() {
+            return chan.read;
+        }
+
+        /** 녹음 스레드: 막히지 않는다 (가득 차면 버리고 overflow). */
+        void put(byte[] b) {
+            put(b, true);
+        }
+
+        /** 1.43: voiced = 이 조각이 말소리였는지 (다시 켤 때 쉼을 찾는다). 긴 앞부분(pre)은 20ms 조각으로 나눠 최근 소리에 둔다. */
+        synchronized void put(byte[] b, boolean voiced) {
+            if (closed || b == null || b.length == 0) return;
+            int step = CallAudio.FRAME * 2;
+            for (int o = 0; o < b.length; o += step) {
+                ring.addLast(b.length <= step ? b : java.util.Arrays.copyOfRange(b, o, Math.min(b.length, o + step)));
+                ringVoiced.addLast(voiced);
+            }
+            while (ring.size() > CallAudio.PREVIEW_RING_FRAMES) {
+                ring.removeFirst();
+                ringVoiced.removeFirst();
+            }
+            chan.put(b);
+        }
+
+        synchronized long written() {
+            return chan.written;
+        }
+
+        boolean closed() {
+            return closed;
+        }
+
+        /** 말이 끝났다 — 지금 파이프에 끝 표시 (엔진이 끝까지 읽고 마지막 글을 준다). */
+        synchronized void close() {
+            if (closed) return;
+            closed = true;
+            chan.close();
+        }
+
+        synchronized void closeRead() {
+            chan.closeRead();
+        }
+
+        /** 메인 (1.43): 새 파이프로 바꾸고 최근 소리 중 마지막 쉼부터 먼저 넣는다. 새 읽는 끝 (이미 말이 끝났으면 null). */
+        synchronized ParcelFileDescriptor swap() throws java.io.IOException {
+            if (closed) return null;
+            Chan n = new Chan(this);
+            boolean[] v = new boolean[ringVoiced.size()];
+            int i = 0;
+            for (Boolean x : ringVoiced) v[i++] = x;
+            int from = CallAudio.resumeFrom(v);
+            i = 0;
+            for (byte[] f : ring) if (i++ >= from) n.put(f);
+            Chan old = chan;
+            chan = n;
+            old.close();
+            old.closeRead();
+            return n.read;
+        }
+    }
+
+    /** 파이프 하나 (OS 파이프 + 쓰는 스레드). */
+    private static final class Chan {
+        final Pipe owner;
+        final ParcelFileDescriptor read, write;
+        final int capacity;
+        private final ArrayBlockingQueue<byte[]> q = new ArrayBlockingQueue<>(QUEUE_FRAMES);
+        private volatile boolean closed, readClosed;
+        private volatile long written;
+
+        Chan(Pipe owner) throws java.io.IOException {
+            this.owner = owner;
             ParcelFileDescriptor[] p = ParcelFileDescriptor.createPipe();
             read = p[0];
             write = p[1];
@@ -472,14 +652,9 @@ final class LivePreview {
             t.start();
         }
 
-        /** 녹음 스레드: 막히지 않는다 (가득 차면 버리고 overflow). */
         void put(byte[] b) {
             if (closed || b == null || b.length == 0) return;
-            if (!q.offer(b)) overflow = true;
-        }
-
-        long written() {
-            return written;
+            if (!q.offer(b) && owner.first == this) owner.overflow = true;
         }
 
         void close() {
@@ -507,7 +682,7 @@ final class LivePreview {
                     written += b.length; // 이 스레드만 쓴다
                 }
             } catch (Exception ignored) {
-                // 엔진이 그만 읽었다 (취소·오류) — 끝
+                // 엔진이 그만 읽었다 (취소·오류·다른 파이프로 바뀜) — 끝
             }
         }
     }

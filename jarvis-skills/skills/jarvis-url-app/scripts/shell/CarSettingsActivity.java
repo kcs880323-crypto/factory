@@ -152,6 +152,17 @@ public class CarSettingsActivity extends Activity {
             render();
         });
         if (partial) renderPartialSource();
+        int endMs = CallService.endSilenceMs(this); // 1.43
+        Button eb = button(String.format(java.util.Locale.ROOT, "⏱ 말 끝 기다리기: %s초 뒤 보내기", CallAudio.secText(endMs)), false);
+        eb.setOnClickListener(v -> {
+            CallService.setEndSilenceMs(this, CallAudio.nextEndSilence(endMs));
+            render();
+        });
+        TextView ebInfo = text(13, GRAY, false);
+        ebInfo.setPadding(0, dp(2), 0, dp(2));
+        ebInfo.setText("말을 멈춘 뒤 이만큼 조용하면 자비스에 보내요 (누를 때마다 1.5 → 2 → 3 → 4 → 5초). 그 사이 이어 말하면 한 문장으로 "
+                + "이어 붙여요. 기다리지 않으려면 말 끝에 \"보내\" 또는 \"전송\"이라고 하세요 (그 낱말은 빼고 보내요 — \"메일 보내\"처럼 "
+                + "할 일이면 그대로 기다려요).");
         boolean edge = CallService.edgeOn(this);
         Button vb = button(edge ? "🗣 통화 목소리: PC 무료 Edge 뉴럴 (선희)" : "🗣 통화 목소리: 폰 고음질 TTS (기본)", false);
         vb.setOnClickListener(v -> {

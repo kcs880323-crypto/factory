@@ -76,6 +76,11 @@ function check(label, cond, detail) {
         window.__calls.push({ name: "stopSpeak", args: [], tokenOk: t === tok });
         if (t !== tok) return "";
         return window.__stopAnswer === undefined ? '{"ok":true,"stopped":true,"call":true,"phase":"listening"}' : window.__stopAnswer;
+      },
+      callSendNow: function (t) { // 바로 보내기 (1.43): 앱이 JSON 글로 바로 답한다
+        window.__calls.push({ name: "callSendNow", args: [], tokenOk: t === tok });
+        if (t !== tok) return "";
+        return window.__sendAnswer === undefined ? '{"ok":true,"sent":true,"call":true,"phase":"thinking"}' : window.__sendAnswer;
       } };
   }, TOKEN);
   await page.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
@@ -340,6 +345,9 @@ function check(label, cond, detail) {
       partialSrc: "phone", partialFirstMs: 420, partialMs: 0, previewNote: "", sttGarbled: 2, finalSrc: "phone",
       finalReason: "phone_primary" });
     out.phone = got;
+    window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "hearing", endSilenceMs: 3000, mergedSegments: 2,
+      countdownSec: 2, endBy: "word" });
+    out.wait = got;
     window.removeEventListener("urlappcallmode", h);
     return out;
   });
@@ -357,6 +365,27 @@ function check(label, cond, detail) {
     && ots.last.partialSrc === "" && ots.last.partialFirstMs === 0 && ots.last.previewNote === ""
     && ots.phone.sttGarbled === 2 && ots.last.sttGarbled === 0 && ots.phone.finalSrc === "phone"
     && ots.phone.finalReason === "phone_primary" && ots.last.finalSrc === "" && ots.last.finalReason === "", [ots.phone, ots.last]);
+  check("통화 모드 상태의 endSilenceMs·mergedSegments·countdownSec·endBy (1.43 — 말끝 3초 기다리기), 없으면 0·빈 글",
+    ots.wait && ots.wait.endSilenceMs === 3000 && ots.wait.mergedSegments === 2 && ots.wait.countdownSec === 2 && ots.wait.endBy === "word"
+    && ots.last.endSilenceMs === 0 && ots.last.mergedSegments === 0 && ots.last.countdownSec === 0 && ots.last.endBy === "", [ots.wait, ots.last]);
+
+  // 바로 보내기 (1.43): window.urlappCallSendNow — 듣는 중인 말을 3초 기다리지 않고
+  const snd = await page.evaluate(() => {
+    const before = window.__calls.length;
+    const out = { kind: typeof window.urlappCallSendNow };
+    out.sent = window.urlappCallSendNow();
+    window.__sendAnswer = '{"ok":true,"sent":false,"call":true,"phase":"listening"}';
+    out.idle = window.urlappCallSendNow();
+    window.__sendAnswer = "고장";
+    out.bad = window.urlappCallSendNow();
+    delete window.__sendAnswer;
+    out.calls = window.__calls.slice(before).map((c) => [c.name, c.tokenOk]);
+    return out;
+  });
+  check("바로 보내기: urlappCallSendNow 가 토큰과 함께 앱에 요청하고 바로 객체로 답함 (듣는 중이 아니면 sent:false, 이상한 답이면 ok:false)",
+    snd.kind === "function" && snd.sent.ok && snd.sent.sent && snd.sent.call && snd.sent.phase === "thinking"
+    && snd.idle.ok && !snd.idle.sent && snd.idle.phase === "listening" && snd.bad.ok === false && snd.bad.sent === false
+    && JSON.stringify(snd.calls) === JSON.stringify([["callSendNow", true], ["callSendNow", true], ["callSendNow", true]]), snd);
 
   // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
   const nob = await browser.newPage();
@@ -365,18 +394,18 @@ function check(label, cond, detail) {
   for (const bridge of [{ btMic: () => {}, btMicBuilt: () => false }, {}]) {
     await nob.evaluate((b) => {
       delete window.__urlappSpeech; delete window.urlappBluetoothMic; delete window.urlappCallMode; delete window.urlappStopSpeak;
-      delete window.urlappOpenTtsSettings;
+      delete window.urlappOpenTtsSettings; delete window.urlappCallSendNow;
       window.UrlAppSpeech = Object.assign({ listen() {}, stop() {}, abort() {}, speak() {}, cancelSpeak() {} },
         b.btMic ? { btMic() {}, btMicBuilt() { return false; }, callMode() {}, callModeBuilt() { return false; } } : {});
     }, { btMic: !!bridge.btMic });
     await nob.evaluate(SHIM.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
     noKinds.push(await nob.evaluate(() => typeof window.urlappBluetoothMic + "/" + typeof window.urlappCallMode + "/" + typeof window.urlappTtsVolume
-      + "/" + typeof window.urlappStopSpeak + "/" + typeof window.urlappOpenTtsSettings));
+      + "/" + typeof window.urlappStopSpeak + "/" + typeof window.urlappOpenTtsSettings + "/" + typeof window.urlappCallSendNow));
   }
   await nob.close();
   check("이어폰 마이크·통화 모드: 기능이 없는 앱·옛 앱에는 urlappBluetoothMic·urlappCallMode 가 없음 (옛 앱엔 urlappTtsVolume 도 없음)",
-    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined/undefined/undefined/undefined",
-      "undefined/undefined/undefined/undefined/undefined"]), noKinds);
+    JSON.stringify(noKinds) === JSON.stringify(["undefined/undefined/undefined/undefined/undefined/undefined",
+      "undefined/undefined/undefined/undefined/undefined/undefined"]), noKinds);
   const sig = /@JavascriptInterface\s+public void listen\(String token, String lang, boolean partial, boolean continuous\)/.test(MAIN)
     && /voice\(\)\.listen\(lang, partial, !continuous, continuous,/.test(MAIN)
     && /public boolean btMicBuilt\(String token\)/.test(MAIN) && /public void btMic\(String token, String id, String mode\)/.test(MAIN)
@@ -384,7 +413,8 @@ function check(label, cond, detail) {
     && /st\.put\("type", "call-mode"\)/.test(MAIN)
     && /public double ttsVolume\(String token, double v\)/.test(MAIN)
     && /public String stopSpeak\(String token\)/.test(MAIN) && /CallService\.cutSpeech\("web"\)/.test(MAIN)
-    && /public boolean openTtsSettings\(String token\)/.test(MAIN) && /Voice\.openTtsSettings\(MainActivity\.this\)/.test(MAIN);
+    && /public boolean openTtsSettings\(String token\)/.test(MAIN) && /Voice\.openTtsSettings\(MainActivity\.this\)/.test(MAIN)
+    && /public String callSendNow\(String token\)/.test(MAIN) && /CallService\.sendNow\(\)/.test(MAIN);
   check("앱 쪽(MainActivity) 통로가 같은 모양: listen(토큰, 언어, 중간 결과, continuous) — 한 마디 듣기만 이어폰, btMic·btMicBuilt, callMode·callModeBuilt", sig, "");
 
   // 읽어 주기

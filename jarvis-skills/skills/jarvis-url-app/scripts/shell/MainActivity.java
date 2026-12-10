@@ -1203,6 +1203,34 @@ public class MainActivity extends Activity {
             return out[0] != null ? out[0] : CallAudio.stopJson(true, CallService.on(), CallService.on() ? "listening" : "idle");
         }
 
+        /**
+         * window.urlappCallSendNow() (1.43): 이어폰 통화 모드에서 듣는 중인 말을 3초 기다리지 않고 바로 자비스에 보낸다.
+         * 답: {"ok":true, "sent":보냈는지(듣는 중이 아니면 false), "call":통화 모드인지, "phase":…} (JSON 글).
+         */
+        @JavascriptInterface
+        public String callSendNow(String token) {
+            if (!dlToken.equals(token)) return "";
+            final String[] out = {null};
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                try {
+                    boolean call = CallService.on();
+                    boolean sent = call && CallService.sendNow();
+                    out[0] = CallAudio.sendNowJson(sent, call, call ? CallAudio.phaseName(CallService.phase) : "idle");
+                } catch (RuntimeException e) {
+                    out[0] = CallAudio.sendNowJson(false, CallService.on(), "");
+                } finally {
+                    done.countDown();
+                }
+            });
+            try {
+                done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return out[0] != null ? out[0] : CallAudio.sendNowJson(false, CallService.on(), CallService.on() ? "busy" : "idle");
+        }
+
         /** window.urlappOpenTtsSettings() (1.37): 폰의 '글자 읽어주기(TTS) 설정' 화면을 연다 (없으면 접근성 설정). 열었으면 true. */
         @JavascriptInterface
         public boolean openTtsSettings(String token) {
