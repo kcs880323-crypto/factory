@@ -22,6 +22,9 @@
 // (폰의 글자 읽어주기 설정 화면 — 고음질 목소리 데이터 받기). 통화 모드 상태의 voice(설정: phone|edge)·voiceUsed(마지막으로 읽은 목소리).
 // 1.38: 통화 모드 상태의 micPaused — 끼어들 수 없는 말을 읽는 동안 녹음을 쉬는 중이면 true.
 // 1.39: partial — 말하는 중(hearing) 중간 인식 글자(/api/stt/partial, 1.3초마다), 말이 끝나면 "". partialOn — 설정 스위치.
+// 1.40: partial 을 폰 안 인식이 만들 수 있다 (거의 바로·자주 바뀜 — 안 되면 1.39 의 PC 중간 인식). partialSrc — 이번 통화의
+//       글자 출처 "phone"·"pc", partialFirstMs — 마지막 말의 '말 시작 → 첫 글자'(ms), partialMs — PC 중간 인식 왕복(ms, 폰이면 0),
+//       previewNote — 폰 인식을 못 쓴 이유 코드(sdk·unavailable·no-korean·mic-taken·not-reading·no-partials·off, 없으면 "").
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -287,7 +290,9 @@
       reason: String(ev.reason || ""), message: String(ev.message || ""),
       bargeIn: ev.bargeIn !== false, aec: String(ev.aec || ""), interrupt: String(ev.interrupt || ""),
       interruptedAt: Number(ev.interruptedAt) || 0, voice: String(ev.voice || "phone"), voiceUsed: String(ev.voiceUsed || ""),
-      micPaused: !!ev.micPaused, partial: String(ev.partial || ""), partialOn: ev.partialOn !== false };
+      micPaused: !!ev.micPaused, partial: String(ev.partial || ""), partialOn: ev.partialOn !== false,
+      partialSrc: String(ev.partialSrc || ""), partialFirstMs: Number(ev.partialFirstMs) || 0,
+      partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);

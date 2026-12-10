@@ -360,6 +360,101 @@ final class CallAudio {
         }
     }
 
+    // ---------- 폰 안 인식으로 중간 글자 (1.40, LivePreview) ----------
+
+    static final long PREVIEW_SILENT_MS = 2000;  // 이만큼 길게 말했는데 글이 하나도 안 나오면 '조용한 말'로 센다
+    static final long PREVIEW_PC_BACKUP_MS = 2000; // 폰 인식이 말 시작 뒤 이만큼 글을 안 주면 그 말은 PC 중간 인식도 함께
+    static final long PREVIEW_BLOCK_MS = 7L * 24 * 3600_000; // 엔진이 맞지 않으면 일주일 동안 PC 로만 (설정을 바꾸면 풀림)
+
+    /**
+     * 기기 안 인식의 한국어 지원: installed(받아져 있음) · pending(받는 중) · supported(받을 수 있음) · none(없음) ·
+     * unknown(목록이 모두 비어 있음 — 엔진이 알려 주지 않음, 해 본다).
+     */
+    static String koreanSupport(java.util.List<String> installed, java.util.List<String> pending, java.util.List<String> supported) {
+        if (hasKorean(installed)) return "installed";
+        if (hasKorean(pending)) return "pending";
+        if (hasKorean(supported)) return "supported";
+        boolean empty = (installed == null || installed.isEmpty()) && (pending == null || pending.isEmpty())
+                && (supported == null || supported.isEmpty());
+        return empty ? "unknown" : "none";
+    }
+
+    private static boolean hasKorean(java.util.List<String> l) {
+        if (l == null) return false;
+        for (String s : l) {
+            String t = s == null ? "" : s.trim().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+            if (t.equals("ko") || t.startsWith("ko-") || t.equals("kor")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 기기 안 인식 오류 중 '이 통화 동안 폰 인식은 그만'인 것의 이유 코드 (아니면 null). 숫자는 SpeechRecognizer.ERROR_*:
+     * 1·2 네트워크(기기 안이 아니라는 뜻), 3 소리, 4 서버, 9 권한, 11 엔진 끊김, 12·13 한국어 없음.
+     */
+    static String previewError(int code) {
+        switch (code) {
+            case 1:
+            case 2:
+                return "network";
+            case 3:
+                return "audio";
+            case 4:
+            case 11:
+                return "engine";
+            case 9:
+                return "permission";
+            case 12:
+            case 13:
+                return "no-korean";
+            default:
+                return null;
+        }
+    }
+
+    /** 한 번쯤은 그럴 수 있는 오류 (8 바쁨·10 요청 많음·14·15 확인 못 함). 5 취소·6 말 없음·7 못 알아들음은 세지 않는다. */
+    static boolean previewSoftError(int code) {
+        return code == 8 || code == 10 || code == 14 || code == 15;
+    }
+
+    /** PC 중간 인식을 보내도 되나: 폰 인식에 안 넣는 말이거나, 넣는데 2초가 지나도 폰 글이 없을 때 (첫 말에 엔진이 늦는 경우). */
+    static boolean pcBackupDue(boolean phoneFeeding, boolean phoneGotText, long now, long hearStart) {
+        if (!phoneFeeding) return true;
+        return !phoneGotText && hearStart > 0 && now - hearStart >= PREVIEW_PC_BACKUP_MS;
+    }
+
+    /** 글을 한 번도 못 받은 채 오류가 3번이거나, 2초 넘는 말 두 번에 글이 하나도 없으면 폰 인식은 그만. */
+    static boolean previewGiveUp(int softErrors, int texts, int silentUtterances) {
+        if (texts > 0) return false;
+        return softErrors >= 3 || silentUtterances >= 2;
+    }
+
+    /** 이 이유로 폰 인식이 안 됐으면 다음 통화부터 일주일 쉰다 (엔진 성질이라 다시 해도 같음). 한국어 없음 등은 매번 확인. */
+    static boolean previewBlockWorthy(String why) {
+        return "mic-taken".equals(why) || "not-reading".equals(why) || "no-partials".equals(why) || "audio".equals(why)
+                || "network".equals(why);
+    }
+
+    /** 실시간 글자를 어디서: phone(폰 안 인식, 안 되면 pc) 또는 pc. */
+    static String partialSource(String pref, boolean phonePossible, boolean blocked) {
+        return "pc".equals(pref) || !phonePossible || blocked ? "pc" : "phone";
+    }
+
+    /** 설정 창·상태에 보일 이유 글. */
+    static String previewNoteText(String why) {
+        if (why == null || why.isEmpty()) return "";
+        switch (why) {
+            case "sdk": return "안드로이드 13 미만이라 폰 안 인식을 쓸 수 없어요";
+            case "unavailable": return "이 폰에 기기 안 음성 인식이 없어요";
+            case "no-korean": return "폰에 한국어 인식 데이터가 없어요 (아래 '받기')";
+            case "mic-taken": return "폰 인식 엔진이 마이크를 따로 잡아서 PC 로 바꿨어요";
+            case "not-reading": return "폰 인식 엔진이 이어폰 소리를 받지 않아 PC 로 바꿨어요";
+            case "no-partials": return "폰 인식에서 글이 나오지 않아 PC 로 바꿨어요";
+            case "off": return "";
+            default: return "폰 인식이 안 돼서 PC 로 바꿨어요 (" + why + ")";
+        }
+    }
+
     /** 중간 글자 길이 없는 옛 사이트 (이번 통화 모드 동안 더 보내지 않는다). */
     static boolean partialUnsupported(int code) {
         return code == 404 || code == 405 || code == 501;
@@ -449,6 +544,17 @@ final class CallAudio {
     }
 
     // ---------- WAV · base64 · /api/stt ----------
+
+    /** 20ms 조각 → 16비트 little-endian 바이트 (1.40 폰 안 인식 통로에 넣는 모양 — WAV 의 data 와 같다). */
+    static byte[] pcmBytes(short[] b, int n) {
+        int m = b == null ? 0 : Math.max(0, Math.min(n, b.length));
+        byte[] out = new byte[m * 2];
+        for (int i = 0; i < m; i++) {
+            out[i * 2] = (byte) b[i];
+            out[i * 2 + 1] = (byte) (b[i] >> 8);
+        }
+        return out;
+    }
 
     /** 16비트 모노 PCM(little-endian) → WAV 파일. */
     static byte[] wav(byte[] pcm, int rate) {

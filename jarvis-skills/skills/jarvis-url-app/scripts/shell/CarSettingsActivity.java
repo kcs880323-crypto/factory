@@ -7,6 +7,7 @@ package app.jarvis.urlapp;
 //   · 짝지은 기기 중 '차로 쓰기' 고르기 (이름이 패턴에 맞는 기기는 자동)
 //   · 일반 대화 이어폰 마이크(--bt-mic): 켜기/끄기(1.34 부터 기본 끔), 지금 쓸 수 있는 블루투스 이어폰
 //   · 이어폰 통화 모드: 시작/종료, 알아들음 '삑' 소리(기본 끔)
+//   · ⌨️ 실시간 글자 방식 (1.40): 폰 안 인식(기본, 안 되면 PC) ↔ PC 중간 인식, 폰 한국어 인식 상태·데이터 받기, 최근 '말 시작 → 첫 글자'
 //   · 🔊 자비스 말하기 볼륨 (1.33): 10~100%, 기본 70% — 시스템 볼륨은 그대로 두고 읽어 주기만 (TtsVolume). 손을 떼면 그 크기로 한 번 읽어 준다.
 // 바로가기 이름: 둘 다 있으면 '블루투스', 차만 '차량 블루투스', 이어폰 마이크만 '이어폰 마이크'.
 
@@ -149,6 +150,7 @@ public class CarSettingsActivity extends Activity {
             CallService.setPartial(this, !partial);
             render();
         });
+        if (partial) renderPartialSource();
         boolean edge = CallService.edgeOn(this);
         Button vb = button(edge ? "🗣 통화 목소리: PC 무료 Edge 뉴럴 (선희)" : "🗣 통화 목소리: 폰 고음질 TTS (기본)", false);
         vb.setOnClickListener(v -> {
@@ -160,9 +162,78 @@ public class CarSettingsActivity extends Activity {
         bgInfo.setText("자비스가 말하는 중에 말씀하시면 그 말을 끊고 바로 들어요. 주변이 시끄러워 자꾸 끊기면 끄세요. "
                 + "끄면 자비스가 말하는 동안 마이크(녹음)를 쉬어요 — 주머니 속에서 소리가 지지직거리면 꺼 보세요. "
                 + "이어폰 단추를 한 번 눌러도 말만 끊겨요 (통화 모드는 계속). "
-                + "실시간 글자 표시를 켜 두면 말하는 동안 1.3초마다 자비스 PC 에 중간 인식을 물어 사이트 입력창에 글자가 차오르고, "
+                + "실시간 글자 표시를 켜 두면 말하는 동안 사이트 입력창에 글자가 차올라요 — 폰 안 인식은 거의 바로, "
+                + "PC 중간 인식은 1.3초마다 물어 1~2초쯤 늦어요. 어느 쪽이든 말이 끝나면 자비스 PC 가 다시 정확히 받아 적어요. "
                 + "끄면 말이 끝난 뒤에만 보내요 (데이터·배터리를 조금 아낌). "
                 + "통화 목소리를 PC 의 Edge 뉴럴로 바꾸면 자비스 PC 에서 문장마다 받아 읽고, 5초 안에 못 받으면 폰 목소리로 읽어요.");
+    }
+
+    private String koSupport; // 1.40: 폰 한국어 인식 지원 (null = 아직 안 봄, "checking" = 보는 중)
+
+    /** ⌨️ 실시간 글자 방식 (1.40): 폰 안 인식(빠름, 안 되면 PC) ↔ PC 중간 인식, 폰 한국어 인식 상태·받기, 최근 측정. */
+    private void renderPartialSource() {
+        boolean phone = !"pc".equals(CallService.partialSource(this));
+        Button sb = button(phone ? "⚡ 실시간 글자 방식: 폰 안 인식 (빠름, 안 되면 PC)" : "⚡ 실시간 글자 방식: PC 중간 인식", false);
+        sb.setOnClickListener(v -> {
+            CallService.setPartialSource(this, phone ? "pc" : "phone");
+            koSupport = null;
+            render();
+        });
+        StringBuilder t = new StringBuilder();
+        boolean offerDownload = false;
+        if (!phone) {
+            t.append("PC 중간 인식을 써요 — 말하고 1~2초쯤 뒤에 글자가 보여요.");
+        } else {
+            String blocked = CallService.previewBlocked(this);
+            if (koSupport == null && CallService.on() && !LivePreview.lastSupport.isEmpty()) {
+                koSupport = LivePreview.lastSupport; // 통화 중에는 인식 엔진을 하나 더 열지 않는다
+            } else if (koSupport == null) {
+                koSupport = "checking";
+                LivePreview.check(this, k -> {
+                    koSupport = k;
+                    if (!isFinishing() && !dragging) render();
+                });
+            }
+            switch (koSupport) {
+                case "checking": t.append("폰 한국어 인식을 확인하는 중…"); break;
+                case "installed": t.append("✅ 폰 한국어 인식 준비됨 — 말하는 즉시 폰 안에서 글자를 만들어요."); break;
+                case "pending": t.append("⏳ 폰이 한국어 인식 데이터를 받는 중이에요. 다 받기 전에는 PC 로 해요."); break;
+                case "supported":
+                    t.append("📥 한국어 인식 데이터를 받으면 폰 안에서 바로 글자를 만들어요 (아래 '받기'). 받기 전에는 PC 로 해요.");
+                    offerDownload = true;
+                    break;
+                case "none": t.append("이 폰의 기기 안 인식은 한국어가 없어요 — PC 중간 인식으로 해요."); break;
+                case "sdk":
+                case "unavailable": t.append(CallAudio.previewNoteText(koSupport)).append(" — PC 중간 인식으로 해요."); break;
+                default:
+                    t.append("폰이 한국어 지원 여부를 알려 주지 않았어요. 통화 모드에서 해 보고 안 되면 저절로 PC 로 바꿔요.");
+                    offerDownload = true;
+            }
+            if (!blocked.isEmpty()) {
+                t.append("\n⚠️ ").append(CallAudio.previewNoteText(blocked))
+                        .append(" — 일주일 동안 PC 로 해요 (방식을 한 번 바꿨다 돌리면 바로 다시 해 봐요).");
+            }
+        }
+        String last = CallService.partialSrc();
+        long first = CallService.partialFirstMs();
+        if (!last.isEmpty() && first > 0) {
+            t.append("\n최근 통화: ").append("phone".equals(last) ? "폰 안 인식" : "PC 중간 인식")
+                    .append(String.format(java.util.Locale.ROOT, " — 말 시작 뒤 첫 글자 %.1f초", first / 1000.0));
+        }
+        String note = CallAudio.previewNoteText(CallService.previewNote());
+        if (!note.isEmpty() && CallService.on()) t.append("\n이번 통화: ").append(note);
+        TextView st = text(13, GRAY, false);
+        st.setPadding(0, dp(2), 0, dp(2));
+        st.setText(t.toString());
+        if (offerDownload) {
+            Button db = button("📥 폰 한국어 인식 데이터 받기", false);
+            db.setOnClickListener(v -> {
+                boolean ok = LivePreview.download(this);
+                android.widget.Toast.makeText(this, ok ? "폰이 한국어 인식 데이터를 받기 시작해요 (화면이 뜨면 '받기'를 누르세요)"
+                        : "이 폰에서는 받기를 시작하지 못했어요", android.widget.Toast.LENGTH_LONG).show();
+                koSupport = null;
+            });
+        }
     }
 
     /** 🗣 자비스 목소리 (1.37): 읽어 주기 엔진 고르기·고음질 자동 고르기·들어 보기·폰의 글자 읽어주기 설정. */

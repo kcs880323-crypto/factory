@@ -3052,7 +3052,8 @@ def cmd_build(args):
             "에코 제거, 설정 창에서 끔)·이어폰 단추 한 번·사이트의 window.urlappStopSpeak() 이면 통화는 그대로 두고 읽던 말만 끊고 바로 듣는다. "
             "통화 목소리는 폰 고음질 읽어 주기가 기본, 설정 창에서 'PC 무료 Edge 뉴럴'을 고르면 문장마다 POST /api/tts {text, engine:\"edge\"} 의 MP3 — 5초 안에 안 오면 폰 목소리로. "
             "주머니 속 지지직 줄이기: 녹음 스레드 소리 우선순위·버퍼 넉넉히·소음 줄이기 없음(에코 제거는 끼어들기 켬일 때만)·단추용 무음은 처음 한 번, 끼어들기를 끄면 말하는 동안 녹음을 쉰다. "
-            "말하는 중 실시간 글자: 1.3초마다 POST /api/stt/partial → 상태의 partial(urlappcallmode) — 설정 창에서 끔)")
+            "말하는 중 실시간 글자: 안드로이드 13+ 에 한국어 기기 안 인식이 있으면 이어폰 소리를 폰 안에서 바로 글자로(인터넷 없이), "
+            "안 되면 1.3초마다 POST /api/stt/partial → 상태의 partial(urlappcallmode)·partialSrc — 설정 창에서 방식 고르기·끄기)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3917,11 +3918,13 @@ def cmd_selftest(args):
                   and re.search(r"string/sc_call\n\s+\(\) \"?이어폰 통화", resc) is not None and "drawable/urlapp_call" in resc
                   and cfgc.get("call_mode") is True and cfgc.get("bt_mic") is True
                   and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexc for c in ("CallService", "CallAudio", "CallAsker", "CallActivity", "TtsVolume",
-                                                                                   "CallAudio$Barge", "CallService$EdgeRun"))
+                                                                                   "CallAudio$Barge", "CallService$EdgeRun", "LivePreview",
+                                                                                   "LivePreview$Pipe"))
+                  and b"Landroid/speech/RecognitionSupportCallback;" in dexc
                   and b"Landroid/media/session/MediaSession;" in dexc and b"Landroid/media/audiofx/AcousticEchoCanceler;" in dexc
                   and b"Landroid/media/MediaPlayer;" in dexc and b"Landroid/media/MediaDataSource;" in dexc
                   and b"Landroid/media/audiofx/NoiseSuppressor;" not in dexc
-                  and b"/api/stt/partial" in dexc and "partialOn" in speechc
+                  and b"/api/stt/partial" in dexc and "partialOn" in speechc and "partialSrc" in speechc
                   and "urlappCallMode" in speechc and "urlappStopSpeak" in speechc,
                   (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
             check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",

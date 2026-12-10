@@ -449,6 +449,56 @@ public class CallTests {
                     && utt.length >= s3.length, utt == null ? -1 : utt.length);
         }
 
+        System.out.println("\n[폰 안 인식 실시간 글자 1.40]");
+        {
+            java.util.List<String> none = java.util.Collections.emptyList();
+            check("한국어 지원: 설치됨이 먼저 (ko·ko-KR·ko_KR 모두 한국어)", "installed".equals(CallAudio.koreanSupport(
+                    java.util.Arrays.asList("en-US", "ko_KR"), java.util.Arrays.asList("ko-KR"), none))
+                    && "installed".equals(CallAudio.koreanSupport(java.util.Arrays.asList("ko"), none, none)), "");
+            check("한국어 지원: 받는 중 → pending, 받을 수 있음 → supported", "pending".equals(CallAudio.koreanSupport(
+                    java.util.Arrays.asList("en-US"), java.util.Arrays.asList("ko-KR"), java.util.Arrays.asList("ko-KR")))
+                    && "supported".equals(CallAudio.koreanSupport(java.util.Arrays.asList("en-US"), none, java.util.Arrays.asList("KO-kr"))), "");
+            check("한국어 지원: 목록이 다 비면 unknown (엔진이 안 알려 줌 — 해 본다), 다른 말만 있으면 none",
+                    "unknown".equals(CallAudio.koreanSupport(null, none, null))
+                    && "none".equals(CallAudio.koreanSupport(java.util.Arrays.asList("en-US", "kok-IN"), none, null)), "");
+            check("인식 오류 분류: 네트워크·오디오·엔진·권한·한국어 없음, 나머지(말 없음 등)는 null",
+                    "network".equals(CallAudio.previewError(2)) && "audio".equals(CallAudio.previewError(3))
+                    && "engine".equals(CallAudio.previewError(11)) && "permission".equals(CallAudio.previewError(9))
+                    && "no-korean".equals(CallAudio.previewError(12)) && "no-korean".equals(CallAudio.previewError(13))
+                    && CallAudio.previewError(7) == null && CallAudio.previewError(6) == null, "");
+            check("가벼운 오류(바쁨·서버 끊김 등)만 세고 바로 포기하지 않음", CallAudio.previewSoftError(8) && CallAudio.previewSoftError(10)
+                    && !CallAudio.previewSoftError(7) && !CallAudio.previewSoftError(3), "");
+            check("포기: 글이 한 번이라도 나왔으면 안 함, 글 없이 오류 3번·조용한 말 2번이면 함",
+                    !CallAudio.previewGiveUp(5, 1, 5) && CallAudio.previewGiveUp(3, 0, 0) && CallAudio.previewGiveUp(0, 0, 2)
+                    && !CallAudio.previewGiveUp(2, 0, 1), "");
+            check("일주일 쉬기: 엔진 성질(마이크 따로 잡음·소리 안 읽음·글 없음·오디오·네트워크)만, 한국어 없음·꺼짐은 매번 확인",
+                    CallAudio.previewBlockWorthy("mic-taken") && CallAudio.previewBlockWorthy("not-reading")
+                    && CallAudio.previewBlockWorthy("no-partials") && !CallAudio.previewBlockWorthy("no-korean")
+                    && !CallAudio.previewBlockWorthy("off") && !CallAudio.previewBlockWorthy(null), "");
+            check("방식: 기본 폰, PC 를 골랐거나 폰이 못 하거나 쉬는 중이면 PC", "phone".equals(CallAudio.partialSource("phone", true, false))
+                    && "pc".equals(CallAudio.partialSource("pc", true, false)) && "pc".equals(CallAudio.partialSource("phone", false, false))
+                    && "pc".equals(CallAudio.partialSource("phone", true, true)), "");
+            short[] sm = {0, 1, -1, 0x1234, (short) 0x8001, 7};
+            byte[] pb = CallAudio.pcmBytes(sm, 5);
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(pb).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            boolean same = pb.length == 10;
+            for (int i = 0; same && i < 5; i++) same = bb.getShort() == sm[i];
+            check("폰 인식에 넣는 소리: little-endian 16비트, n 개까지만 (WAV 와 같은 순서)", same, java.util.Arrays.toString(pb));
+            check("폰 인식에 넣는 소리: 빈 것·넘치는 n 도 안전", CallAudio.pcmBytes(null, 5).length == 0
+                    && CallAudio.pcmBytes(sm, 99).length == 12 && CallAudio.pcmBytes(sm, -1).length == 0, "");
+            boolean texts = true;
+            for (String w : new String[] {"sdk", "unavailable", "no-korean", "mic-taken", "not-reading", "no-partials", "engine"})
+                texts &= !CallAudio.previewNoteText(w).isEmpty();
+            check("못 쓴 이유는 모두 한국어 안내가 있음, 꺼짐·없음은 빈 글", texts && CallAudio.previewNoteText("off").isEmpty()
+                    && CallAudio.previewNoteText("").isEmpty() && CallAudio.previewNoteText(null).isEmpty(), "");
+            check("PC 중간 인식: 폰에 안 넣는 말이면 늘, 폰에 넣는 말은 2초 지나도 폰 글이 없을 때만 (글이 오면 그만)",
+                    CallAudio.pcBackupDue(false, false, 100, 0) && !CallAudio.pcBackupDue(true, false, 1999, 0)
+                    && CallAudio.pcBackupDue(true, false, 12000, 10000) && !CallAudio.pcBackupDue(true, true, 99000, 10000)
+                    && !CallAudio.pcBackupDue(true, false, 99000, 0), "");
+            check("폰 인식 기다림 값: 조용한 말 2초·쉬기 7일", CallAudio.PREVIEW_SILENT_MS == 2000
+                    && CallAudio.PREVIEW_BLOCK_MS == 7L * 24 * 3600 * 1000, "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

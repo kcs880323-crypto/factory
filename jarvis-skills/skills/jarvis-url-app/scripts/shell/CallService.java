@@ -31,6 +31,10 @@ package app.jarvis.urlapp;
 //    POST /api/stt/partial 로 보내(한 번에 한 건 — 앞 요청이 안 끝났으면 건너뜀, 3+4초 제한) 받은 중간 글자를 상태의 partial 로
 //    (urlappcallmode 이벤트 → 사이트가 입력창에). 말이 끝나면 늦게 온 답은 버리고 partial 을 비운다. 최종 글은 예전처럼 /api/stt.
 //    중간 글자가 실패해도 녹음·최종 인식에는 영향이 없다. 옛 사이트(404)면 그 통화 동안 보내지 않는다. 설정 창 스위치(기본 켬).
+//  - 1.40 실시간 글자를 1초 안쪽으로: 안드로이드 13+ 에서 기기 안 음성 인식이 있으면 이 앱이 녹음한 이어폰 소리를 그 엔진에 직접 넣어
+//    (LivePreview — 인터넷 없이) 중간 글자를 받는다. 안 되면(엔진 없음·한국어 데이터 없음·소리를 안 읽음·엔진이 마이크를 따로 잡음 등)
+//    그 통화 동안 1.39 의 PC 중간 인식으로. 폰 인식에 넣는 말이라도 2초 안에 폰 글이 없으면 그 말은 PC 중간 인식도 보낸다(폰 글이 오면
+//    PC 글로 덮지 않음). 상태에 partialSrc(마지막 말의 첫 글자 출처 phone·pc)·partialFirstMs(말 시작 → 첫 글자)·partialMs(PC 왕복)·previewNote.
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -118,6 +122,8 @@ public class CallService extends Service {
     private static final ExecutorService TTS_NET = Executors.newSingleThreadExecutor();
     private static final ExecutorService PARTIAL_NET = Executors.newSingleThreadExecutor(); // 1.39: 최종 인식(NET)과 따로
     private static volatile String partialText = "";     // 1.39: 말하는 중 중간 글자 (듣는 중에만)
+    private static volatile String partialSrc = "", previewNote = ""; // 1.40: 지금 쓰는 실시간 글자 길(phone·pc), 폰 인식을 못 쓴 이유
+    private static volatile long partialFirstMs, partialMs;            // 1.40: 마지막 말의 '말 시작 → 첫 글자', PC 중간 인식 왕복
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -157,6 +163,43 @@ public class CallService extends Service {
     static void setPartial(Context c, boolean on) {
         c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putBoolean("partial", on).apply();
         changed();
+    }
+
+    /** 1.40 실시간 글자 방식: phone(폰 안 인식, 안 되면 PC — 기본) 또는 pc. */
+    static String partialSource(Context c) {
+        return "pc".equals(c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getString("partial_src", "phone")) ? "pc" : "phone";
+    }
+
+    /** 방식을 바꾸면 '일주일 쉬기'도 풀린다 (다시 해 보게). */
+    static void setPartialSource(Context c, String src) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putString("partial_src", "pc".equals(src) ? "pc" : "phone")
+                .remove("preview_bad").remove("preview_bad_at").apply();
+        changed();
+    }
+
+    /** 폰 인식이 이 폰 엔진과 맞지 않아 쉬는 중이면 그 이유 (아니면 ""). */
+    static String previewBlocked(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("urlapp_call", MODE_PRIVATE);
+        String why = p.getString("preview_bad", "");
+        long at = p.getLong("preview_bad_at", 0);
+        return why.isEmpty() || System.currentTimeMillis() - at > CallAudio.PREVIEW_BLOCK_MS ? "" : why;
+    }
+
+    private static void blockPreview(Context c, String why) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putString("preview_bad", why)
+                .putLong("preview_bad_at", System.currentTimeMillis()).apply();
+    }
+
+    static String partialSrc() {
+        return partialSrc;
+    }
+
+    static String previewNote() {
+        return previewNote;
+    }
+
+    static long partialFirstMs() {
+        return partialFirstMs;
     }
 
     static boolean edgeOn(Context c) {
@@ -258,6 +301,10 @@ public class CallService extends Service {
             o.put("micPaused", on() && micPaused);
             o.put("partialOn", partialOn(c));
             o.put("partial", on() && phase == CallAudio.HEARING ? partialText : "");
+            o.put("partialSrc", on() ? partialSrc : "");
+            o.put("partialFirstMs", partialFirstMs);
+            o.put("partialMs", partialMs);
+            o.put("previewNote", previewNote);
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -317,6 +364,10 @@ public class CallService extends Service {
     private boolean kicked;                      // 1.38: 이어폰 단추용 무음을 이번 통화 모드에서 냈는지
     private volatile int partialId;              // 1.39: 지금 듣는 말 번호 (녹음 스레드가 올림 — 늦게 온 중간 글자는 버린다)
     private volatile boolean partialBusy, partialDown; // 중간 글자 요청 중 / 옛 사이트라 안 보냄
+    private volatile LivePreview preview;        // 1.40: 폰 안 인식 (메인이 만들고 녹음 스레드가 소리를 넣는다)
+    private long hearAt;                         // 1.40: 지금 말이 시작된 때 (메인 — 첫 글자까지 시간을 잰다)
+    private int firstFor = -1;                   // 첫 글자 시간을 잰 말 번호
+    private volatile int phoneFor = -1;          // 폰 안 인식 글이 나온 말 번호 (그 말은 PC 중간 인식을 그만 보낸다)
     private int lastStartId;
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
@@ -390,6 +441,11 @@ public class CallService extends Service {
         partialText = "";
         partialBusy = false;
         partialDown = false;
+        partialFirstMs = 0;
+        partialMs = 0;
+        firstFor = -1;
+        phoneFor = -1;
+        startPreview();
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.cancel(END_ID);
@@ -439,6 +495,9 @@ public class CallService extends Service {
         micRest = false;
         micPaused = false;
         partialText = "";
+        LivePreview pv = preview;
+        preview = null;
+        if (pv != null) pv.destroy();
         lastReason = reason;
         turn++; // 늦게 오는 답은 버린다
         stopMedia(); // 단추를 바로 놓는다 (평소 음악·유튜브 단추에 영향이 없게)
@@ -496,6 +555,7 @@ public class CallService extends Service {
         boolean aecOn = aec != null;
         long hearStart = 0, partialSent = 0;         // 1.39: 이 말이 시작된 때·중간 글자를 마지막으로 보낸 때
         boolean partialPref = partialOn(this);
+        LivePreview.Pipe feed = null;                // 1.40: 지금 말을 폰 안 인식에 넣는 통로 (없으면 PC 중간 인식)
         boolean paused = false;
         long pausedCheck = 0;
         try {
@@ -518,6 +578,7 @@ public class CallService extends Service {
                             vad.reset();
                             partialId++;
                         }
+                        feed = endFeed(feed);
                         wasHearing = false;
                         hearStart = 0;
                     } else {
@@ -587,6 +648,11 @@ public class CallService extends Service {
                         gate = null;
                     }
                     partialPref = partialOn(this);
+                    if (feed != null && micSilenced(rec)) { // 1.40: 폰 인식 엔진이 마이크를 따로 잡아 이 앱 녹음이 막혔다
+                        LivePreview pv = preview;
+                        if (pv != null) MAIN.post(() -> pv.fail("mic-taken"));
+                        feed = endFeed(feed);
+                    }
                     if (!listening) lastSpeech = now; // 말이 없던 시간은 듣는 동안만 센다
                     else if (now - lastSpeech > IDLE_END_MS) {
                         MAIN.post(() -> end("idle"));
@@ -607,6 +673,8 @@ public class CallService extends Service {
                             partialId++; // 1.39: 끼어든 말도 새 말 — 중간 글자를 처음부터
                             hearStart = now;
                             partialSent = 0;
+                            feed = endFeed(feed);
+                            if (partialPref) feed = startFeed(partialId, vad);
                             gate = null;
                             wasHearing = true;
                             muteUntil = 0;
@@ -621,6 +689,7 @@ public class CallService extends Service {
                         vad.reset();
                         partialId++;
                     }
+                    feed = endFeed(feed);
                     wasHearing = false;
                     hearStart = 0;
                     continue;
@@ -632,19 +701,29 @@ public class CallService extends Service {
                     partialId++;
                     hearStart = now;
                     partialSent = 0;
+                    feed = endFeed(feed);
+                    if (partialPref) feed = startFeed(partialId, vad); // 1.40: 폰 안 인식에 말 앞부분부터 (이 조각 포함)
+                } else if (h && feed != null) {
+                    LivePreview pv = preview;
+                    if (pv == null || !pv.ready()) feed = endFeed(feed); // 도중에 폰 인식이 안 됨 — 이 말부터 PC 로
+                    else feed.put(CallAudio.pcmBytes(buf, n));
                 } else if (!h && wasHearing) {
                     partialId++;
                     hearStart = 0;
+                    feed = endFeed(feed); // 말 끝 — 통로를 닫으면 엔진이 마지막 글을 준다 (최종 글은 PC /api/stt)
                 }
                 if (h != wasHearing) {
                     wasHearing = h;
+                    final long at = now;
                     MAIN.post(() -> {
                         if (!listening || ended) return;
+                        if (h) hearAt = at;
                         setPhase(h ? CallAudio.HEARING : CallAudio.LISTENING);
                         if (h && SystemClock.elapsedRealtime() - lastNetAt > REWARM_AFTER_MS) warm(); // 말하는 사이에 데운다
                     });
                 }
-                if (h && partialPref && !partialDown && CallAudio.partialDue(now, hearStart, partialSent, partialBusy)) {
+                if (h && partialPref && !partialDown && CallAudio.pcBackupDue(feed != null, phoneFor == partialId, now, hearStart)
+                        && CallAudio.partialDue(now, hearStart, partialSent, partialBusy)) { // 1.40: 폰이 2초 넘게 글을 안 주면 PC 로도
                     byte[] snap = vad.snapshot(CallAudio.PARTIAL_MAX_MS); // 지금까지의 말 (최근 12초)
                     if (snap != null && snap.length >= CallAudio.PARTIAL_MIN_MS * RATE / 1000 * 2) {
                         partialSent = now;
@@ -659,6 +738,7 @@ public class CallService extends Service {
                 }
             }
         } finally {
+            endFeed(feed);
             barging = false;
             micPaused = false;
             try {
@@ -837,7 +917,10 @@ public class CallService extends Service {
             stopPlayer();
         }
         noteCut("voice");
-        if (listening) setPhase(CallAudio.HEARING);
+        if (listening) {
+            hearAt = SystemClock.elapsedRealtime();
+            setPhase(CallAudio.HEARING);
+        }
     }
 
     private static void noteCut(String how) {
@@ -1370,6 +1453,87 @@ public class CallService extends Service {
         }
     }
 
+    // ---------- 폰 안 인식 실시간 글자 (1.40) ----------
+
+    /** 메인: 통화 모드를 시작할 때 폰 안 인식을 준비한다 (설정·폰이 맞을 때만). */
+    private void startPreview() {
+        LivePreview old = preview;
+        preview = null;
+        if (old != null) old.destroy();
+        String blocked = previewBlocked(this);
+        boolean possible = LivePreview.possible(this);
+        String src = CallAudio.partialSource(partialSource(this), possible, !blocked.isEmpty());
+        partialSrc = src;
+        if (!partialOn(this)) {
+            previewNote = "off";
+            return;
+        }
+        if ("pc".equals(src)) {
+            previewNote = !blocked.isEmpty() ? blocked : !possible ? (Build.VERSION.SDK_INT < 33 ? "sdk" : "unavailable") : "off";
+            return;
+        }
+        previewNote = "";
+        preview = new LivePreview(this, new LivePreview.Sink() {
+            @Override
+            public void text(int id, String text) {
+                phoneFor = id;
+                partialShow(id, text, "phone");
+            }
+
+            @Override
+            public void failed(String why) {
+                preview = null;
+                previewNote = why;
+                partialSrc = "pc";
+                if (CallAudio.previewBlockWorthy(why)) blockPreview(CallService.this, why);
+                changed();
+            }
+        });
+    }
+
+    /** 녹음 스레드: 이 말을 폰 안 인식에 넣기 시작한다 (못 쓰면 null — PC 중간 인식으로). */
+    private LivePreview.Pipe startFeed(int id, CallAudio.Vad vad) {
+        LivePreview pv = preview;
+        if (pv == null || !pv.ready()) return null;
+        return pv.begin(id, vad.snapshot(CallAudio.PARTIAL_MAX_MS));
+    }
+
+    /** 녹음 스레드: 통로를 닫는다. 늘 null. */
+    private LivePreview.Pipe endFeed(LivePreview.Pipe f) {
+        if (f == null) return null;
+        LivePreview pv = preview;
+        if (pv != null) pv.finish(f);
+        else {
+            f.close();
+            f.closeRead();
+        }
+        return null;
+    }
+
+    /** 이 앱 녹음이 다른 녹음에 밀려 무음이 됐는지 (안드로이드 10+). */
+    private static boolean micSilenced(AudioRecord rec) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        try {
+            android.media.AudioRecordingConfiguration c = rec.getActiveRecordingConfiguration();
+            return c != null && c.isClientSilenced();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** 메인: 중간 글자를 상태에 (폰·PC 어느 쪽이든). 아직 같은 말을 듣는 중일 때만. 첫 글자까지 시간을 잰다. */
+    private void partialShow(int id, String text, String src) {
+        if (ended || id != partialId || !listening || phase != CallAudio.HEARING || text == null || text.isEmpty()
+                || text.equals(partialText)) return;
+        if (firstFor != id) {
+            firstFor = id;
+            if (hearAt > 0) partialFirstMs = Math.max(0, SystemClock.elapsedRealtime() - hearAt);
+            partialSrc = src; // 마지막 말의 첫 글자가 어디서 왔나 (폰이 늦어 PC 가 먼저 줬으면 pc)
+        }
+        partialText = text.length() > CallAudio.PARTIAL_TEXT_MAX ? text.substring(text.length() - CallAudio.PARTIAL_TEXT_MAX) : text;
+        changed();
+    }
+
     // ---------- /api/stt/partial (1.39 — 말하는 중 실시간 글자) ----------
 
     /** 녹음 스레드가 부른다: 지금까지의 말을 중간 인식으로 보낸다 (한 번에 한 건 — 끝날 때까지 다음은 건너뛴다). */
@@ -1381,10 +1545,12 @@ public class CallService extends Service {
                 int code = 0;
                 String text = "";
                 try {
+                    long t0 = SystemClock.elapsedRealtime();
                     Resp r = post(app, "/api/stt/partial", CallAudio.sttBody(CallAudio.wav(pcm, RATE)),
                             CallAudio.PARTIAL_CONNECT_MS, CallAudio.PARTIAL_READ_MS);
                     code = r.code;
                     text = CallAudio.partialText(r.code, r.body);
+                    if (r.code == 200) partialMs = SystemClock.elapsedRealtime() - t0; // 1.40: 보내고 받기까지
                 } catch (Throwable ignored) {
                     // 중간 글자는 실패해도 그만 — 최종 인식(/api/stt)은 따로
                 } finally {
@@ -1401,9 +1567,8 @@ public class CallService extends Service {
 
     private void partialDone(int id, int code, String text) {
         if (CallAudio.partialUnsupported(code)) partialDown = true; // 옛 사이트 — 이번 통화 동안 더 보내지 않는다
-        if (ended || id != partialId || !listening || phase != CallAudio.HEARING || text.isEmpty() || text.equals(partialText)) return;
-        partialText = text;
-        changed();
+        if (phoneFor == id) return; // 이 말은 폰 안 인식이 이미 글을 주고 있다 (늦게 온 PC 글로 덮지 않는다)
+        partialShow(id, text, "pc");
     }
 
     // ---------- /api/stt ----------
