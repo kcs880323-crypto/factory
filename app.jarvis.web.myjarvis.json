@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 45,
- "version_name": "1.45",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v45.bin",
- "sha256": "069035e72c4bd7a6efb5d834b07e21c0236252686f358739e40630caab38cd78",
- "size": 2382925,
- "notes": "통화 모드 개선 (잡음 줄이기 설정·진단)",
- "published_at": "2026-12-10 09:49",
+ "version_code": 46,
+ "version_name": "1.46",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v46.bin",
+ "sha256": "b6ba4e630b695ba32e1f2a44308911648d74af5225180531e10e92567443d04b",
+ "size": 2387021,
+ "notes": "음성 듣기 개선 (말 사이 쉬어도 앞말 유지)",
+ "published_at": "2026-12-10 13:13",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "7987fba054e9d8ceca93920a5354cae724136807b6000c35fb9d7ea2333ec496"
+ "apk_sha256": "d8ac6254ac37b7345304a920bacf21d1a402206d14b1258bc1349d85da3b711f"
 }
