@@ -334,6 +334,8 @@ function check(label, cond, detail) {
     out.last = got;
     window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "speaking", micPaused: true });
     out.paused = got;
+    window.__urlappSpeechEvent({ type: "call-mode", on: true, phase: "hearing", partial: "오늘 주식", partialOn: true });
+    out.part = got;
     window.removeEventListener("urlappcallmode", h);
     return out;
   });
@@ -344,6 +346,8 @@ function check(label, cond, detail) {
     && ots.last.voiceUsed === "", ots.last);
   check("통화 모드 상태의 micPaused (1.38 — 녹음을 쉬는 중), 없으면 false", ots.paused && ots.paused.micPaused === true
     && ots.last.micPaused === false && ots.first.micPaused === false, [ots.paused, ots.last]);
+  check("통화 모드 상태의 partial (1.39 — 말하는 중 중간 글자)·partialOn, 없으면 빈 글·켬", ots.part && ots.part.partial === "오늘 주식"
+    && ots.part.partialOn === true && ots.last.partial === "" && ots.last.partialOn === true, [ots.part, ots.last]);
 
   // 이어폰 마이크 기능이 없는 앱(btMicBuilt=false)·옛 앱(btMic 없음)에는 urlappBluetoothMic 을 만들지 않는다
   const nob = await browser.newPage();

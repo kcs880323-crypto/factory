@@ -407,6 +407,48 @@ public class CallTests {
                     && !CallAudio.wantEchoCanceler(false), "");
         }
 
+        System.out.println("\n[말하는 중 실시간 글자 1.39]");
+        {
+            check("중간 글자: 말 시작 1.2초 전에는 안 보냄, 1.2초부터 첫 번째", !CallAudio.partialDue(10_000 + 1199, 10_000, 0, false)
+                    && CallAudio.partialDue(10_000 + 1200, 10_000, 0, false), "");
+            check("중간 글자: 그 뒤 1.3초 간격", !CallAudio.partialDue(20_000, 10_000, 18_800, false)
+                    && CallAudio.partialDue(20_100, 10_000, 18_800, false), "");
+            check("중간 글자: 앞 요청이 안 끝났으면(busy) 건너뜀, 말이 없으면(hearStart 0) 안 보냄",
+                    !CallAudio.partialDue(20_000, 10_000, 0, true) && !CallAudio.partialDue(20_000, 0, 0, false), "");
+            check("중간 글자 응답: text 를 읽고 공백 정리", "오늘 주식 시장".equals(CallAudio.partialText(200,
+                    "{\"text\":\" 오늘  주식\\n시장 \",\"seconds\":3.2,\"ms\":380,\"engine\":\"sensevoice\",\"partial\":true}")), "");
+            check("중간 글자 응답: busy·200 아님·JSON 아님·빈 글이면 \"\"", CallAudio.partialText(200, "{\"text\":\"\",\"busy\":true,\"partial\":true}").isEmpty()
+                    && CallAudio.partialText(200, "{\"text\":\"x\",\"busy\":true}").isEmpty()
+                    && CallAudio.partialText(503, "{\"text\":\"x\"}").isEmpty() && CallAudio.partialText(200, "<html>").isEmpty()
+                    && CallAudio.partialText(200, null).isEmpty(), "");
+            String longText = "가".repeat(500) + "끝";
+            String cut = CallAudio.partialText(200, new JSONObject().put("text", longText).toString());
+            check("중간 글자 응답: 너무 길면 뒤쪽 400자만 (지금 말하는 부분)", cut.length() == CallAudio.PARTIAL_TEXT_MAX && cut.endsWith("끝"), cut.length());
+            check("옛 사이트(404·405·501)면 그 통화 동안 중간 글자를 보내지 않음, 다른 오류는 계속", CallAudio.partialUnsupported(404)
+                    && CallAudio.partialUnsupported(405) && CallAudio.partialUnsupported(501) && !CallAudio.partialUnsupported(503)
+                    && !CallAudio.partialUnsupported(0) && !CallAudio.partialUnsupported(401), "");
+
+            Random pr = new Random(7);
+            CallAudio.Vad v = new CallAudio.Vad(R);
+            int[] idx = {0};
+            check("녹음 사본: 듣는 중이 아니면 없음", v.snapshot(CallAudio.PARTIAL_MAX_MS) == null, "");
+            for (int i = 0; i < 25; i++) v.offer(frame(0, idx[0]++, pr), F);         // 0.5초 조용
+            for (int i = 0; i < 100; i++) v.offer(frame(3000, idx[0]++, pr), F);     // 2초 말
+            byte[] s1 = v.snapshot(CallAudio.PARTIAL_MAX_MS);
+            check("녹음 사본: 듣는 중이면 지금까지의 말 (앞 0.3초 포함, 약 2.3초)", v.hearing() && s1 != null
+                    && s1.length >= R * 2 * 2 && s1.length <= R * 2 * 3, s1 == null ? -1 : s1.length);
+            byte[] s2 = v.snapshot(1000);
+            check("녹음 사본: 길면 최근 부분만 (1초면 32000바이트, 끝이 같음)", s2 != null && s2.length == R * 2
+                    && s2[s2.length - 1] == s1[s1.length - 1] && s2[0] == s1[s1.length - R * 2], s2 == null ? -1 : s2.length);
+            for (int i = 0; i < 10; i++) v.offer(frame(3000, idx[0]++, pr), F);
+            byte[] s3 = v.snapshot(CallAudio.PARTIAL_MAX_MS);
+            check("녹음 사본: 사본을 떠도 듣던 말은 그대로 이어짐", v.hearing() && s3.length == s1.length + 10 * F * 2, s3.length - s1.length);
+            byte[] utt = null;
+            for (int i = 0; i < 60 && utt == null; i++) utt = v.offer(frame(0, idx[0]++, pr), F);
+            check("녹음 사본: 말이 끝나면 없음 (최종 말은 예전대로 나옴)", utt != null && v.snapshot(CallAudio.PARTIAL_MAX_MS) == null
+                    && utt.length >= s3.length, utt == null ? -1 : utt.length);
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

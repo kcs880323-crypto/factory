@@ -27,6 +27,10 @@ package app.jarvis.urlapp;
 //    소음 줄이기(NoiseSuppressor)는 붙이지 않고(이어폰이 이미 다듬어서 겹치면 뭉개짐) 에코 제거는 말로 끼어들기를 쓸 때만,
 //    이어폰 단추용 0.1초 무음은 말할 때마다가 아니라 통화 모드에서 처음 듣기 시작할 때 한 번만(읽기 시작과 겹치지 않게),
 //    끼어들 수 없는 말(설정 꺼짐·끝내기 전 마지막 말)을 읽는 동안은 녹음(AudioRecord)을 멈춰 둔다. CPU 깨우기(PARTIAL_WAKE_LOCK)는 1.32 부터.
+//  - 1.39 말하는 중 실시간 글자: 말을 듣는 동안(hearing) 1.2초 뒤부터 1.3초마다 지금까지의 녹음(최근 12초)을 사이트의
+//    POST /api/stt/partial 로 보내(한 번에 한 건 — 앞 요청이 안 끝났으면 건너뜀, 3+4초 제한) 받은 중간 글자를 상태의 partial 로
+//    (urlappcallmode 이벤트 → 사이트가 입력창에). 말이 끝나면 늦게 온 답은 버리고 partial 을 비운다. 최종 글은 예전처럼 /api/stt.
+//    중간 글자가 실패해도 녹음·최종 인식에는 영향이 없다. 옛 사이트(404)면 그 통화 동안 보내지 않는다. 설정 창 스위치(기본 켬).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -112,6 +116,8 @@ public class CallService extends Service {
     static final int TTS_CONNECT_MS = 5000, TTS_READ_MS = 5000; // PC 목소리를 이만큼 못 받으면 폰 목소리로
     static final long EDGE_BACKOFF_MS = 120_000;
     private static final ExecutorService TTS_NET = Executors.newSingleThreadExecutor();
+    private static final ExecutorService PARTIAL_NET = Executors.newSingleThreadExecutor(); // 1.39: 최종 인식(NET)과 따로
+    private static volatile String partialText = "";     // 1.39: 말하는 중 중간 글자 (듣는 중에만)
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -143,6 +149,16 @@ public class CallService extends Service {
     }
 
     /** 1.37 통화 목소리: true = PC 무료 Edge 뉴럴(/api/tts), false = 폰 고음질 TTS (기본). */
+    /** 1.39 말하는 중 실시간 글자 (설정 창 스위치, 기본 켬). */
+    static boolean partialOn(Context c) {
+        return c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getBoolean("partial", true);
+    }
+
+    static void setPartial(Context c, boolean on) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putBoolean("partial", on).apply();
+        changed();
+    }
+
     static boolean edgeOn(Context c) {
         return "edge".equals(c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getString("voice", "phone"));
     }
@@ -240,6 +256,8 @@ public class CallService extends Service {
             o.put("voice", edgeOn(c) ? "edge" : "phone");
             o.put("voiceUsed", on() ? voiceUsed : "");
             o.put("micPaused", on() && micPaused);
+            o.put("partialOn", partialOn(c));
+            o.put("partial", on() && phase == CallAudio.HEARING ? partialText : "");
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -297,6 +315,8 @@ public class CallService extends Service {
     private volatile boolean micRest;            // 1.38: 끼어들 수 없는 말을 읽는 중 — 녹음을 쉰다
     private static volatile boolean micPaused;   // 1.38: 지금 녹음을 쉬는 중 (상태 칸)
     private boolean kicked;                      // 1.38: 이어폰 단추용 무음을 이번 통화 모드에서 냈는지
+    private volatile int partialId;              // 1.39: 지금 듣는 말 번호 (녹음 스레드가 올림 — 늦게 온 중간 글자는 버린다)
+    private volatile boolean partialBusy, partialDown; // 중간 글자 요청 중 / 옛 사이트라 안 보냄
     private int lastStartId;
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
@@ -367,6 +387,9 @@ public class CallService extends Service {
         micRest = false;
         micPaused = false;
         kicked = false;
+        partialText = "";
+        partialBusy = false;
+        partialDown = false;
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) nm.cancel(END_ID);
@@ -415,6 +438,7 @@ public class CallService extends Service {
         bargeArmed = false;
         micRest = false;
         micPaused = false;
+        partialText = "";
         lastReason = reason;
         turn++; // 늦게 오는 답은 버린다
         stopMedia(); // 단추를 바로 놓는다 (평소 음악·유튜브 단추에 영향이 없게)
@@ -470,6 +494,8 @@ public class CallService extends Service {
         CallAudio.Barge gate = null; // 말로 끼어들기 (자비스가 말하는 동안)
         int gateGen = -1;
         boolean aecOn = aec != null;
+        long hearStart = 0, partialSent = 0;         // 1.39: 이 말이 시작된 때·중간 글자를 마지막으로 보낸 때
+        boolean partialPref = partialOn(this);
         boolean paused = false;
         long pausedCheck = 0;
         try {
@@ -488,8 +514,12 @@ public class CallService extends Service {
                             // 이미 멈춤
                         }
                         gate = null;
-                        if (wasHearing || vad.hearing()) vad.reset();
+                        if (wasHearing || vad.hearing()) {
+                            vad.reset();
+                            partialId++;
+                        }
                         wasHearing = false;
+                        hearStart = 0;
                     } else {
                         boolean want = CallAudio.wantEchoCanceler(bargeOn(this));
                         if (want != effectsFor) {
@@ -556,6 +586,7 @@ public class CallService extends Service {
                         aecOn = aec != null;
                         gate = null;
                     }
+                    partialPref = partialOn(this);
                     if (!listening) lastSpeech = now; // 말이 없던 시간은 듣는 동안만 센다
                     else if (now - lastSpeech > IDLE_END_MS) {
                         MAIN.post(() -> end("idle"));
@@ -573,6 +604,9 @@ public class CallService extends Service {
                             barging = true;
                             bargeArmed = false;
                             vad.begin(gate.pre(), gate.voicedSamples());
+                            partialId++; // 1.39: 끼어든 말도 새 말 — 중간 글자를 처음부터
+                            hearStart = now;
+                            partialSent = 0;
                             gate = null;
                             wasHearing = true;
                             muteUntil = 0;
@@ -583,13 +617,25 @@ public class CallService extends Service {
                         continue;
                     }
                     gate = null;
-                    if (wasHearing || vad.hearing()) vad.reset();
+                    if (wasHearing || vad.hearing()) {
+                        vad.reset();
+                        partialId++;
+                    }
                     wasHearing = false;
+                    hearStart = 0;
                     continue;
                 }
                 byte[] utt = vad.offer(buf, n);
                 boolean h = vad.hearing();
                 if (!h) barging = false;
+                if (h && !wasHearing) { // 1.39: 새 말 — 중간 글자 번호를 올린다 (앞 말의 늦은 답은 버려진다)
+                    partialId++;
+                    hearStart = now;
+                    partialSent = 0;
+                } else if (!h && wasHearing) {
+                    partialId++;
+                    hearStart = 0;
+                }
                 if (h != wasHearing) {
                     wasHearing = h;
                     MAIN.post(() -> {
@@ -597,6 +643,13 @@ public class CallService extends Service {
                         setPhase(h ? CallAudio.HEARING : CallAudio.LISTENING);
                         if (h && SystemClock.elapsedRealtime() - lastNetAt > REWARM_AFTER_MS) warm(); // 말하는 사이에 데운다
                     });
+                }
+                if (h && partialPref && !partialDown && CallAudio.partialDue(now, hearStart, partialSent, partialBusy)) {
+                    byte[] snap = vad.snapshot(CallAudio.PARTIAL_MAX_MS); // 지금까지의 말 (최근 12초)
+                    if (snap != null && snap.length >= CallAudio.PARTIAL_MIN_MS * RATE / 1000 * 2) {
+                        partialSent = now;
+                        sendPartial(partialId, snap);
+                    }
                 }
                 if (utt != null) {
                     listening = false;
@@ -1317,6 +1370,42 @@ public class CallService extends Service {
         }
     }
 
+    // ---------- /api/stt/partial (1.39 — 말하는 중 실시간 글자) ----------
+
+    /** 녹음 스레드가 부른다: 지금까지의 말을 중간 인식으로 보낸다 (한 번에 한 건 — 끝날 때까지 다음은 건너뛴다). */
+    private void sendPartial(int id, byte[] pcm) {
+        Context app = getApplicationContext();
+        partialBusy = true;
+        try {
+            PARTIAL_NET.execute(() -> {
+                int code = 0;
+                String text = "";
+                try {
+                    Resp r = post(app, "/api/stt/partial", CallAudio.sttBody(CallAudio.wav(pcm, RATE)),
+                            CallAudio.PARTIAL_CONNECT_MS, CallAudio.PARTIAL_READ_MS);
+                    code = r.code;
+                    text = CallAudio.partialText(r.code, r.body);
+                } catch (Throwable ignored) {
+                    // 중간 글자는 실패해도 그만 — 최종 인식(/api/stt)은 따로
+                } finally {
+                    partialBusy = false;
+                }
+                int c = code;
+                String t = text;
+                MAIN.post(() -> partialDone(id, c, t));
+            });
+        } catch (RuntimeException e) {
+            partialBusy = false;
+        }
+    }
+
+    private void partialDone(int id, int code, String text) {
+        if (CallAudio.partialUnsupported(code)) partialDown = true; // 옛 사이트 — 이번 통화 동안 더 보내지 않는다
+        if (ended || id != partialId || !listening || phase != CallAudio.HEARING || text.isEmpty() || text.equals(partialText)) return;
+        partialText = text;
+        changed();
+    }
+
     // ---------- /api/stt ----------
 
     static final class Stt {
@@ -1514,6 +1603,7 @@ public class CallService extends Service {
 
     private void setPhase(int p) {
         phase = p;
+        if (p != CallAudio.HEARING) partialText = ""; // 1.39: 듣는 중이 아니면 중간 글자를 비운다
         updateNote();
         changed();
     }

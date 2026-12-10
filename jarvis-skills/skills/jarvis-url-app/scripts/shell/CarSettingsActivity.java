@@ -143,6 +143,12 @@ public class CarSettingsActivity extends Activity {
             CallService.setBarge(this, !barge);
             render();
         });
+        boolean partial = CallService.partialOn(this);
+        Button pb = button(partial ? "⌨️ 말하는 중 실시간 글자 표시: 켜짐" : "⌨️ 말하는 중 실시간 글자 표시: 꺼짐", false);
+        pb.setOnClickListener(v -> {
+            CallService.setPartial(this, !partial);
+            render();
+        });
         boolean edge = CallService.edgeOn(this);
         Button vb = button(edge ? "🗣 통화 목소리: PC 무료 Edge 뉴럴 (선희)" : "🗣 통화 목소리: 폰 고음질 TTS (기본)", false);
         vb.setOnClickListener(v -> {
@@ -154,6 +160,8 @@ public class CarSettingsActivity extends Activity {
         bgInfo.setText("자비스가 말하는 중에 말씀하시면 그 말을 끊고 바로 들어요. 주변이 시끄러워 자꾸 끊기면 끄세요. "
                 + "끄면 자비스가 말하는 동안 마이크(녹음)를 쉬어요 — 주머니 속에서 소리가 지지직거리면 꺼 보세요. "
                 + "이어폰 단추를 한 번 눌러도 말만 끊겨요 (통화 모드는 계속). "
+                + "실시간 글자 표시를 켜 두면 말하는 동안 1.3초마다 자비스 PC 에 중간 인식을 물어 사이트 입력창에 글자가 차오르고, "
+                + "끄면 말이 끝난 뒤에만 보내요 (데이터·배터리를 조금 아낌). "
                 + "통화 목소리를 PC 의 Edge 뉴럴로 바꾸면 자비스 PC 에서 문장마다 받아 읽고, 5초 안에 못 받으면 폰 목소리로 읽어요.");
     }
 

@@ -21,6 +21,7 @@
 // 목소리(1.37): 앱의 읽어 주기는 삼성·구글 고음질 한국어 목소리(여성 톤 우선)를 먼저 고른다. window.urlappOpenTtsSettings() → true|false
 // (폰의 글자 읽어주기 설정 화면 — 고음질 목소리 데이터 받기). 통화 모드 상태의 voice(설정: phone|edge)·voiceUsed(마지막으로 읽은 목소리).
 // 1.38: 통화 모드 상태의 micPaused — 끼어들 수 없는 말을 읽는 동안 녹음을 쉬는 중이면 true.
+// 1.39: partial — 말하는 중(hearing) 중간 인식 글자(/api/stt/partial, 1.3초마다), 말이 끝나면 "". partialOn — 설정 스위치.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -286,7 +287,7 @@
       reason: String(ev.reason || ""), message: String(ev.message || ""),
       bargeIn: ev.bargeIn !== false, aec: String(ev.aec || ""), interrupt: String(ev.interrupt || ""),
       interruptedAt: Number(ev.interruptedAt) || 0, voice: String(ev.voice || "phone"), voiceUsed: String(ev.voiceUsed || ""),
-      micPaused: !!ev.micPaused };
+      micPaused: !!ev.micPaused, partial: String(ev.partial || ""), partialOn: ev.partialOn !== false };
   }
   function onCallMode(ev) {
     var st = callState(ev);

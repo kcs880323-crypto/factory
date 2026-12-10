@@ -161,6 +161,17 @@ final class CallAudio {
             return out;
         }
 
+        /**
+         * 1.39: 듣는 중인 말의 지금까지 녹음(16비트 PCM) — 앞부분을 잘라 최근 maxMs 만. 듣는 중이 아니면 null.
+         * 말하는 중 실시간 글자(/api/stt/partial)에 쓴다. 듣던 말에는 손대지 않는다 (복사본).
+         */
+        byte[] snapshot(int maxMs) {
+            if (!open || pcm == null) return null;
+            byte[] all = pcm.toByteArray();
+            int max = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, (long) maxMs * rate / 1000 * 2));
+            return all.length <= max ? all : Arrays.copyOfRange(all, all.length - max, all.length);
+        }
+
         private void write(short[] f, int n) {
             byte[] bytes = new byte[n * 2];
             for (int i = 0; i < n; i++) {
@@ -316,6 +327,42 @@ final class CallAudio {
      */
     static boolean wantEchoCanceler(boolean bargeSetting) {
         return bargeSetting;
+    }
+
+    // ---------- 말하는 중 실시간 글자 (1.39, POST /api/stt/partial) ----------
+
+    static final int PARTIAL_FIRST_MS = 1200;    // 말 시작 뒤 이만큼 지나야 처음 보낸다
+    static final int PARTIAL_EVERY_MS = 1300;    // 그 뒤 이 간격으로 (앞 요청이 끝났을 때만)
+    static final int PARTIAL_MAX_MS = 12_000;    // 길어지면 최근 12초만
+    static final int PARTIAL_MIN_MS = 600;       // 이보다 짧은 녹음은 보내지 않는다
+    static final int PARTIAL_CONNECT_MS = 3000, PARTIAL_READ_MS = 4000;
+    static final int PARTIAL_TEXT_MAX = 400;
+
+    /**
+     * 지금 중간 글자를 보낼 때인지: 앞 요청이 아직 안 끝났으면(busy) 이번엔 건너뛴다 (밀리지 않게).
+     * hearStart = 말이 시작된 때, lastSent = 이 말에서 마지막으로 보낸 때(0 = 아직).
+     */
+    static boolean partialDue(long now, long hearStart, long lastSent, boolean busy) {
+        if (busy || hearStart <= 0 || now - hearStart < PARTIAL_FIRST_MS) return false;
+        return lastSent <= 0 || now - lastSent >= PARTIAL_EVERY_MS;
+    }
+
+    /** /api/stt/partial 응답의 중간 글자. 200 이 아니거나 busy(서버가 앞 조각 처리 중)·못 읽으면 "". */
+    static String partialText(int code, String body) {
+        if (code != 200) return "";
+        try {
+            JSONObject o = new JSONObject(body == null ? "" : body);
+            if (o.optBoolean("busy", false)) return "";
+            String t = o.optString("text", "").replaceAll("\\s+", " ").trim();
+            return t.length() > PARTIAL_TEXT_MAX ? t.substring(t.length() - PARTIAL_TEXT_MAX) : t;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 중간 글자 길이 없는 옛 사이트 (이번 통화 모드 동안 더 보내지 않는다). */
+    static boolean partialUnsupported(int code) {
+        return code == 404 || code == 405 || code == 501;
     }
 
     // ---------- PC 무료 Edge 뉴럴 목소리 (1.37, POST /api/tts) ----------
