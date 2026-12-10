@@ -3054,6 +3054,7 @@ def cmd_build(args):
             "주머니 속 지지직 줄이기: 녹음 스레드 소리 우선순위·버퍼 넉넉히·소음 줄이기 없음(에코 제거는 끼어들기 켬일 때만)·단추용 무음은 처음 한 번, 끼어들기를 끄면 말하는 동안 녹음을 쉰다. "
             "말하는 중 실시간 글자: 안드로이드 13+ 에 한국어 기기 안 인식이 있고 통화 시작 점검(넣어 준 소리를 읽나·마이크를 따로 열지 않나)을 통과하면 이어폰 소리를 폰 안에서 바로 글자로(인터넷 없이), "
             "안 되면 1.3초마다 POST /api/stt/partial → 상태의 partial(urlappcallmode)·partialSrc — 설정 창에서 방식 고르기·끄기. "
+            "말이 끝나면 폰 인식 글이 3글자 이상이면 그대로 자비스에(아니면 POST /api/stt 에 phone_text 와 함께 — low_confidence·garbled 면 폰 글, 없으면 다시 묻기), "
             "최종 인식 글이 깨졌으면(�) 자비스에 보내지 않고 다시 묻는다)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
@@ -3926,7 +3927,7 @@ def cmd_selftest(args):
                   and b"Landroid/media/MediaPlayer;" in dexc and b"Landroid/media/MediaDataSource;" in dexc
                   and b"Landroid/media/audiofx/NoiseSuppressor;" not in dexc
                   and b"/api/stt/partial" in dexc and "partialOn" in speechc and "partialSrc" in speechc and "sttGarbled" in speechc
-                  and b"sttGarbled" in dexc
+                  and b"sttGarbled" in dexc and b"phone_primary" in dexc and b"phone_text" in dexc and "finalReason" in speechc
                   and "urlappCallMode" in speechc and "urlappStopSpeak" in speechc,
                   (svc_c[:300], perms_c, cfgc.get("call_mode"), scc[:400]))
             check("통화 모드가 없는 앱(--bt-mic 만)엔 통화 서비스·마이크 전경 권한·바로가기 없음",

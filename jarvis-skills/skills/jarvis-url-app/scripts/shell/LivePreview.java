@@ -6,7 +6,8 @@ package app.jarvis.urlapp;
 //    (RecognizerIntent.EXTRA_AUDIO_SOURCE, 16kHz 모노 16비트). 인터넷을 거치지 않아 중간 글자가 말과 거의 같이 나온다.
 //  - 말 하나마다 파이프 하나: 말이 시작되면 그때까지의 녹음(말 앞 0.3초 포함)부터 넣고, 말이 끝나면 파이프를 닫는다(끝 = EOF).
 //    녹음 스레드는 큐에 넣기만 한다 (엔진이 안 읽어도 녹음이 밀리지 않게 — 넘치면 버리고 '안 읽음'으로 본다).
-//  - 최종 글은 예전처럼 PC 의 /api/stt — 이것은 미리보기일 뿐이다.
+//  - 최종 글은 예전처럼 PC 의 /api/stt — 이것은 미리보기일 뿐이다. 1.42 부터는 이 엔진의 마지막 글이 3글자 이상이면 그 글을
+//    그대로 자비스에 보낸다 (PC 요청 — onResults·오류 때 Sink.done 으로 알린다).
 //  - 안 되면(안드로이드 13 미만·기기 안 인식 없음·한국어 데이터 없음·엔진 오류·소리를 안 읽음·글이 안 나옴·엔진이 마이크를 따로 잡아
 //    이 앱 녹음이 막힘) 그 통화 동안 PC 중간 인식(1.39, /api/stt/partial)으로 돌아간다.
 //  - SpeechRecognizer 는 메인 스레드에서만. feed 는 녹음 스레드에서.
@@ -42,6 +43,9 @@ final class LivePreview {
 
         /** 메인: 이 통화 동안 폰 인식을 못 쓴다 (why = 짧은 이유 코드). */
         void failed(String why);
+
+        /** 메인 (1.42): 말 id 의 인식이 끝났다 — text 는 마지막 글(없으면 ""). 자비스로 보낼 글을 고를 때 기다린다. */
+        void done(int id, String text);
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -375,11 +379,13 @@ final class LivePreview {
         @Override
         public void onResults(Bundle b) {
             got(b);
+            if (!dead && !probing && cur >= 0) sink.done(cur, text(b));
         }
 
         @Override
         public void onError(int error) {
             if (dead || cancelling) return;
+            if (!probing && cur >= 0) sink.done(cur, ""); // 1.42: 이 말은 더 기다릴 글이 없다 (말 없음·오류)
             String why = CallAudio.previewError(error);
             if (probing) { // 시작 점검 중: 잡음이라 '말 없음'은 당연 — 심한 오류만 (읽었는지는 poll 이 본다)
                 if (why != null && !"network".equals(why)) fail(why);
@@ -414,10 +420,15 @@ final class LivePreview {
         }
     }
 
+    private static String text(Bundle b) {
+        if (b == null) return "";
+        ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
+    }
+
     private void got(Bundle b) {
         if (dead || b == null || probing) return;
-        ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        String t = r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
+        String t = text(b);
         if (t.isEmpty()) return;
         curGot = true;
         texts++;

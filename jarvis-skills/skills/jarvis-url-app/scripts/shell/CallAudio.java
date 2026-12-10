@@ -629,7 +629,87 @@ final class CallAudio {
 
     /** POST /api/stt 본문: {"audio": base64 WAV, "mime": "audio/wav"}. */
     static String sttBody(byte[] wavBytes) {
-        return "{\"audio\":\"" + base64(wavBytes) + "\",\"mime\":\"audio/wav\"}";
+        return sttBody(wavBytes, "");
+    }
+
+    /** 1.42: 폰 안 인식 글이 있으면 phone_text 로 함께 (서버가 최종 글 고르기·발음 보정에 쓴다). */
+    static String sttBody(byte[] wavBytes, String phoneText) {
+        String ph = dropBad(phoneText);
+        String extra = ph.isEmpty() ? "" : ",\"phone_text\":" + JSONObject.quote(ph);
+        return "{\"audio\":\"" + base64(wavBytes) + "\",\"mime\":\"audio/wav\"" + extra + "}";
+    }
+
+    /** /api/stt 응답의 참·거짓 표시 (low_confidence·garbled). 없거나 못 읽으면 false. */
+    static boolean sttFlag(String json, String key) {
+        try {
+            return new JSONObject(json == null ? "" : json).optBoolean(key, false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---------- 1.42 자비스로 보낼 글 고르기 (PC 연락 창구 20261210-145552-server-174f) ----------
+
+    static final int PHONE_PRIMARY_MIN = 3;          // 폰 인식 글이 글자(문자·숫자) 3개 이상이면 그대로 자비스에
+    static final long PHONE_FINAL_WAIT_MS = 700;     // 말이 끝난 뒤 폰 인식의 마지막 글을 이만큼 기다린다 (안 오면 마지막 중간 글)
+
+    /** 글자(문자·숫자) 수 — 빈칸·문장부호는 세지 않는다. */
+    static int letters(String t) {
+        if (t == null) return 0;
+        int n = 0;
+        for (int i = 0; i < t.length(); ) {
+            int c = t.codePointAt(i);
+            if (Character.isLetterOrDigit(c)) n++;
+            i += Character.charCount(c);
+        }
+        return n;
+    }
+
+    /** 폰 인식 글을 PC 로 다시 받아 적지 않고 그대로 보낼 만큼인가 (3글자 이상, 깨진 글자 없음). */
+    static boolean phonePrimary(String t) {
+        return t != null && !garbled(t) && letters(t) >= PHONE_PRIMARY_MIN;
+    }
+
+    /** 자비스로 보낼 글을 고른 결과: action = use(보냄)·reask(다시 묻기)·silent(소음 — 조용히 다시 듣기). */
+    static final class Final {
+        final String action, text, src, reason, say;
+
+        Final(String action, String text, String src, String reason, String say) {
+            this.action = action;
+            this.text = text == null ? "" : text;
+            this.src = src;
+            this.reason = reason;
+            this.say = say == null ? "" : say;
+        }
+    }
+
+    static final String SAY_GARBLED = "잘 못 알아들었어요. 다시 말씀해 주세요.";
+    static final String SAY_LOW = "잘 못 들었어요. 조금 더 또렷하게 다시 말씀해 주세요.";
+
+    /**
+     * PC /api/stt 결과로 보낼 글을 고른다 (폰 글이 3글자 미만이거나 폰 인식을 안 쓴 말).
+     *  - 깨짐(garbled·� — 또는 그 말 도중 엔진과 마이크가 겹침): 폰 글이 있으면 폰 글, 없으면 다시 묻기
+     *  - low_confidence(작거나 짧은 소리): 폰 글이 있으면 폰 글, 서버 글이 없으면 조용히 다시 듣기, '그만' 같은 끝내기 말은 그대로,
+     *    폰 인식이 듣고도 아무 글이 없었으면 다시 묻기, 폰 인식을 안 쓴 말(PC 방식)이면 예전처럼 서버 글
+     *  - 그 밖: 서버 글, 서버 글이 비면 폰 글, 둘 다 없으면 조용히 다시 듣기 (소음)
+     */
+    static Final pickFinal(String serverText, boolean lowConf, boolean garbledFlag, String phoneText, boolean phoneActive) {
+        String sv = serverText == null ? "" : serverText.trim();
+        String ph = dropBad(phoneText);
+        if (garbledFlag || garbled(sv)) {
+            if (!ph.isEmpty()) return new Final("use", ph, "phone", "server_garbled", "");
+            return new Final("reask", "", "", "reask_garbled", SAY_GARBLED);
+        }
+        if (lowConf) {
+            if (!ph.isEmpty()) return new Final("use", ph, "phone", "server_low_confidence", "");
+            if (sv.isEmpty()) return new Final("silent", "", "", "server_empty", "");
+            if (isStop(sv)) return new Final("use", sv, "server", "server_low_confidence_stop", "");
+            if (phoneActive) return new Final("reask", "", "", "reask_low_confidence", SAY_LOW);
+            return new Final("use", sv, "server", "server_low_confidence_used", "");
+        }
+        if (!sv.isEmpty()) return new Final("use", sv, "server", "server_ok", "");
+        if (!ph.isEmpty()) return new Final("use", ph, "phone", "server_empty_phone", "");
+        return new Final("silent", "", "", "server_empty", "");
     }
 
     /** /api/stt 응답에서 알아들은 글. 못 읽으면 "". */

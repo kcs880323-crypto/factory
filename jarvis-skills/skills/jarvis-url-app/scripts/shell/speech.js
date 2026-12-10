@@ -26,6 +26,10 @@
 //       글자 출처 "phone"·"pc", partialFirstMs — 마지막 말의 '말 시작 → 첫 글자'(ms), partialMs — PC 중간 인식 왕복(ms, 폰이면 0),
 //       previewNote — 폰 인식을 못 쓴 이유 코드(sdk·unavailable·no-korean·mic-taken·not-reading·no-partials·off, 없으면 "").
 // 1.41: sttGarbled — 이번 통화에서 최종 인식 글이 깨져(�)·폰 인식과 마이크가 겹쳐 자비스에 보내지 않고 다시 물은 횟수.
+// 1.42: finalSrc — 마지막 말을 자비스에 보낸 글의 출처 "phone"(폰 인식 글)·"server"(PC /api/stt), 보내지 않았으면 "".
+//       finalReason — phone_primary(폰 글 3글자 이상)·server_ok·server_low_confidence·server_garbled·server_empty_phone·
+//       server_failed_phone(폰 글로 대신)·server_low_confidence_stop·server_low_confidence_used·reask_garbled·reask_low_confidence
+//       (다시 물음)·server_empty(소음 — 조용히 다시 들음).
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -294,7 +298,7 @@
       micPaused: !!ev.micPaused, partial: String(ev.partial || ""), partialOn: ev.partialOn !== false,
       partialSrc: String(ev.partialSrc || ""), partialFirstMs: Number(ev.partialFirstMs) || 0,
       partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || ""),
-      sttGarbled: Number(ev.sttGarbled) || 0 };
+      sttGarbled: Number(ev.sttGarbled) || 0, finalSrc: String(ev.finalSrc || ""), finalReason: String(ev.finalReason || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);

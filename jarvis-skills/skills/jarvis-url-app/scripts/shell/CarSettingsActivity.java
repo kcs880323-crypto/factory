@@ -7,6 +7,7 @@ package app.jarvis.urlapp;
 //   · 짝지은 기기 중 '차로 쓰기' 고르기 (이름이 패턴에 맞는 기기는 자동)
 //   · 일반 대화 이어폰 마이크(--bt-mic): 켜기/끄기(1.34 부터 기본 끔), 지금 쓸 수 있는 블루투스 이어폰
 //   · 이어폰 통화 모드: 시작/종료, 알아들음 '삑' 소리(기본 끔)
+//   · ✍️ 자비스로 보낼 글 (1.42): 폰 인식 글(3글자 이상이면 바로 — 기본) ↔ 늘 PC 로 다시 받아 적기
 //   · ⌨️ 실시간 글자 방식 (1.40): 폰 안 인식(기본, 안 되면 PC) ↔ PC 중간 인식, 폰 한국어 인식 상태·데이터 받기, 최근 '말 시작 → 첫 글자'
 //   · 🔊 자비스 말하기 볼륨 (1.33): 10~100%, 기본 70% — 시스템 볼륨은 그대로 두고 읽어 주기만 (TtsVolume). 손을 떼면 그 크기로 한 번 읽어 준다.
 // 바로가기 이름: 둘 다 있으면 '블루투스', 차만 '차량 블루투스', 이어폰 마이크만 '이어폰 마이크'.
@@ -214,6 +215,19 @@ public class CarSettingsActivity extends Activity {
                 t.append("\n⚠️ ").append(CallAudio.previewNoteText(blocked))
                         .append(" — 일주일 동안 PC 로 해요 (방식을 한 번 바꿨다 돌리면 바로 다시 해 봐요).");
             }
+        }
+        if (phone) { // 1.42: 자비스로 보낼 글
+            boolean fp = CallService.finalPhone(this);
+            Button fb = button(fp ? "✍️ 자비스로 보낼 글: 폰 인식 글 (3글자 이상이면 바로)" : "✍️ 자비스로 보낼 글: 늘 PC 로 다시 받아 적기", false);
+            fb.setOnClickListener(v -> {
+                CallService.setFinalPhone(this, !fp);
+                render();
+            });
+            t.append(fp ? "\n말이 끝나면 폰이 받아 적은 글이 3글자 이상이면 PC 를 거치지 않고 그대로 자비스에 보내요 (빠르고, 작은 이어폰 소리에도 잘 맞아요). "
+                    + "짧거나 비면 PC 가 다시 받아 적어요."
+                    : "\n말이 끝나면 PC 가 녹음 전체를 다시 받아 적어 보내요 (폰 글은 미리보기만).");
+            String fs = CallService.finalSrc();
+            if (!fs.isEmpty()) t.append("\n최근 말: ").append("phone".equals(fs) ? "폰 인식 글" : "PC 인식 글").append("로 보냄");
         }
         String last = CallService.partialSrc();
         long first = CallService.partialFirstMs();

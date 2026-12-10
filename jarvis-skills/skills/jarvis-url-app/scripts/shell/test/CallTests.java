@@ -532,6 +532,58 @@ public class CallTests {
                     && CallAudio.PROBE_PROOF_BYTES == 9600 && CallAudio.PROBE_MS == 8000 && CallAudio.PIPE_SMALL == 4096, "");
         }
 
+        System.out.println("\n[폰 인식 글 우선 1.42]");
+        {
+            check("글자 수: 빈칸·문장부호는 안 셈 (한글·영문·숫자)", CallAudio.letters("마이크 테스트") == 6 && CallAudio.letters("네, 네!") == 2
+                    && CallAudio.letters("A1 b") == 3 && CallAudio.letters(null) == 0 && CallAudio.letters("...") == 0, "");
+            check("폰 글 바로 보내기: 3글자 이상만, 깨진 글자(�)가 있으면 아님", CallAudio.phonePrimary("두번째 테스트")
+                    && CallAudio.phonePrimary("그만해") && !CallAudio.phonePrimary("네 네") && !CallAudio.phonePrimary("")
+                    && !CallAudio.phonePrimary(null) && !CallAudio.phonePrimary("오늘 \uFFFD 날씨"), "");
+            String b0 = CallAudio.sttBody(new byte[] {1, 2}, "");
+            String b1 = CallAudio.sttBody(new byte[] {1, 2}, "그치 \"두\"");
+            boolean bodyOk;
+            try {
+                org.json.JSONObject j0 = new org.json.JSONObject(b0), j1 = new org.json.JSONObject(b1);
+                bodyOk = !j0.has("phone_text") && "그치 \"두\"".equals(j1.getString("phone_text")) && "audio/wav".equals(j1.getString("mime"))
+                        && j1.getString("audio").equals(j0.getString("audio"));
+            } catch (Exception e) {
+                bodyOk = false;
+            }
+            check("/api/stt 요청: 폰 글이 있으면 phone_text (따옴표도 안전), 없으면 예전 모양", bodyOk && b0.equals(CallAudio.sttBody(new byte[] {1, 2})), b1);
+            check("/api/stt 응답 표시: low_confidence·garbled, 없거나 JSON 아니면 false",
+                    CallAudio.sttFlag("{\"text\":\"a\",\"low_confidence\":true}", "low_confidence")
+                    && !CallAudio.sttFlag("{\"text\":\"a\"}", "low_confidence") && CallAudio.sttFlag("{\"garbled\":true,\"text\":\"\"}", "garbled")
+                    && !CallAudio.sttFlag("<html>", "garbled") && !CallAudio.sttFlag(null, "garbled"), "");
+            CallAudio.Final f1 = CallAudio.pickFinal("마이크 테스트", false, false, "네", true);
+            check("서버 글 정상 → 서버 글 (server_ok)", "use".equals(f1.action) && "마이크 테스트".equals(f1.text) && "server".equals(f1.src)
+                    && "server_ok".equals(f1.reason), f1.reason);
+            CallAudio.Final f2 = CallAudio.pickFinal("많이 contested.", true, false, "네", true);
+            check("low_confidence + 폰 글 → 폰 글 (server_low_confidence)", "use".equals(f2.action) && "네".equals(f2.text)
+                    && "phone".equals(f2.src) && "server_low_confidence".equals(f2.reason), f2.reason);
+            CallAudio.Final f3 = CallAudio.pickFinal("그치 두", true, false, "", true);
+            check("low_confidence + 폰이 듣고도 글 없음 → 다시 묻기 (자비스에 안 보냄)", "reask".equals(f3.action) && f3.text.isEmpty()
+                    && "reask_low_confidence".equals(f3.reason) && !f3.say.isEmpty(), f3.reason);
+            CallAudio.Final f4 = CallAudio.pickFinal("그만", true, false, "", true);
+            check("low_confidence 라도 '그만'은 그대로 (통화를 끝낼 수 있게)", "use".equals(f4.action) && "그만".equals(f4.text)
+                    && "server_low_confidence_stop".equals(f4.reason), f4.reason);
+            CallAudio.Final f5 = CallAudio.pickFinal("네 알겠어요", true, false, "", false);
+            check("low_confidence + 폰 인식을 안 쓴 말(PC 방식) → 예전처럼 서버 글", "use".equals(f5.action) && "server".equals(f5.src)
+                    && "server_low_confidence_used".equals(f5.reason), f5.reason);
+            CallAudio.Final f6 = CallAudio.pickFinal("", true, false, "", true);
+            check("low_confidence + 서버 글 없음 → 소음, 조용히 다시 듣기", "silent".equals(f6.action) && "server_empty".equals(f6.reason), f6.reason);
+            CallAudio.Final f7 = CallAudio.pickFinal("", false, true, "응", true);
+            check("garbled + 폰 글 → 폰 글 (server_garbled)", "use".equals(f7.action) && "응".equals(f7.text) && "server_garbled".equals(f7.reason), f7.reason);
+            CallAudio.Final f8 = CallAudio.pickFinal("동네임가 \uFFFDT\uFFFD사니", false, false, "", false);
+            check("서버 글에 � (표시 없어도) + 폰 글 없음 → 다시 묻기 (reask_garbled)", "reask".equals(f8.action)
+                    && "reask_garbled".equals(f8.reason) && CallAudio.SAY_GARBLED.equals(f8.say), f8.reason);
+            CallAudio.Final f9 = CallAudio.pickFinal("", false, false, "네", true);
+            check("서버 글이 비고 폰 글이 있으면 폰 글 (server_empty_phone), 둘 다 없으면 조용히", "use".equals(f9.action)
+                    && "server_empty_phone".equals(f9.reason) && "silent".equals(CallAudio.pickFinal("", false, false, "", false).action), f9.reason);
+            CallAudio.Final f10 = CallAudio.pickFinal(null, false, false, "오늘 \uFFFD", true);
+            check("폰 글의 깨진 글자는 빼고 씀, null 도 안전", "use".equals(f10.action) && "오늘".equals(f10.text), f10.text);
+            check("폰 마지막 글 기다림 0.7초·최소 3글자", CallAudio.PHONE_FINAL_WAIT_MS == 700 && CallAudio.PHONE_PRIMARY_MIN == 3, "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

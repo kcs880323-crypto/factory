@@ -38,6 +38,10 @@ package app.jarvis.urlapp;
 //  - 1.41 (1.40 실사용: 실시간 글자는 맞는데 최종 글이 '…�T�…'로 깨짐 — 엔진이 소리 넣기를 무시하고 마이크를 따로 열어 이 앱 녹음이
 //    흔들린 것으로 추정): 폰 인식은 통화 시작 때 점검(LivePreview.probe — 넣어 준 소리를 정말 읽나·녹음 수가 늘지 않나)을 통과해야 쓰고,
 //    최종 인식 글에 깨진 글자(�)가 있거나 그 말 도중 엔진이 마이크를 따로 열었으면 자비스에 보내지 않고 다시 묻는다 (상태 sttGarbled).
+//  - 1.42 (PC 요청 20261210-145552-server-174f — 실사용에서 폰 글 "마이크 테스트"가 PC 글 "많이 contested."로 덮임): 말이 끝나면
+//    폰 인식의 마지막 글을 0.7초까지 기다려 3글자 이상이면 PC /api/stt 없이 그대로 /api/urlapp/ask (finalSrc=phone, finalReason=
+//    phone_primary). 아니면 /api/stt 에 phone_text 와 함께, 응답의 garbled·low_confidence 면 폰 글(없으면 다시 묻기 —
+//    CallAudio.pickFinal). PC 가 실패해도 폰 글이 있으면 그 글로. 설정 창에서 '늘 PC 로 다시 받아 적기'를 고를 수 있다.
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -128,6 +132,7 @@ public class CallService extends Service {
     private static volatile String partialSrc = "", previewNote = ""; // 1.40: 지금 쓰는 실시간 글자 길(phone·pc), 폰 인식을 못 쓴 이유
     private static volatile long partialFirstMs, partialMs;            // 1.40: 마지막 말의 '말 시작 → 첫 글자', PC 중간 인식 왕복
     private static volatile int garbledCount;                          // 1.41: 이번 통화에서 깨진 글·겹친 말로 다시 물은 횟수
+    private static volatile String finalSrc = "", finalReason = "";   // 1.42: 마지막 말을 자비스에 보낸 글의 출처(phone·server)·이유
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -162,6 +167,24 @@ public class CallService extends Service {
     /** 1.39 말하는 중 실시간 글자 (설정 창 스위치, 기본 켬). */
     static boolean partialOn(Context c) {
         return c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getBoolean("partial", true);
+    }
+
+    /** 1.42 자비스로 보낼 글: phone(폰 인식 글이 3글자 이상이면 그대로 — 기본) 또는 pc(늘 PC 로 다시 받아 적기). */
+    static boolean finalPhone(Context c) {
+        return !"pc".equals(c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getString("final_src", "phone"));
+    }
+
+    static void setFinalPhone(Context c, boolean phone) {
+        c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putString("final_src", phone ? "phone" : "pc").apply();
+        changed();
+    }
+
+    static String finalSrc() {
+        return finalSrc;
+    }
+
+    static String finalReason() {
+        return finalReason;
     }
 
     static void setPartial(Context c, boolean on) {
@@ -310,6 +333,8 @@ public class CallService extends Service {
             o.put("partialMs", partialMs);
             o.put("previewNote", previewNote);
             o.put("sttGarbled", garbledCount);
+            o.put("finalSrc", on() ? finalSrc : "");
+            o.put("finalReason", on() ? finalReason : "");
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -374,6 +399,8 @@ public class CallService extends Service {
     private int firstFor = -1;                   // 첫 글자 시간을 잰 말 번호
     private volatile int phoneFor = -1;          // 폰 안 인식 글이 나온 말 번호 (그 말은 PC 중간 인식을 그만 보낸다)
     private boolean clash;                       // 1.41: 말하는 중에 엔진이 마이크를 따로 열었다 — 그 말의 녹음은 믿지 않고 다시 묻는다
+    private int phoneTextId = -1, phoneDoneId = -1; // 1.42 (메인): 폰 인식 글이 마지막으로 온 말 번호·인식이 끝난 말 번호
+    private String phoneTextLast = "";           // 그 말의 마지막 폰 인식 글
     private int lastStartId;
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
@@ -450,6 +477,11 @@ public class CallService extends Service {
         partialFirstMs = 0;
         partialMs = 0;
         garbledCount = 0;
+        finalSrc = "";
+        finalReason = "";
+        phoneTextId = -1;
+        phoneDoneId = -1;
+        phoneTextLast = "";
         firstFor = -1;
         phoneFor = -1;
         clash = false;
@@ -564,6 +596,8 @@ public class CallService extends Service {
         long hearStart = 0, partialSent = 0;         // 1.39: 이 말이 시작된 때·중간 글자를 마지막으로 보낸 때
         boolean partialPref = partialOn(this);
         LivePreview.Pipe feed = null;                // 1.40: 지금 말을 폰 안 인식에 넣는 통로 (없으면 PC 중간 인식)
+        int endedId = -1;                            // 1.42: 방금 끝난 말의 번호와 그 말을 폰 인식에 넣었는지
+        boolean endedFed = false;
         boolean paused = false;
         long pausedCheck = 0;
         try {
@@ -718,9 +752,11 @@ public class CallService extends Service {
                     if (pv == null || !pv.ready()) feed = endFeed(feed); // 도중에 폰 인식이 안 됨 — 이 말부터 PC 로
                     else feed.put(CallAudio.pcmBytes(buf, n));
                 } else if (!h && wasHearing) {
+                    endedId = partialId;
+                    endedFed = feed != null;
                     partialId++;
                     hearStart = 0;
-                    feed = endFeed(feed); // 말 끝 — 통로를 닫으면 엔진이 마지막 글을 준다 (최종 글은 PC /api/stt)
+                    feed = endFeed(feed); // 말 끝 — 통로를 닫으면 엔진이 마지막 글을 준다 (1.42: 3글자 이상이면 그 글을 자비스에)
                 }
                 if (h != wasHearing) {
                     wasHearing = h;
@@ -744,7 +780,11 @@ public class CallService extends Service {
                     listening = false;
                     wasHearing = false;
                     lastSpeech = now;
-                    MAIN.post(() -> heard(utt));
+                    final int uid = endedId;
+                    final boolean fedU = endedFed;
+                    endedId = -1;
+                    endedFed = false;
+                    MAIN.post(() -> heard(utt, uid, fedU));
                 }
             }
         } finally {
@@ -949,7 +989,7 @@ public class CallService extends Service {
         bargeArmed = true;
     }
 
-    private void heard(byte[] pcm) {
+    private void heard(byte[] pcm, int uttId, boolean fed) {
         if (ended) return;
         final int t = ++turn;
         setPhase(CallAudio.THINKING);
@@ -960,6 +1000,39 @@ public class CallService extends Service {
                 say("답이 너무 늦어요. 다시 말씀해 주세요.", this::listen);
             }
         }, STALL_THINK_MS);
+        boolean phoneFirst = fed && uttId >= 0 && finalPhone(this);
+        if (phoneFirst) waitPhone(t, pcm, uttId, SystemClock.elapsedRealtime() + CallAudio.PHONE_FINAL_WAIT_MS);
+        else serverStt(t, pcm, fed ? phoneTextFor(uttId) : "", fed, false);
+    }
+
+    /** 이 말의 폰 인식 글 (깨진 글자 뺌, 없으면 ""). */
+    private String phoneTextFor(int id) {
+        return id >= 0 && id == phoneTextId ? CallAudio.dropBad(phoneTextLast) : "";
+    }
+
+    /**
+     * 1.42 (PC 요청): 폰 인식의 마지막 글을 잠깐(0.7초까지) 기다려, 3글자 이상이면 PC 로 다시 받아 적지 않고 그대로 자비스에.
+     * 아니면(비었거나 1~2글자) PC /api/stt 에 phone_text 와 함께.
+     */
+    private void waitPhone(int t, byte[] pcm, int id, long until) {
+        if (ended || t != turn) return;
+        if (phoneDoneId < id && SystemClock.elapsedRealtime() < until) {
+            MAIN.postDelayed(() -> waitPhone(t, pcm, id, until), 40);
+            return;
+        }
+        String ph = phoneTextFor(id);
+        if (CallAudio.phonePrimary(ph)) {
+            clash = false;
+            finalSrc = "phone";
+            finalReason = "phone_primary";
+            accept(t, ph);
+            return;
+        }
+        serverStt(t, pcm, ph, true, true);
+    }
+
+    /** PC /api/stt 로 받아 적는다. sendPhone 이면 폰 글을 phone_text 로 함께 (서버가 고르기·발음 보정에). */
+    private void serverStt(int t, byte[] pcm, String phoneText, boolean phoneActive, boolean sendPhone) {
         byte[] wavBytes;
         try {
             wavBytes = CallAudio.wav(pcm, RATE);
@@ -969,15 +1042,16 @@ public class CallService extends Service {
         }
         Context app = getApplicationContext();
         lastNetAt = SystemClock.elapsedRealtime();
+        String send = sendPhone ? phoneText : "";
         net(() -> {
             Stt r;
             try {
-                r = transcribe(app, wavBytes);
+                r = transcribe(app, wavBytes, send);
             } catch (Throwable e) {
                 r = new Stt(false, 0, CallAudio.sttError(0, ""));
             }
             Stt done = r;
-            MAIN.post(() -> sttDone(t, done));
+            MAIN.post(() -> sttDone(t, done, phoneText, phoneActive));
         }, () -> recover(t, "음성 인식을 시작하지 못했어요. 다시 말씀해 주세요."));
     }
 
@@ -988,9 +1062,16 @@ public class CallService extends Service {
         say(why, this::listen);
     }
 
-    private void sttDone(int t, Stt r) {
+    private void sttDone(int t, Stt r, String phoneText, boolean phoneActive) {
         if (ended || t != turn) return;
         try {
+            if (!r.ok && !CallAudio.loginLost(r.code) && !phoneText.isEmpty()) { // 1.42: PC 가 안 되면 폰 글이라도
+                finalSrc = "phone";
+                finalReason = "server_failed_phone";
+                clash = false;
+                accept(t, phoneText);
+                return;
+            }
             if (!r.ok) {
                 if (CallAudio.loginLost(r.code)) {
                     turn++;
@@ -1004,20 +1085,34 @@ public class CallService extends Service {
                 return;
             }
             sttFails = 0;
-            String text = r.text;
             boolean clashed = clash;
             clash = false;
-            if (CallAudio.garbled(text) || clashed) { // 1.41: 깨진 글(�)·엔진과 마이크가 겹친 말은 자비스에 보내지 않는다
-                garbledCount++;
-                recover(t, clashed ? "폰 인식과 마이크가 겹쳐 잘 못 들었어요. 이제 PC 인식으로 할게요. 다시 말씀해 주세요."
-                        : "잘 못 알아들었어요. 다시 말씀해 주세요.");
-                return;
-            }
-            if (text.isEmpty()) { // 소음뿐이었음
+            // 1.41: 깨진 글(�)·엔진과 마이크가 겹친 말, 1.42: 서버의 garbled·low_confidence — 폰 글이 있으면 폰 글, 없으면 다시 묻기
+            CallAudio.Final f = CallAudio.pickFinal(r.text, r.lowConf, r.garbled || clashed, phoneText, phoneActive);
+            finalSrc = f.src;
+            finalReason = f.reason;
+            if ("use".equals(f.action)) {
+                accept(t, f.text);
+            } else if ("reask".equals(f.action)) {
+                if ("reask_garbled".equals(f.reason)) garbledCount++;
+                changed();
+                recover(t, clashed && "reask_garbled".equals(f.reason)
+                        ? "폰 인식과 마이크가 겹쳐 잘 못 들었어요. 이제 PC 인식으로 할게요. 다시 말씀해 주세요." : f.say);
+            } else { // 소음뿐이었음
+                changed();
                 turn++;
                 listen();
-                return;
             }
+        } catch (RuntimeException e) {
+            recover(t, "잠깐 문제가 있었어요. 다시 말씀해 주세요.");
+        }
+    }
+
+    /** 고른 글을 자비스에 보낸다 ('그만'이면 끝낸다). */
+    private void accept(int t, String text) {
+        if (ended || t != turn) return;
+        try {
+            sttFails = 0;
             heard = clip(text, 200);
             answer = "";
             changed();
@@ -1497,7 +1592,20 @@ public class CallService extends Service {
             @Override
             public void text(int id, String text) {
                 phoneFor = id;
+                if (id >= phoneTextId) {
+                    phoneTextId = id;
+                    phoneTextLast = text;
+                }
                 partialShow(id, text, "phone");
+            }
+
+            @Override
+            public void done(int id, String text) {
+                if (text != null && !text.isEmpty() && id >= phoneTextId) {
+                    phoneTextId = id;
+                    phoneTextLast = text;
+                }
+                if (id > phoneDoneId) phoneDoneId = id;
             }
 
             @Override
@@ -1599,18 +1707,26 @@ public class CallService extends Service {
         final boolean ok;
         final int code;
         final String text;
+        final boolean lowConf, garbled; // 1.42: 서버의 low_confidence(작거나 짧은 소리)·garbled(깨짐) 표시
 
         Stt(boolean ok, int code, String text) {
+            this(ok, code, text, false, false);
+        }
+
+        Stt(boolean ok, int code, String text, boolean lowConf, boolean garbled) {
             this.ok = ok;
             this.code = code;
             this.text = text == null ? "" : text;
+            this.lowConf = lowConf;
+            this.garbled = garbled;
         }
     }
 
     /** 사이트의 POST /api/stt 로 말을 글로 바꾼다 (작업 스레드). 실패면 말해 줄 이유. */
-    static Stt transcribe(Context ctx, byte[] wavBytes) {
-        Resp r = post(ctx, "/api/stt", CallAudio.sttBody(wavBytes), STT_CONNECT_MS, STT_READ_MS);
-        if (r.code == 200) return new Stt(true, r.code, CallAudio.sttText(r.body));
+    static Stt transcribe(Context ctx, byte[] wavBytes, String phoneText) {
+        Resp r = post(ctx, "/api/stt", CallAudio.sttBody(wavBytes, phoneText), STT_CONNECT_MS, STT_READ_MS);
+        if (r.code == 200) return new Stt(true, r.code, CallAudio.sttText(r.body), CallAudio.sttFlag(r.body, "low_confidence"),
+                CallAudio.sttFlag(r.body, "garbled"));
         return new Stt(false, r.code, r.code == -1 ? "앱 설정에 주소가 없어요." : CallAudio.sttError(r.code, r.body));
     }
 
