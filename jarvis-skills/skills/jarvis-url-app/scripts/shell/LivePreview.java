@@ -10,6 +10,11 @@ package app.jarvis.urlapp;
 //  - 안 되면(안드로이드 13 미만·기기 안 인식 없음·한국어 데이터 없음·엔진 오류·소리를 안 읽음·글이 안 나옴·엔진이 마이크를 따로 잡아
 //    이 앱 녹음이 막힘) 그 통화 동안 PC 중간 인식(1.39, /api/stt/partial)으로 돌아간다.
 //  - SpeechRecognizer 는 메인 스레드에서만. feed 는 녹음 스레드에서.
+//  - 1.41 시작 점검 (1.40 실사용: 실시간 글자는 맞는데 PC 최종 글이 깨짐 '…�T�…'): 소리 넣기(EXTRA_AUDIO_SOURCE)를 지원하지 않는
+//    엔진은 문서대로 마이크를 따로 열고, 그러면 이 앱의 이어폰 녹음이 흔들려 최종 인식이 망가진다. 그래서 통화 시작 때 파이프를 작게(4KB)
+//    만들고 아주 작은 잡음 1초를 넣어 엔진이 정말 읽는지(파이프 크기보다 0.3초 넘게 들어가는지)와, 그 사이 녹음 수가 늘지 않는지
+//    (AudioManager.getActiveRecordingConfigurations — 우리 녹음이 켜고 꺼질 때는 기준을 새로 잡음)를 본 뒤에야 쓴다 (그 전엔 PC).
+//    말마다 엔진을 켤 때도 1초·2.5초 뒤 녹음 수를 다시 본다. 늘었으면 mic-taken, 못 읽으면 not-reading → 일주일 동안 PC.
 
 import android.content.Context;
 import android.content.Intent;
@@ -53,6 +58,24 @@ final class LivePreview {
     private long curStart;
     private boolean curGot, cancelling;
     private int texts, soft, silent;
+    private boolean probeStarted, probing;
+
+    /** 우리 녹음(CallService)이 켜지거나 꺼질 때마다 오른다 — 그 사이의 녹음 수 변화는 엔진 탓으로 보지 않는다. */
+    static volatile int ownGen;
+
+    static void ownChanged() {
+        ownGen++;
+    }
+
+    /** 지금 폰 전체의 녹음 수 (다른 앱 것은 익명으로 세어진다). 모르면 -1. */
+    static int recordings(Context c) {
+        try {
+            android.media.AudioManager am = c.getSystemService(android.media.AudioManager.class);
+            return am == null ? -1 : am.getActiveRecordingConfigurations().size();
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
 
     /** 이 폰에서 해 볼 수 있는지 (안드로이드 13+ 이고 기기 안 인식 서비스가 있음). */
     static boolean possible(Context c) {
@@ -94,7 +117,7 @@ final class LivePreview {
         MAIN.postDelayed(() -> { // 확인 결과가 안 오면 해 본다 (엔진이 확인 기능을 안 갖춘 경우)
             if (!answered[0] && !dead) {
                 answered[0] = true;
-                ready = true;
+                probe();
             }
         }, CHECK_WAIT_MS);
         try {
@@ -106,7 +129,7 @@ final class LivePreview {
                     String k = CallAudio.koreanSupport(s.getInstalledOnDeviceLanguages(), s.getPendingOnDeviceLanguages(),
                             s.getSupportedOnDeviceLanguages());
                     lastSupport = k;
-                    if ("installed".equals(k) || "unknown".equals(k)) ready = true;
+                    if ("installed".equals(k) || "unknown".equals(k)) probe();
                     else fail("no-korean");
                 }
 
@@ -114,13 +137,88 @@ final class LivePreview {
                 public void onError(int error) {
                     if (answered[0] || dead) return;
                     answered[0] = true;
-                    ready = true; // 확인을 못 했을 뿐 — 해 본다
+                    probe(); // 확인을 못 했을 뿐 — 해 본다
                 }
             });
         } catch (RuntimeException e) {
             answered[0] = true;
-            ready = true;
+            probe();
         }
+    }
+
+    /** 1.41 시작 점검 (메인, 한 번): 엔진이 넣어 준 소리를 정말 읽고 마이크를 따로 열지 않는지 본 뒤에야 ready. */
+    private void probe() {
+        if (dead || sr == null || probeStarted) return;
+        probeStarted = true;
+        Pipe p;
+        try {
+            p = new Pipe(-1);
+        } catch (Exception e) {
+            fail("pipe");
+            return;
+        }
+        final int cap = p.capacity;
+        long total = (cap > 0 ? cap : 0) + CallAudio.PROBE_BYTES;
+        byte[] noise = CallAudio.probeNoise(3200);
+        for (long w = 0; w < total; w += noise.length) p.put(noise);
+        p.close();
+        probing = true;
+        pipe = p;
+        cur = -1;
+        final int[] base = {recordings(ctx), ownGen};
+        try {
+            cancelling = true;
+            sr.cancel();
+            cancelling = false;
+            sr.startListening(intent(p.read));
+        } catch (RuntimeException e) {
+            cancelling = false;
+            probing = false;
+            fail("start");
+            return;
+        }
+        final long t0 = SystemClock.elapsedRealtime();
+        final Runnable[] poll = new Runnable[1];
+        poll[0] = () -> {
+            if (dead || pipe != p || !probing) return;
+            int n = recordings(ctx), g = ownGen;
+            long el = SystemClock.elapsedRealtime() - t0;
+            if (g != base[1]) { // 우리 녹음이 그 사이 켜지거나 꺼짐 — 기준을 새로
+                base[0] = n;
+                base[1] = g;
+            } else if (CallAudio.recordingAdded(base[0], n)) {
+                probeEnd(p);
+                fail("mic-taken");
+                return;
+            }
+            if (CallAudio.probeRead(p.written(), cap, el, base[0] >= 0 && n >= 0)) {
+                probeEnd(p);
+                ready = true;
+                return;
+            }
+            if (el >= CallAudio.PROBE_MS) {
+                probeEnd(p);
+                fail("not-reading");
+                return;
+            }
+            MAIN.postDelayed(poll[0], 250);
+        };
+        MAIN.postDelayed(poll[0], 250);
+    }
+
+    private void probeEnd(Pipe p) {
+        probing = false;
+        try {
+            cancelling = true;
+            if (sr != null) sr.cancel();
+        } catch (RuntimeException ignored) {
+            // 이미 끝남
+        } finally {
+            cancelling = false;
+        }
+        p.close();
+        p.closeRead();
+        if (pipe == p) pipe = null;
     }
 
     // ---------- 녹음 스레드 ----------
@@ -160,6 +258,7 @@ final class LivePreview {
         cur = p.id;
         curStart = SystemClock.elapsedRealtime();
         curGot = false;
+        final int[] base = {recordings(ctx), ownGen};
         try {
             cancelling = true;
             sr.cancel(); // 앞 말이 아직 끝나지 않았으면
@@ -168,7 +267,14 @@ final class LivePreview {
         } catch (RuntimeException e) {
             cancelling = false;
             fail("start");
+            return;
         }
+        Runnable watch = () -> { // 1.41: 엔진이 이번엔 마이크를 따로 열었나 (말하는 동안 우리 녹음은 켜진 그대로)
+            if (dead || pipe != p || ownGen != base[1]) return;
+            if (CallAudio.recordingAdded(base[0], recordings(ctx))) fail("mic-taken");
+        };
+        MAIN.postDelayed(watch, 1000);
+        MAIN.postDelayed(watch, 2500);
     }
 
     private void ended(Pipe p) {
@@ -203,6 +309,7 @@ final class LivePreview {
         if (dead) return;
         dead = true;
         ready = false;
+        probing = false;
         destroyRecognizer();
         sink.failed(why == null ? "error" : why);
     }
@@ -274,6 +381,10 @@ final class LivePreview {
         public void onError(int error) {
             if (dead || cancelling) return;
             String why = CallAudio.previewError(error);
+            if (probing) { // 시작 점검 중: 잡음이라 '말 없음'은 당연 — 심한 오류만 (읽었는지는 poll 이 본다)
+                if (why != null && !"network".equals(why)) fail(why);
+                return;
+            }
             if (why != null) {
                 fail(why);
                 return;
@@ -304,7 +415,7 @@ final class LivePreview {
     }
 
     private void got(Bundle b) {
-        if (dead || b == null) return;
+        if (dead || b == null || probing) return;
         ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         String t = r == null || r.isEmpty() || r.get(0) == null ? "" : r.get(0).trim();
         if (t.isEmpty()) return;
@@ -320,15 +431,31 @@ final class LivePreview {
     static final class Pipe {
         final int id;
         final ParcelFileDescriptor read, write;
+        final int capacity;                      // 파이프 크기 (모르면 -1) — 1.41: 4KB 로 줄여 엔진이 읽는지 금방 안다
         private final ArrayBlockingQueue<byte[]> q = new ArrayBlockingQueue<>(QUEUE_FRAMES);
         volatile boolean overflow;
         private volatile boolean closed, readClosed;
+        private volatile long written;
 
         Pipe(int id) throws java.io.IOException {
             this.id = id;
             ParcelFileDescriptor[] p = ParcelFileDescriptor.createPipe();
             read = p[0];
             write = p[1];
+            int set = -1, get = -1;
+            try {
+                set = android.system.Os.fcntlInt(write.getFileDescriptor(), 1031 /* F_SETPIPE_SZ */, CallAudio.PIPE_SMALL);
+            } catch (Exception ignored) {
+                // 못 줄임 — 크기를 묻는다
+            }
+            if (set <= 0) {
+                try {
+                    get = android.system.Os.fcntlInt(write.getFileDescriptor(), 1032 /* F_GETPIPE_SZ */, 0);
+                } catch (Exception ignored) {
+                    // 모름
+                }
+            }
+            capacity = CallAudio.pipeCapacity(set, get);
             Thread t = new Thread(this::run, "urlapp-preview");
             t.setDaemon(true);
             t.start();
@@ -338,6 +465,10 @@ final class LivePreview {
         void put(byte[] b) {
             if (closed || b == null || b.length == 0) return;
             if (!q.offer(b)) overflow = true;
+        }
+
+        long written() {
+            return written;
         }
 
         void close() {
@@ -362,6 +493,7 @@ final class LivePreview {
                     byte[] b = q.take();
                     if (b == END) break;
                     o.write(b);
+                    written += b.length; // 이 스레드만 쓴다
                 }
             } catch (Exception ignored) {
                 // 엔진이 그만 읽었다 (취소·오류) — 끝

@@ -364,6 +364,55 @@ final class CallAudio {
 
     static final long PREVIEW_SILENT_MS = 2000;  // 이만큼 길게 말했는데 글이 하나도 안 나오면 '조용한 말'로 센다
     static final long PREVIEW_PC_BACKUP_MS = 2000; // 폰 인식이 말 시작 뒤 이만큼 글을 안 주면 그 말은 PC 중간 인식도 함께
+    // 1.41 시작 점검: 엔진이 넣어 준 소리를 정말 읽는지 (안 읽는 엔진은 마이크를 따로 열어 이 앱 녹음을 흔든다 — 1.40 실사용)
+    static final int PROBE_BYTES = 32000;          // 파이프 크기 + 1초 분량을 넣어 본다 (작은 잡음)
+    static final int PROBE_PROOF_BYTES = 9600;     // 파이프 크기보다 0.3초 이상 더 들어가면 = 엔진이 읽었다
+    static final long PROBE_MS = 8000;             // 이 안에 못 읽으면 '안 읽음'
+    static final long PROBE_BLIND_MS = 2500;       // 파이프 크기를 모를 때: 이만큼 새 녹음이 없으면 해 본다
+    static final int PIPE_SMALL = 4096;            // 파이프를 이만큼 줄여 본다 (F_SETPIPE_SZ)
+
+    /** 파이프 크기: 줄이기(set)·묻기(get) 결과 중 아는 값, 모르면 -1. */
+    static int pipeCapacity(int set, int get) {
+        if (set > 0) return set;
+        return get > 0 ? get : -1;
+    }
+
+    /** 시작 점검 통과: 파이프 크기를 알면 그보다 0.3초 넘게 들어갔을 때, 모르면 새 녹음 없이 2.5초가 지났을 때. */
+    static boolean probeRead(long written, int capacity, long elapsedMs, boolean countKnown) {
+        if (capacity > 0) return written >= (long) capacity + PROBE_PROOF_BYTES;
+        return !countKnown || elapsedMs >= PROBE_BLIND_MS;
+    }
+
+    /** 녹음 수가 늘었나 (우리 녹음이 켜고 꺼지지 않은 동안만 — 그 사이면 기준을 새로 잡는다). 모르면(-1) false. */
+    static boolean recordingAdded(int base, int now) {
+        return base >= 0 && now >= 0 && now > base;
+    }
+
+    /** 시작 점검에 넣는 아주 작은 잡음 (16비트 little-endian, 같은 값이 되풀이되지 않게). */
+    static byte[] probeNoise(int bytes) {
+        byte[] out = new byte[Math.max(0, bytes) & ~1];
+        int x = 0x2545F491;
+        for (int i = 0; i < out.length; i += 2) {
+            x ^= x << 13;
+            x ^= x >>> 17;
+            x ^= x << 5;
+            short v = (short) (x % 48); // -47..47
+            out[i] = (byte) v;
+            out[i + 1] = (byte) (v >> 8);
+        }
+        return out;
+    }
+
+    /** 인식 글에 깨진 글자(�)가 있다 — 망가진 소리를 Whisper 가 헛들었을 때 나온다 (1.40 실사용). 자비스에 보내지 않고 다시 묻는다. */
+    static boolean garbled(String t) {
+        return t != null && t.indexOf('\uFFFD') >= 0;
+    }
+
+    /** 미리보기 글에서 깨진 글자를 뺀다. */
+    static String dropBad(String t) {
+        return t == null ? "" : t.replace("\uFFFD", "").replaceAll("\\s+", " ").trim();
+    }
+
     static final long PREVIEW_BLOCK_MS = 7L * 24 * 3600_000; // 엔진이 맞지 않으면 일주일 동안 PC 로만 (설정을 바꾸면 풀림)
 
     /**
@@ -447,7 +496,7 @@ final class CallAudio {
             case "sdk": return "안드로이드 13 미만이라 폰 안 인식을 쓸 수 없어요";
             case "unavailable": return "이 폰에 기기 안 음성 인식이 없어요";
             case "no-korean": return "폰에 한국어 인식 데이터가 없어요 (아래 '받기')";
-            case "mic-taken": return "폰 인식 엔진이 마이크를 따로 잡아서 PC 로 바꿨어요";
+            case "mic-taken": return "폰 인식 엔진이 이어폰 소리를 받지 않고 마이크를 따로 열어서 PC 로 바꿨어요";
             case "not-reading": return "폰 인식 엔진이 이어폰 소리를 받지 않아 PC 로 바꿨어요";
             case "no-partials": return "폰 인식에서 글이 나오지 않아 PC 로 바꿨어요";
             case "off": return "";

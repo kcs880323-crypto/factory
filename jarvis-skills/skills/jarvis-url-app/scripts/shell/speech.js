@@ -25,6 +25,7 @@
 // 1.40: partial 을 폰 안 인식이 만들 수 있다 (거의 바로·자주 바뀜 — 안 되면 1.39 의 PC 중간 인식). partialSrc — 이번 통화의
 //       글자 출처 "phone"·"pc", partialFirstMs — 마지막 말의 '말 시작 → 첫 글자'(ms), partialMs — PC 중간 인식 왕복(ms, 폰이면 0),
 //       previewNote — 폰 인식을 못 쓴 이유 코드(sdk·unavailable·no-korean·mic-taken·not-reading·no-partials·off, 없으면 "").
+// 1.41: sttGarbled — 이번 통화에서 최종 인식 글이 깨져(�)·폰 인식과 마이크가 겹쳐 자비스에 보내지 않고 다시 물은 횟수.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -292,7 +293,8 @@
       interruptedAt: Number(ev.interruptedAt) || 0, voice: String(ev.voice || "phone"), voiceUsed: String(ev.voiceUsed || ""),
       micPaused: !!ev.micPaused, partial: String(ev.partial || ""), partialOn: ev.partialOn !== false,
       partialSrc: String(ev.partialSrc || ""), partialFirstMs: Number(ev.partialFirstMs) || 0,
-      partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || "") };
+      partialMs: Number(ev.partialMs) || 0, previewNote: String(ev.previewNote || ""),
+      sttGarbled: Number(ev.sttGarbled) || 0 };
   }
   function onCallMode(ev) {
     var st = callState(ev);

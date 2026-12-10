@@ -196,7 +196,8 @@ public class CarSettingsActivity extends Activity {
             }
             switch (koSupport) {
                 case "checking": t.append("폰 한국어 인식을 확인하는 중…"); break;
-                case "installed": t.append("✅ 폰 한국어 인식 준비됨 — 말하는 즉시 폰 안에서 글자를 만들어요."); break;
+                case "installed": t.append("✅ 폰 한국어 인식 준비됨 — 통화를 시작할 때 이 폰 엔진이 이어폰 소리를 제대로 받는지 먼저 확인하고, "
+                        + "통과하면 말하는 즉시 폰 안에서 글자를 만들어요."); break;
                 case "pending": t.append("⏳ 폰이 한국어 인식 데이터를 받는 중이에요. 다 받기 전에는 PC 로 해요."); break;
                 case "supported":
                     t.append("📥 한국어 인식 데이터를 받으면 폰 안에서 바로 글자를 만들어요 (아래 '받기'). 받기 전에는 PC 로 해요.");

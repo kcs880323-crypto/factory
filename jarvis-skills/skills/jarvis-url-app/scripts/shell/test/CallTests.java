@@ -499,6 +499,39 @@ public class CallTests {
                     && CallAudio.PREVIEW_BLOCK_MS == 7L * 24 * 3600 * 1000, "");
         }
 
+        System.out.println("\n[폰 인식 시작 점검·깨진 글 1.41]");
+        {
+            check("파이프 크기: 줄인 값 먼저, 못 줄이면 물어본 값, 둘 다 모르면 -1", CallAudio.pipeCapacity(4096, -1) == 4096
+                    && CallAudio.pipeCapacity(-1, 65536) == 65536 && CallAudio.pipeCapacity(0, 0) == -1, "");
+            check("시작 점검 통과: 파이프 크기보다 0.3초(9600바이트) 넘게 들어가야 (크기까지만 들어가면 엔진이 안 읽은 것)",
+                    !CallAudio.probeRead(4096, 4096, 9000, true) && !CallAudio.probeRead(4096 + 9599, 4096, 9000, true)
+                    && CallAudio.probeRead(4096 + 9600, 4096, 100, true), "");
+            check("시작 점검: 파이프 크기를 모르면 새 녹음 없이 2.5초 (녹음 수도 모르면 바로)", !CallAudio.probeRead(0, -1, 2499, true)
+                    && CallAudio.probeRead(0, -1, 2500, true) && CallAudio.probeRead(0, -1, 0, false), "");
+            check("녹음 수가 늘었을 때만 '엔진이 마이크를 따로 엶', 모르면(-1) 아님", CallAudio.recordingAdded(1, 2)
+                    && !CallAudio.recordingAdded(2, 2) && !CallAudio.recordingAdded(2, 1) && !CallAudio.recordingAdded(-1, 3)
+                    && !CallAudio.recordingAdded(1, -1), "");
+            byte[] nz = CallAudio.probeNoise(3200);
+            java.nio.ByteBuffer nb = java.nio.ByteBuffer.wrap(nz).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int maxAbs = 0, distinct = 0, prev = Integer.MIN_VALUE;
+            while (nb.remaining() >= 2) {
+                int v = nb.getShort();
+                maxAbs = Math.max(maxAbs, Math.abs(v));
+                if (v != prev) distinct++;
+                prev = v;
+            }
+            check("시작 점검 잡음: 3200바이트(0.1초), 아주 작고(48 미만) 같은 값만 되풀이되지 않음", nz.length == 3200 && maxAbs < 48
+                    && distinct > 1000, maxAbs + "/" + distinct);
+            check("시작 점검 잡음: 홀수 길이·음수도 안전", CallAudio.probeNoise(7).length == 6 && CallAudio.probeNoise(-3).length == 0, "");
+            check("깨진 인식 글(�)은 다시 묻기, 보통 글·빈 글·null 은 아님", CallAudio.garbled("동네임가 \uFFFDT\uFFFD사니")
+                    && !CallAudio.garbled("가나다라마바사") && !CallAudio.garbled("") && !CallAudio.garbled(null), "");
+            check("미리보기 글에서 깨진 글자를 빼고 빈칸 정리", "오늘 날씨".equals(CallAudio.dropBad("오늘 \uFFFD 날씨\uFFFD"))
+                    && CallAudio.dropBad(null).isEmpty() && CallAudio.dropBad("\uFFFD").isEmpty(), CallAudio.dropBad("오늘 \uFFFD 날씨\uFFFD"));
+            check("엔진이 마이크를 따로 엶 안내가 그 뜻을 말함", CallAudio.previewNoteText("mic-taken").contains("마이크를 따로"), "");
+            check("시작 점검 값: 잡음 1초(32000)·증거 0.3초·8초 안·파이프 4KB", CallAudio.PROBE_BYTES == 32000
+                    && CallAudio.PROBE_PROOF_BYTES == 9600 && CallAudio.PROBE_MS == 8000 && CallAudio.PIPE_SMALL == 4096, "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

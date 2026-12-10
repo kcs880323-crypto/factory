@@ -35,6 +35,9 @@ package app.jarvis.urlapp;
 //    (LivePreview — 인터넷 없이) 중간 글자를 받는다. 안 되면(엔진 없음·한국어 데이터 없음·소리를 안 읽음·엔진이 마이크를 따로 잡음 등)
 //    그 통화 동안 1.39 의 PC 중간 인식으로. 폰 인식에 넣는 말이라도 2초 안에 폰 글이 없으면 그 말은 PC 중간 인식도 보낸다(폰 글이 오면
 //    PC 글로 덮지 않음). 상태에 partialSrc(마지막 말의 첫 글자 출처 phone·pc)·partialFirstMs(말 시작 → 첫 글자)·partialMs(PC 왕복)·previewNote.
+//  - 1.41 (1.40 실사용: 실시간 글자는 맞는데 최종 글이 '…�T�…'로 깨짐 — 엔진이 소리 넣기를 무시하고 마이크를 따로 열어 이 앱 녹음이
+//    흔들린 것으로 추정): 폰 인식은 통화 시작 때 점검(LivePreview.probe — 넣어 준 소리를 정말 읽나·녹음 수가 늘지 않나)을 통과해야 쓰고,
+//    최종 인식 글에 깨진 글자(�)가 있거나 그 말 도중 엔진이 마이크를 따로 열었으면 자비스에 보내지 않고 다시 묻는다 (상태 sttGarbled).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -124,6 +127,7 @@ public class CallService extends Service {
     private static volatile String partialText = "";     // 1.39: 말하는 중 중간 글자 (듣는 중에만)
     private static volatile String partialSrc = "", previewNote = ""; // 1.40: 지금 쓰는 실시간 글자 길(phone·pc), 폰 인식을 못 쓴 이유
     private static volatile long partialFirstMs, partialMs;            // 1.40: 마지막 말의 '말 시작 → 첫 글자', PC 중간 인식 왕복
+    private static volatile int garbledCount;                          // 1.41: 이번 통화에서 깨진 글·겹친 말로 다시 물은 횟수
     private static long since, interruptAt;
 
     static boolean built(Context c) {
@@ -305,6 +309,7 @@ public class CallService extends Service {
             o.put("partialFirstMs", partialFirstMs);
             o.put("partialMs", partialMs);
             o.put("previewNote", previewNote);
+            o.put("sttGarbled", garbledCount);
         } catch (Exception ignored) {
             // 값은 우리가 만든 것뿐
         }
@@ -368,6 +373,7 @@ public class CallService extends Service {
     private long hearAt;                         // 1.40: 지금 말이 시작된 때 (메인 — 첫 글자까지 시간을 잰다)
     private int firstFor = -1;                   // 첫 글자 시간을 잰 말 번호
     private volatile int phoneFor = -1;          // 폰 안 인식 글이 나온 말 번호 (그 말은 PC 중간 인식을 그만 보낸다)
+    private boolean clash;                       // 1.41: 말하는 중에 엔진이 마이크를 따로 열었다 — 그 말의 녹음은 믿지 않고 다시 묻는다
     private int lastStartId;
     private volatile long muteUntil;
     private volatile AudioDeviceInfo preferred;
@@ -443,8 +449,10 @@ public class CallService extends Service {
         partialDown = false;
         partialFirstMs = 0;
         partialMs = 0;
+        garbledCount = 0;
         firstFor = -1;
         phoneFor = -1;
+        clash = false;
         startPreview();
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -573,6 +581,7 @@ public class CallService extends Service {
                         } catch (RuntimeException ignored) {
                             // 이미 멈춤
                         }
+                        LivePreview.ownChanged();
                         gate = null;
                         if (wasHearing || vad.hearing()) {
                             vad.reset();
@@ -595,6 +604,7 @@ public class CallService extends Service {
                                 // 아래 상태 확인에서
                             }
                         }
+                        LivePreview.ownChanged();
                         if (rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                             MAIN.post(() -> end("mic-failed"));
                             return;
@@ -746,6 +756,7 @@ public class CallService extends Service {
             } catch (RuntimeException ignored) {
                 // 이미 멈춤
             }
+            LivePreview.ownChanged();
             releaseEffects();
             rec.release();
         }
@@ -764,6 +775,7 @@ public class CallService extends Service {
             setPreferred(r, preferred);
             attachEffects(r.getAudioSessionId(), CallAudio.wantEchoCanceler(bargeOn(this)));
             r.startRecording();
+            LivePreview.ownChanged(); // 1.41: 우리 녹음이 켜짐 — 폰 인식 점검이 이 변화를 엔진 탓으로 보지 않게
             if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                 releaseEffects();
                 r.release();
@@ -993,6 +1005,14 @@ public class CallService extends Service {
             }
             sttFails = 0;
             String text = r.text;
+            boolean clashed = clash;
+            clash = false;
+            if (CallAudio.garbled(text) || clashed) { // 1.41: 깨진 글(�)·엔진과 마이크가 겹친 말은 자비스에 보내지 않는다
+                garbledCount++;
+                recover(t, clashed ? "폰 인식과 마이크가 겹쳐 잘 못 들었어요. 이제 PC 인식으로 할게요. 다시 말씀해 주세요."
+                        : "잘 못 알아들었어요. 다시 말씀해 주세요.");
+                return;
+            }
             if (text.isEmpty()) { // 소음뿐이었음
                 turn++;
                 listen();
@@ -1482,6 +1502,7 @@ public class CallService extends Service {
 
             @Override
             public void failed(String why) {
+                if (("mic-taken".equals(why) || "not-reading".equals(why)) && phase == CallAudio.HEARING) clash = true;
                 preview = null;
                 previewNote = why;
                 partialSrc = "pc";
@@ -1522,7 +1543,8 @@ public class CallService extends Service {
     }
 
     /** 메인: 중간 글자를 상태에 (폰·PC 어느 쪽이든). 아직 같은 말을 듣는 중일 때만. 첫 글자까지 시간을 잰다. */
-    private void partialShow(int id, String text, String src) {
+    private void partialShow(int id, String raw, String src) {
+        String text = CallAudio.dropBad(raw);
         if (ended || id != partialId || !listening || phase != CallAudio.HEARING || text == null || text.isEmpty()
                 || text.equals(partialText)) return;
         if (firstFor != id) {
