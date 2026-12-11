@@ -3051,7 +3051,7 @@ def cmd_build(args):
             "화면이 꺼져도 되풀이. 마이크 전경 서비스 + '통화 종료' 알림, '그만'·전화가 오면 끝. 자비스가 말하는 중에 말하면(말로 끼어들기 — "
             "에코 제거, 설정 창에서 끔)·이어폰 단추 한 번·사이트의 window.urlappStopSpeak() 이면 통화는 그대로 두고 읽던 말만 끊고 바로 듣는다. "
             "통화 목소리는 폰 고음질 읽어 주기가 기본, 설정 창에서 'PC 무료 Edge 뉴럴'을 고르면 문장마다 POST /api/tts {text, engine:\"edge\"} 의 MP3 — 5초 안에 안 오면 폰 목소리로. "
-            "주머니 속 지지직 줄이기: 녹음 스레드 소리 우선순위·버퍼 넉넉히·폰 기본 잡음 억제·자동 음량(설정 창에서 줄이거나 끔, 에코 제거는 끼어들기 켬일 때만)·단추용 무음은 처음 한 번, 끼어들기를 끄면 말하는 동안 녹음을 쉰다. "
+            "주머니 속 지지직 줄이기: 녹음 스레드 소리 우선순위·버퍼 넉넉히·폰 기본 잡음 억제·자동 음량(기본 끔 — 설정 창에서 켬, 에코 제거는 끼어들기 켬일 때만)·단추용 무음은 처음 한 번, 끼어들기를 끄면 말하는 동안 녹음을 쉰다. "
             "말하는 중 실시간 글자: 안드로이드 13+ 에 한국어 기기 안 인식이 있고 통화 시작 점검(넣어 준 소리를 읽나·마이크를 따로 열지 않나)을 통과하면 이어폰 소리를 폰 안에서 바로 글자로(인터넷 없이), "
             "안 되면 1.3초마다 POST /api/stt/partial → 상태의 partial(urlappcallmode)·partialSrc — 설정 창에서 방식 고르기·끄기. "
             "말이 끝나면 폰 인식 글이 3글자 이상이면 그대로 자비스에(아니면 POST /api/stt 에 phone_text 와 함께 — low_confidence·garbled 면 폰 글, 없으면 다시 묻기), "
@@ -3933,6 +3933,7 @@ def cmd_selftest(args):
                   and b"Lapp/jarvis/urlapp/CallAudio$ListenMerge;" in dexc and b"Lapp/jarvis/urlapp/CallAudio$RmsPause;" in dexc
                   and b"Lapp/jarvis/urlapp/DocStart;" in dexc and b"DOCUMENT_START_SCRIPT:1" in dexc
                   and b"addDocumentStartJavaScript" in dexc and "urlappSpeechInfo" in speechc
+                  and b"v148_reset" in dexc and b"preview_np" in dexc and b"previewErrs" in dexc and b"blocked:" in dexc and "previewErrs" in speechc
                   and b"/api/stt/partial" in dexc and "partialOn" in speechc and "partialSrc" in speechc and "sttGarbled" in speechc
                   and b"sttGarbled" in dexc and b"phone_primary" in dexc and b"phone_text" in dexc and "finalReason" in speechc
                   and b"end_silence_ms" in dexc and b"countdownSec" in dexc and b"mergedSegments" in dexc and b"callSendNow" in dexc

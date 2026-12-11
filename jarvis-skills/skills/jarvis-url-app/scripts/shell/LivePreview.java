@@ -76,6 +76,9 @@ final class LivePreview {
     private long restartAt;
     private int texts, soft, silent;
     private boolean probeStarted, probing;
+    private final int[] errs = new int[16];   // 1.48: 이번 통화에서 받은 오류 수 (SpeechRecognizer.ERROR_* 번호별)
+    /** 1.48: 이번 통화 폰 인식 오류 수 "busy8x2,no-match7x1" (상태 previewErrs) · 마지막으로 그만둔 때의 진단 (previewNote 의 []). */
+    static volatile String liveErrs = "", lastDetail = "";
 
     /** 우리 녹음(CallService)이 켜지거나 꺼질 때마다 오른다 — 그 사이의 녹음 수 변화는 엔진 탓으로 보지 않는다. */
     static volatile int ownGen;
@@ -108,6 +111,8 @@ final class LivePreview {
     LivePreview(Context c, Sink s) {
         ctx = c.getApplicationContext();
         sink = s;
+        liveErrs = ""; // 1.48: 새 통화
+        lastDetail = "";
         if (Build.VERSION.SDK_INT < 33) {
             dead = true;
             MAIN.post(() -> sink.failed("sdk"));
@@ -335,6 +340,7 @@ final class LivePreview {
     /** 녹음 스레드가 '이 앱 녹음이 막혔다'(엔진이 마이크를 따로 잡음)를 알릴 때도. 메인. */
     void fail(String why) {
         if (dead) return;
+        lastDetail = CallAudio.previewDetail(errs, silent, recordings(ctx)); // 1.48: 왜 글이 안 왔는지 (오류 번호·바쁨·권한·녹음 수)
         if (!probing && cur >= 0 && pipe != null) finishUtt(cur, "");
         dead = true;
         ready = false;
@@ -431,6 +437,10 @@ final class LivePreview {
         public void onError(int error) {
             if (dead || cancelling) return;
             listeningNow = false;
+            if (error >= 0 && error < errs.length) { // 1.48: 진단용으로 센다
+                errs[error]++;
+                liveErrs = CallAudio.previewErrs(errs);
+            }
             String why = CallAudio.previewError(error);
             if (probing) { // 시작 점검 중: 잡음이라 '말 없음'은 당연 — 심한 오류만 (읽었는지는 poll 이 본다)
                 if (why != null && !"network".equals(why)) fail(why);

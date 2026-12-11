@@ -178,6 +178,12 @@ public class HotwordService extends Service {
         return !holds.isEmpty();
     }
 
+    /** 1.48: 지금 이 서비스가 마이크(녹음)를 쥐고 있나 — 앱에 돌아와 놓으라는 신호를 보낸 뒤 실제로 놓을 때까지 true. */
+    static boolean micOpen() {
+        HotwordService r = running;
+        return r != null && r.mySession != -1;
+    }
+
     // ---------- 서비스 ----------
 
     private final Object lock = new Object();

@@ -58,6 +58,13 @@ package app.jarvis.urlapp;
 //    장치(getRoutedDevice, "bluetooth:제품명"), micFallback = 이어폰으로 듣기로 했는데 폰 마이크로 떨어짐, micSwitches = 통화 중 바뀐 횟수.
 //    btDrops = 이 말(또는 마지막 말)에서 소리가 뚝 끊기거나(0) '딱' 튄 횟수 (CallAudio.DropMeter — 소리 모양으로 짐작한 진단),
 //    btGaps·btClicks 는 그 나눔, btDropsTotal 은 통화 전체.
+//  - 1.48 (PC 요청 20261211-084223-server-20cb·20261211-085239-server-9910 — 1.47 통화 모드에서 폰 실시간 인식이 한 번도 안 옴,
+//    note=no-partials): 1.44 기준점으로 되돌린다. 잡음 줄이기 기본을 끔으로(설정 창에서 켤 때만 — 녹음은 1.44 처럼 에코 제거만),
+//    1.48 첫 실행 때 한 번 noise_fx·폰 인식 '일주일 쉬기'를 지운다 (upgrade148). no-partials 는 그 통화만의 사정일 수 있어
+//    3번 연달아일 때만 일주일 쉰다 (preview_np). previewNote 에 진단을 붙인다: "no-partials[busy8x3;silent=0;rec=2]"
+//    (오류 이름·번호·횟수, 글 없던 2초 넘는 말 수, 폰 전체 녹음 수), 지난 통화 때문에 쉬는 중이면 "blocked:" 를 앞에.
+//    상태 previewErrs = 이번 통화 폰 인식 오류 수. 통화 모드 동안은 앱의 다른 음성 인식(사이트 호출어·대화 창)이 돌지 않게 한다
+//    (MainActivity·Voice — 같은 구글 인식 엔진이 둘이면 폰 인식이 '바쁨'으로 굶는다).
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -212,9 +219,25 @@ public class CallService extends Service {
         return finalReason;
     }
 
-    /** 1.45 잡음 줄이기: both(잡음 억제+자동 음량, 기본) · ns(잡음 억제만) · off (설정 창). */
+    /** 1.45 잡음 줄이기: both(잡음 억제+자동 음량) · ns(잡음 억제만) · off (설정 창 — 1.48 부터 기본 off). */
     static String noiseFx(Context c) {
+        upgrade148(c);
         return CallAudio.noiseFx(c.getSharedPreferences("urlapp_call", MODE_PRIVATE).getString("noise_fx", CallAudio.NOISE_FX_DEFAULT));
+    }
+
+    private static volatile boolean upgraded148;
+
+    /**
+     * 1.48 첫 실행 때 한 번: 1.45~1.47 의 잡음 줄이기 설정과 폰 인식 '일주일 쉬기'를 지운다 (1.44 기준점으로 — 1.47 에서 한 번
+     * no-partials 가 나서 그 뒤 매 통화가 PC 로만 갔다). 그 뒤에 설정 창에서 바꾼 것은 그대로 둔다.
+     */
+    static void upgrade148(Context c) {
+        if (upgraded148) return;
+        upgraded148 = true;
+        android.content.SharedPreferences p = c.getApplicationContext().getSharedPreferences("urlapp_call", MODE_PRIVATE);
+        if (p.getBoolean("v148_reset", false)) return;
+        p.edit().remove("noise_fx").remove("preview_bad").remove("preview_bad_at").remove("preview_np")
+                .putBoolean("v148_reset", true).apply();
     }
 
     static void setNoiseFx(Context c, String mode) {
@@ -266,6 +289,7 @@ public class CallService extends Service {
 
     /** 폰 인식이 이 폰 엔진과 맞지 않아 쉬는 중이면 그 이유 (아니면 ""). */
     static String previewBlocked(Context c) {
+        upgrade148(c);
         android.content.SharedPreferences p = c.getSharedPreferences("urlapp_call", MODE_PRIVATE);
         String why = p.getString("preview_bad", "");
         long at = p.getLong("preview_bad_at", 0);
@@ -275,6 +299,20 @@ public class CallService extends Service {
     private static void blockPreview(Context c, String why) {
         c.getSharedPreferences("urlapp_call", MODE_PRIVATE).edit().putString("preview_bad", why)
                 .putLong("preview_bad_at", System.currentTimeMillis()).apply();
+    }
+
+    /** 1.48: no-partials 가 연달아 몇 번째 통화인지 올리고 그 수를 돌려준다. */
+    private static int noPartialStreak(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("urlapp_call", MODE_PRIVATE);
+        int n = p.getInt("preview_np", 0) + 1;
+        p.edit().putInt("preview_np", n).apply();
+        return n;
+    }
+
+    /** 1.48: 폰 인식 글이 왔다 — 연달아 센 no-partials 를 0 으로. */
+    private static void noPartialClear(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("urlapp_call", MODE_PRIVATE);
+        if (p.getInt("preview_np", 0) != 0) p.edit().remove("preview_np").apply();
     }
 
     static String partialSrc() {
@@ -392,6 +430,7 @@ public class CallService extends Service {
             o.put("partialFirstMs", partialFirstMs);
             o.put("partialMs", partialMs);
             o.put("previewNote", previewNote);
+            o.put("previewErrs", on() ? LivePreview.liveErrs : ""); // 1.48: 이번 통화 폰 인식 오류 수
             o.put("sttGarbled", garbledCount);
             o.put("finalSrc", on() ? finalSrc : "");
             o.put("finalReason", on() ? finalReason : "");
@@ -1809,13 +1848,19 @@ public class CallService extends Service {
             return;
         }
         if ("pc".equals(src)) {
-            previewNote = !blocked.isEmpty() ? blocked : !possible ? (Build.VERSION.SDK_INT < 33 ? "sdk" : "unavailable") : "off";
+            previewNote = !blocked.isEmpty() && "phone".equals(partialSource(this)) && possible ? "blocked:" + blocked // 1.48: 지난 통화 때문
+                    : !possible ? (Build.VERSION.SDK_INT < 33 ? "sdk" : "unavailable") : "off";
             return;
         }
         previewNote = "";
+        final boolean[] gotText = {false};
         preview = new LivePreview(this, new LivePreview.Sink() {
             @Override
             public void text(int id, String text, int pieces, String lengths) {
+                if (!gotText[0]) { // 1.48: 이 통화에서 폰 글이 왔다 — no-partials 연달아 수를 지운다
+                    gotText[0] = true;
+                    noPartialClear(CallService.this);
+                }
                 if (id == piecesFor) {
                     if (pieces > phonePieces) phonePieces = pieces;
                     mergedLengths = lengths == null ? "" : lengths;
@@ -1846,9 +1891,10 @@ public class CallService extends Service {
             public void failed(String why) {
                 if (("mic-taken".equals(why) || "not-reading".equals(why)) && phase == CallAudio.HEARING) clash = true;
                 preview = null;
-                previewNote = why;
+                previewNote = CallAudio.previewNoteWith(why, LivePreview.lastDetail); // 1.48: 진단을 붙인다
                 partialSrc = "pc";
-                if (CallAudio.previewBlockWorthy(why)) blockPreview(CallService.this, why);
+                int streak = "no-partials".equals(why) && !gotText[0] ? noPartialStreak(CallService.this) : 0;
+                if (CallAudio.previewBlockWorthy(why, streak)) blockPreview(CallService.this, previewNote);
                 changed();
             }
         });

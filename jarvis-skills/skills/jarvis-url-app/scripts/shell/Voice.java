@@ -21,6 +21,10 @@ package app.jarvis.urlapp;
 // ③ 마이크가 잠깐 바빠(앱에 막 돌아옴·호출어 듣기가 마이크를 놓는 중) 인식기가 듣기 전에 실패하면 알리지 않고 0.3초 뒤 최대 3번 다시,
 // ④ 마이크 권한이 있는데 '권한 없음'으로 실패하면(앱이 뒤에 있던 순간 등) not-allowed 대신 audio-capture 로 알린다
 //    (사이트가 not-allowed 를 받으면 호출어 대기를 아예 꺼 버린다).
+// 1.48 (PC 요청 20261211-084223-server-20cb — 1.47 통화 모드에서 폰 실시간 인식이 안 옴, 통화 중 '[호출어] 대기 시작'): ① 이어폰 통화
+// 모드가 켜져 있으면 듣기를 시작하지도, 계속 듣기를 스스로 다시 켜지도 않는다 (통화 모드의 폰 인식과 같은 구글 엔진을 두고 다툰다 —
+// 통화 모드를 이어폰 단추·알림으로 켜면 돌던 호출어 듣기가 계속 다시 켜졌다), ② 앱에 막 돌아와 '하이 자비스'(HotwordService)가
+// 아직 마이크를 쥐고 있으면 놓을 때까지 최대 1.5초 기다렸다 시작한다 (마이크를 다투다 audio-capture 로 호출어가 꺼지던 것).
 
 import android.content.Context;
 import android.content.Intent;
@@ -163,6 +167,11 @@ final class Voice {
             emit(ev, ev("end"));
             return;
         }
+        if (callModeOn()) { // 1.48: 마이크는 이어폰 통화 모드 것
+            emit(ev, ev("error").put2("error", "audio-capture").put2("message", "call-mode"));
+            emit(ev, ev("end"));
+            return;
+        }
         final Object me = new Object();
         session = me;
         srEvents = ev;
@@ -173,11 +182,37 @@ final class Voice {
             m.acquire(btOwner + "listen", onBt -> {
                 if (session != me || !waitingBt) return; // 기다리는 사이 그만둠
                 waitingBt = false;
-                startRecognizer(me, lang, partial, onBt, ev);
+                startWhenMicFree(me, lang, partial, onBt, ev, 0);
             });
             return;
         }
-        startRecognizer(me, lang, partial, m.on(), ev);
+        startWhenMicFree(me, lang, partial, m.on(), ev, 0);
+    }
+
+    static final long HOTWORD_WAIT_MS = 1500, HOTWORD_POLL_MS = 100;
+
+    /** 1.48: '하이 자비스'(HotwordService)가 아직 마이크를 쥐고 있으면 (앱에 막 돌아옴 — 놓으라는 신호는 이미 갔다) 놓을 때까지 기다린다. */
+    private void startWhenMicFree(Object me, String lang, boolean partial, boolean onBt, Events ev, long waited) {
+        if (session != me) return;
+        if (waited < HOTWORD_WAIT_MS && HotwordService.micOpen()) {
+            waitingBt = true; // 듣는 중으로 보이게 (그만두면 cancelListening 이 end 를 알린다)
+            main.postDelayed(() -> {
+                if (session != me) return;
+                waitingBt = false;
+                startWhenMicFree(me, lang, partial, onBt, ev, waited + HOTWORD_POLL_MS);
+            }, HOTWORD_POLL_MS);
+            return;
+        }
+        startRecognizer(me, lang, partial, onBt, ev);
+    }
+
+    /** 1.48: 이어폰 통화 모드가 켜져 있나 (통화 모드가 없는 앱은 늘 false). */
+    private static boolean callModeOn() {
+        try {
+            return CallService.on();
+        } catch (Throwable t) { // 시험(JVM)
+            return false;
+        }
     }
 
     private void startRecognizer(Object me, String lang, boolean partial, boolean onBt, Events ev) {
@@ -335,6 +370,12 @@ final class Voice {
             if (session != me) return;
             if (stopping) { // 다시 듣기 전 틈에 stop() — 들은 것은 이미 알렸으니 끝만
                 finishSession();
+                emit(ev, ev("end"));
+                return;
+            }
+            if (callModeOn()) { // 1.48: 그 사이 이어폰 통화 모드가 켜졌다 — 다시 켜지 않는다 (통화 모드의 폰 인식과 다툰다)
+                finishSession();
+                emit(ev, ev("error").put2("error", "audio-capture").put2("message", "call-mode"));
                 emit(ev, ev("end"));
                 return;
             }

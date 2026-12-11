@@ -418,7 +418,10 @@ public class MainActivity extends Activity {
             BtMic.get(this).addListener(btListener);
         }
         if (speechJs != null && CallService.built(this)) {
-            callListener = () -> sendCall("", null);
+            callListener = () -> {
+                sendCall("", null);
+                if (CallService.on()) runOnUiThread(this::yieldMicToCall); // 1.48: 어디서 켰든 (이어폰 단추·알림·설정 창)
+            };
             CallService.addListener(callListener);
         }
         notifyJs = readAssetOrNull("urlapp-notify.js");
@@ -1158,6 +1161,7 @@ public class MainActivity extends Activity {
                 // (2026-11-20: 사이트의 호출어 듣기가 폰 음성 인식을 붙잡아 대화 판의 듣기를 계속 끊었다)
                 // 이어폰 통화 모드가 켜져 있으면 마이크는 통화 모드 것이다 (폰 음성 인식이 같이 잡으면 서로 끊긴다)
                 if (!resumed || (chat != null && chat.active()) || CallService.on()) {
+                    if (CallService.on()) sendCall("", null); // 1.48: 사이트가 통화 모드를 알고 호출어 듣기를 멈추게 (다시 시도하지 않게)
                     sendSpeech(Voice.ev("error").put2("error", "audio-capture"));
                     sendSpeech(Voice.ev("end"));
                     return;
@@ -1315,6 +1319,17 @@ public class MainActivity extends Activity {
             if (!dlToken.equals(token) || id == null || id.length() > 20) return;
             runOnUiThread(() -> siteCallMode(id, mode == null ? "" : mode));
         }
+    }
+
+    /**
+     * 1.48: 통화 모드가 켜져 있는 동안 앱의 다른 음성 인식(사이트 호출어·계속 듣기, 대화 창)을 내려놓는다. 같은 구글 인식 엔진을 둘이
+     * 쓰면 통화 모드의 폰 실시간 인식이 '바쁨'으로 글을 못 받는다 (1.47 실사용: 통화 중 '[호출어] 대기 시작' → note=no-partials).
+     * 통화 상태가 바뀔 때마다 불리므로 듣고 있지 않으면 아무것도 하지 않는다.
+     */
+    private void yieldMicToCall() {
+        if (!CallService.on()) return;
+        if (chat != null && chat.active()) chat.stop();
+        if (voice != null && voice.listening()) voice.cancelListening(true);
     }
 
     /** 사이트가 이어폰 통화 모드를 켜고 끈다. 켜기는 앱이 앞에 있을 때만 (안드로이드 14+ 는 뒤에서 마이크 서비스를 못 켠다). */
@@ -1865,7 +1880,7 @@ public class MainActivity extends Activity {
      * 다시 켜지 않는 일이 있었다. 앱이 앞에 있고 자기 사이트 화면이 보일 때만.
      */
     private void notifyResumed() {
-        if (!resumed || web == null || !pageReady) return;
+        if (!resumed || web == null || !pageReady || CallService.on()) return; // 1.48: 통화 중에는 사이트 듣기를 깨우지 않는다
         String u = web.getUrl();
         if (u == null || !isOwnHost(Uri.parse(u).getHost())) return;
         web.evaluateJavascript("(function(){if(document.hidden)return;try{window.dispatchEvent(new Event('urlappresume'));}catch(e){}"

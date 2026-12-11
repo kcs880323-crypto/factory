@@ -59,9 +59,31 @@
 - previewNote 에 마지막 인식기 오류 코드·이름(busy·permission 등)과 마이크 겹침을 남긴다.
 - 시험 → selftest → 빌드 → 출시 → 연락 창구에 두 메시지 모두 reply-to 로 답하고 done 처리 → 찰스님께 보고.
 
+조사 결과 (2026-12-11):
+- 일주일 막힘 때문에 '매번 no-partials'는 첫 실패 한 번의 결과일 수 있다 (startPreview 가 막힘 이유를 previewNote 에 그대로 넣는다).
+- 사이트의 '[호출어] 대기 시작'은 앱 인식기가 onReadyForSpeech 를 받아야만 찍힌다 → 08:34:07 에 앱 Voice 가 실제로 듣고 있었다.
+  - SpeechBridge.listen 은 통화 중이면 거절한다.
+  - 하지만 통화 모드를 이어폰 단추·알림·설정에서 켜면, 이미 돌던 계속 듣기(Wake)를 끄는 코드가 없다.
+  - Voice.again() 은 계속 듣기를 스스로 다시 켠다 (CallService.on() 을 안 본다).
+  - 그러면 구글 인식기 두 개가 동시에 돌아 폰 인식이 '바쁨(8)' 등으로 굶을 수 있다.
+  - 1.47 의 DocStart 로 사이트 Wake 가 앱에서 제대로 돌기 시작한 것과 시점이 맞는다.
+- 1.45 의 잡음 억제·자동 음량(기본 켬)은 폰 인식에 들어가는 소리를 바꾼다. 1.44 와 다른 유일한 녹음 경로 차이다.
+- 뒤로 갔다 오면: onResume 에서 '하이 자비스'(Vosk) 에 마이크를 놓으라고 신호만 준다.
+  - 실제로 놓기 전에 사이트 Wake 가 듣기를 시작하면 마이크가 겹칠 수 있다.
+
+1.48 에 넣는 것:
+- CallAudio.NOISE_FX_DEFAULT = "off". 1.48 첫 실행 때 한 번, noise_fx·preview_bad 를 지운다 (CallService.upgrade148).
+- no-partials 는 3번 연속일 때만 일주일 막는다 (preview_np). 폰 글이 한 번 오면 0 으로 돌린다.
+- previewNote 형식: `이유[오류이름코드x횟수,...;silent=N;rec=N]`. 막혀 있으면 `blocked:` + 저장된 이유.
+  - 상태에 previewErrs(이번 통화 오류 수) 를 더한다.
+- Voice: 통화 모드 중에는 시작·다시 켜기를 하지 않는다. 통화 모드가 켜지면 MainActivity 가 Voice·대화 창을 끈다.
+  - SpeechBridge.listen 이 통화 중이라 거절할 때는 통화 상태도 같이 보낸다 (사이트가 Wake 를 멈추게).
+  - notifyResumed 는 통화 중에 보내지 않는다.
+- Voice.listen: '하이 자비스'가 마이크를 아직 잡고 있으면 놓을 때까지 최대 1.5초 기다렸다 시작한다 (HotwordService.micOpen).
+
 진행 상황: (아래에 단계마다 적는다)
-- [ ] 원인 확인·코드 수정
-- [ ] 시험 (CallTests·VoiceTests·BtMicTests·speech.test.js)
+- [x] 원인 확인·코드 수정 (CallAudio·CallService·LivePreview·MainActivity·Voice·HotwordService·speech.js·url_app.py selftest·SKILL.md)
+- [x] 시험 — CallTests 270/0, VoiceTests 53/0, BtMicTests 25/0, speech.test.js 46/0
 - [ ] selftest
 - [ ] 빌드·출시·확인
 - [ ] 연락 창구 답장·done

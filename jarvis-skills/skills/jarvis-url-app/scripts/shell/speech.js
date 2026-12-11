@@ -45,6 +45,10 @@
 //       window.urlappSpeechInfo() → {early, via, readyState}: via "start"(문서 시작에 들어감)·"page"(나중에), early — 사이트의 첫 스크립트보다
 //       먼저였을 가능성이 높은지. 나중에 들어갔으면(early=false) 그때 window 에 "urlappspeechready" 이벤트 — 사이트는 그때 음성 기능을 다시 확인.
 //       앱이 뒤에 있다가 돌아오면 window 에 "urlappresume" 이벤트 (화면이 다시 보인 뒤 약 1.5초).
+// 1.48: 통화 모드를 1.44 기준점으로 (잡음 억제 기본 끔 — noiseFx "off"). previewNote 에 진단이 붙는다: "no-partials[busy8x3;silent=0;rec=2]"
+//       (폰 인식 오류 이름·번호·횟수, 글 없던 2초 넘는 말 수, 폰 전체 녹음 수), 지난 통화 때문에 쉬는 중이면 "blocked:" 를 앞에.
+//       previewErrs — 이번 통화의 폰 인식 오류 수 "busy8x2,no-match7x1" (그만두기 전에도). 통화 모드 동안은 앱이 이 도우미의 듣기를
+//       받지 않는다 (audio-capture + 통화 상태를 같이 보냄 — 호출어 듣기는 통화가 끝난 뒤에), 돌아올 때 urlappresume 도 보내지 않는다.
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -321,7 +325,7 @@
       noiseFx: String(ev.noiseFx || ""), ns: !!ev.ns, agc: !!ev.agc, fxAvail: String(ev.fxAvail || ""), wakeLock: !!ev.wakeLock,
       routedMic: String(ev.routedMic || ""), micFallback: !!ev.micFallback, micSwitches: Number(ev.micSwitches) || 0,
       btDrops: Number(ev.btDrops) || 0, btGaps: Number(ev.btGaps) || 0, btClicks: Number(ev.btClicks) || 0,
-      btDropsTotal: Number(ev.btDropsTotal) || 0 };
+      btDropsTotal: Number(ev.btDropsTotal) || 0, previewErrs: String(ev.previewErrs || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);

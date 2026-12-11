@@ -400,17 +400,19 @@ final class CallAudio {
     // ---------- 주머니 속 잡음 (1.45, PC 요청 20261210-183535-server-656e) ----------
 
     /**
-     * 잡음 줄이기 설정 (설정 창 '🔇 잡음 줄이기', 기본 both): both = 폰 기본 잡음 억제(NoiseSuppressor)+자동 음량(AutomaticGainControl),
+     * 잡음 줄이기 설정 (설정 창 '🔇 잡음 줄이기'): both = 폰 기본 잡음 억제(NoiseSuppressor)+자동 음량(AutomaticGainControl),
      * ns = 잡음 억제만, off = 둘 다 끔 (1.38 처럼 — 이어폰이 이미 소리를 다듬어 겹쳐서 말이 뭉개지면).
+     * 1.48 (PC 요청 20261211-085239-server-9910): 기본을 off 로 되돌린다 — 1.44 의 통화 모드 녹음(에코 제거만)이 폰 실시간 인식의
+     * 기준점이다. 잡음 억제는 설정 창에서 직접 켤 때만.
      */
-    static final String NOISE_FX_DEFAULT = "both";
+    static final String NOISE_FX_DEFAULT = "off";
 
     static String noiseFx(String v) {
-        if ("ns".equals(v) || "off".equals(v)) return v;
+        if ("ns".equals(v) || "both".equals(v) || "off".equals(v)) return v;
         return NOISE_FX_DEFAULT;
     }
 
-    /** 설정 창 단추를 누를 때마다 both → ns → off → both. */
+    /** 설정 창 단추를 누를 때마다 off → both → ns → off. */
     static String nextNoiseFx(String v) {
         switch (noiseFx(v)) {
             case "both": return "ns";
@@ -430,8 +432,8 @@ final class CallAudio {
     static String noiseFxText(String mode) {
         switch (noiseFx(mode)) {
             case "ns": return "잡음 억제만";
-            case "off": return "끔";
-            default: return "잡음 억제 + 자동 음량";
+            case "both": return "잡음 억제 + 자동 음량";
+            default: return "끔";
         }
     }
 
@@ -688,8 +690,77 @@ final class CallAudio {
 
     /** 이 이유로 폰 인식이 안 됐으면 다음 통화부터 일주일 쉰다 (엔진 성질이라 다시 해도 같음). 한국어 없음 등은 매번 확인. */
     static boolean previewBlockWorthy(String why) {
-        return "mic-taken".equals(why) || "not-reading".equals(why) || "no-partials".equals(why) || "audio".equals(why)
-                || "network".equals(why);
+        String b = previewBase(why);
+        return "mic-taken".equals(b) || "not-reading".equals(b) || "audio".equals(b) || "network".equals(b);
+    }
+
+    /** 1.48: no-partials(글이 한 번도 안 나옴)는 그 통화만의 사정일 수 있다 (같이 돈 다른 인식기 등) — 이만큼 연달아일 때만 일주일 쉰다. */
+    static final int PREVIEW_NP_STREAK = 3;
+
+    /** 1.48: 일주일 쉴지 — 엔진 성질인 이유는 바로, no-partials 는 연달아 PREVIEW_NP_STREAK 번째 통화부터. */
+    static boolean previewBlockWorthy(String why, int noPartialStreak) {
+        if (previewBlockWorthy(why)) return true;
+        return "no-partials".equals(previewBase(why)) && noPartialStreak >= PREVIEW_NP_STREAK;
+    }
+
+    /** 1.48 previewNote 의 이유 부분 ("no-partials[busy8x3;silent=0]" → "no-partials", "blocked:no-partials[…]" → "no-partials"). */
+    static String previewBase(String note) {
+        String t = note == null ? "" : note;
+        if (t.startsWith("blocked:")) t = t.substring(8);
+        int i = t.indexOf('[');
+        return (i >= 0 ? t.substring(0, i) : t).trim();
+    }
+
+    /** 1.48: 이유 + 진단 ("no-partials" + "busy8x3;silent=0;rec=2" → "no-partials[busy8x3;silent=0;rec=2]"). */
+    static String previewNoteWith(String why, String detail) {
+        String w = why == null || why.isEmpty() ? "error" : why;
+        return detail == null || detail.isEmpty() ? w : w + "[" + detail + "]";
+    }
+
+    /** 1.48: SpeechRecognizer.ERROR_* 의 짧은 이름 (previewNote·previewErrs 진단용). */
+    static String previewErrName(int code) {
+        switch (code) {
+            case 1: return "net-timeout";
+            case 2: return "network";
+            case 3: return "audio";
+            case 4: return "server";
+            case 5: return "client";
+            case 6: return "speech-timeout";
+            case 7: return "no-match";
+            case 8: return "busy";
+            case 9: return "permission";
+            case 10: return "too-many";
+            case 11: return "disconnected";
+            case 12: return "lang-unsupported";
+            case 13: return "lang-unavailable";
+            case 14: return "cannot-check";
+            case 15: return "cannot-listen";
+            default: return "err";
+        }
+    }
+
+    /**
+     * 1.48: 폰 인식이 이번 통화에서 받은 오류 수 → "busy8x3,no-match7x1" (오류 번호 순, 없으면 ""). counts[코드] = 횟수.
+     * 바쁨(8)이 많으면 다른 인식기와 겹친 것, permission(9)이면 권한, audio(3)·client(5)면 마이크·엔진 쪽.
+     */
+    static String previewErrs(int[] counts) {
+        StringBuilder t = new StringBuilder();
+        for (int c = 0; counts != null && c < counts.length; c++) {
+            if (counts[c] <= 0) continue;
+            if (t.length() > 0) t.append(',');
+            t.append(previewErrName(c)).append(c).append('x').append(counts[c]);
+        }
+        return t.toString();
+    }
+
+    /** 1.48: previewNote 의 [] 안 — 오류 수 · 글 없던 2초 넘는 말 수 · 폰 전체 녹음 수(우리 것 포함, 모르면 뺌). */
+    static String previewDetail(int[] counts, int silent, int recordings) {
+        String e = previewErrs(counts);
+        StringBuilder t = new StringBuilder(e);
+        if (t.length() > 0) t.append(';');
+        t.append("silent=").append(Math.max(0, silent));
+        if (recordings >= 0) t.append(";rec=").append(recordings);
+        return t.toString();
     }
 
     /** 실시간 글자를 어디서: phone(폰 안 인식, 안 되면 pc) 또는 pc. */
@@ -698,8 +769,13 @@ final class CallAudio {
     }
 
     /** 설정 창·상태에 보일 이유 글. */
-    static String previewNoteText(String why) {
-        if (why == null || why.isEmpty()) return "";
+    static String previewNoteText(String note) {
+        if (note == null || note.isEmpty()) return "";
+        String why = previewBase(note);
+        if (note.startsWith("blocked:")) {
+            String t = previewNoteText(why);
+            return t.isEmpty() ? "" : t + " (지난 통화에서 — 일주일 동안 PC 로, 실시간 글자 방식을 바꾸면 다시 시도)";
+        }
         switch (why) {
             case "sdk": return "안드로이드 13 미만이라 폰 안 인식을 쓸 수 없어요";
             case "unavailable": return "이 폰에 기기 안 음성 인식이 없어요";

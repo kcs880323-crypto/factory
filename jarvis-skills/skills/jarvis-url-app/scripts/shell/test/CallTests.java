@@ -471,10 +471,37 @@ public class CallTests {
             check("포기: 글이 한 번이라도 나왔으면 안 함, 글 없이 오류 3번·조용한 말 2번이면 함",
                     !CallAudio.previewGiveUp(5, 1, 5) && CallAudio.previewGiveUp(3, 0, 0) && CallAudio.previewGiveUp(0, 0, 2)
                     && !CallAudio.previewGiveUp(2, 0, 1), "");
-            check("일주일 쉬기: 엔진 성질(마이크 따로 잡음·소리 안 읽음·글 없음·오디오·네트워크)만, 한국어 없음·꺼짐은 매번 확인",
+            check("일주일 쉬기: 엔진 성질(마이크 따로 잡음·소리 안 읽음·오디오·네트워크)만, 한국어 없음·꺼짐은 매번 확인",
                     CallAudio.previewBlockWorthy("mic-taken") && CallAudio.previewBlockWorthy("not-reading")
-                    && CallAudio.previewBlockWorthy("no-partials") && !CallAudio.previewBlockWorthy("no-korean")
+                    && CallAudio.previewBlockWorthy("network") && CallAudio.previewBlockWorthy("audio[audio3x1;silent=0]")
+                    && !CallAudio.previewBlockWorthy("no-korean")
                     && !CallAudio.previewBlockWorthy("off") && !CallAudio.previewBlockWorthy(null), "");
+            check("1.48: 글 없음(no-partials)은 한 번으로 일주일 쉬지 않음 — 연달아 3번째 통화부터",
+                    !CallAudio.previewBlockWorthy("no-partials") && !CallAudio.previewBlockWorthy("no-partials", 1)
+                    && !CallAudio.previewBlockWorthy("no-partials[busy8x3;silent=0]", 2)
+                    && CallAudio.previewBlockWorthy("no-partials[busy8x3;silent=0]", 3)
+                    && CallAudio.previewBlockWorthy("mic-taken", 0) && !CallAudio.previewBlockWorthy("no-korean", 9), "");
+            int[] errCounts = new int[16];
+            errCounts[8] = 3;
+            errCounts[7] = 1;
+            errCounts[9] = 2;
+            check("1.48: 오류 수 진단은 번호 순 '이름번호x횟수'", "no-match7x1,busy8x3,permission9x2".equals(CallAudio.previewErrs(errCounts))
+                    && "".equals(CallAudio.previewErrs(new int[16])) && "".equals(CallAudio.previewErrs(null)), CallAudio.previewErrs(errCounts));
+            String det = CallAudio.previewDetail(errCounts, 2, 3);
+            check("1.48: previewNote 진단 = 오류;silent=N;rec=N (녹음 수 모르면 뺌)", "no-match7x1,busy8x3,permission9x2;silent=2;rec=3".equals(det)
+                    && "silent=0".equals(CallAudio.previewDetail(new int[16], 0, -1)), det);
+            String note = CallAudio.previewNoteWith("no-partials", det);
+            check("1.48: previewNote 는 이유[진단], 이유 부분만 다시 꺼낼 수 있음 (blocked: 앞붙임도)",
+                    note.equals("no-partials[" + det + "]") && "no-partials".equals(CallAudio.previewBase(note))
+                    && "no-partials".equals(CallAudio.previewBase("blocked:" + note)) && "mic-taken".equals(CallAudio.previewBase("mic-taken"))
+                    && "no-partials".equals(CallAudio.previewNoteWith("no-partials", "")) && "".equals(CallAudio.previewBase(null)), note);
+            check("1.48: 진단이 붙어도 한국어 안내는 같고, 지난 통화로 쉬는 중이면 그렇다고 말함",
+                    CallAudio.previewNoteText(note).equals(CallAudio.previewNoteText("no-partials"))
+                    && CallAudio.previewNoteText("blocked:" + note).contains("지난 통화")
+                    && CallAudio.previewNoteText("blocked:off").isEmpty(), CallAudio.previewNoteText("blocked:" + note));
+            check("1.48: 오류 이름 — 8 바쁨·9 권한·3 소리", "busy".equals(CallAudio.previewErrName(8))
+                    && "permission".equals(CallAudio.previewErrName(9)) && "audio".equals(CallAudio.previewErrName(3))
+                    && "err".equals(CallAudio.previewErrName(99)), "");
             check("방식: 기본 폰, PC 를 골랐거나 폰이 못 하거나 쉬는 중이면 PC", "phone".equals(CallAudio.partialSource("phone", true, false))
                     && "pc".equals(CallAudio.partialSource("pc", true, false)) && "pc".equals(CallAudio.partialSource("phone", false, false))
                     && "pc".equals(CallAudio.partialSource("phone", true, true)), "");
@@ -761,16 +788,18 @@ public class CallTests {
 
         System.out.println("\n[주머니 속 잡음 1.45 — 잡음 억제·자동 음량 설정·끊김 진단·녹음 장치]");
         {
-            check("잡음 줄이기 기본은 둘 다 (모르는 값도)", "both".equals(CallAudio.noiseFx(null)) && "both".equals(CallAudio.noiseFx("x"))
-                    && "both".equals(CallAudio.NOISE_FX_DEFAULT), CallAudio.noiseFx(null));
-            check("누를 때마다 둘 다 → 잡음 억제만 → 끔 → 둘 다", "ns".equals(CallAudio.nextNoiseFx("both"))
-                    && "off".equals(CallAudio.nextNoiseFx("ns")) && "both".equals(CallAudio.nextNoiseFx("off")), "");
+            check("1.48: 잡음 줄이기 기본은 끔 (1.44 기준점 — 모르는 값도)", "off".equals(CallAudio.noiseFx(null)) && "off".equals(CallAudio.noiseFx("x"))
+                    && "off".equals(CallAudio.NOISE_FX_DEFAULT) && "both".equals(CallAudio.noiseFx("both"))
+                    && !CallAudio.wantNoiseSuppressor(null) && !CallAudio.wantGainControl(null), CallAudio.noiseFx(null));
+            check("누를 때마다 끔 → 둘 다 → 잡음 억제만 → 끔", "ns".equals(CallAudio.nextNoiseFx("both"))
+                    && "off".equals(CallAudio.nextNoiseFx("ns")) && "both".equals(CallAudio.nextNoiseFx("off"))
+                    && "both".equals(CallAudio.nextNoiseFx(null)), "");
             check("둘 다: 잡음 억제·자동 음량 모두", CallAudio.wantNoiseSuppressor("both") && CallAudio.wantGainControl("both"), "");
             check("잡음 억제만: 자동 음량은 안 붙임", CallAudio.wantNoiseSuppressor("ns") && !CallAudio.wantGainControl("ns"), "");
             check("끔: 둘 다 안 붙임 (1.38 처럼)", !CallAudio.wantNoiseSuppressor("off") && !CallAudio.wantGainControl("off"), "");
             check("효과 열쇠: 끼어들기·잡음 설정이 바뀌면 달라짐", !CallAudio.effectsKey(true, "both").equals(CallAudio.effectsKey(true, "ns"))
                     && !CallAudio.effectsKey(true, "both").equals(CallAudio.effectsKey(false, "both"))
-                    && CallAudio.effectsKey(false, null).equals(CallAudio.effectsKey(false, "both")), CallAudio.effectsKey(true, "both"));
+                    && CallAudio.effectsKey(false, null).equals(CallAudio.effectsKey(false, "off")), CallAudio.effectsKey(true, "both"));
             check("설정 이름", "잡음 억제 + 자동 음량".equals(CallAudio.noiseFxText("both")) && "잡음 억제만".equals(CallAudio.noiseFxText("ns"))
                     && "끔".equals(CallAudio.noiseFxText("off")), "");
         }
