@@ -84,8 +84,10 @@
 진행 상황: (아래에 단계마다 적는다)
 - [x] 원인 확인·코드 수정 (CallAudio·CallService·LivePreview·MainActivity·Voice·HotwordService·speech.js·url_app.py selftest·SKILL.md)
 - [x] 시험 — CallTests 270/0, VoiceTests 53/0, BtMicTests 25/0, speech.test.js 46/0
-- [ ] selftest (돌리는 중 — 로그 scratchpad/selftest148.log)
-- [~] 빌드 완료 (myjarvis-v48.apk), publish 파일 scratchpad/pub148 (복호화 cmp 같음, bin sha256 앞 67bcc41c7f1c01a9). app-releases 출시는 selftest 통과 뒤.
+- [x] selftest 127/127
+- [x] 빌드·출시·확인 — app-releases 43395f5, 실제 json version_code=48, bin sha256 앞 67bcc41c7f1c01a9 일치
 - 연락 창구 답장 초안: scratchpad/bridge_148.md (세션이 바뀌면 사라지니, 이어받는 Claude 는 SKILL.md 의 1.48 항목으로 다시 쓴다)
-- [ ] 연락 창구 답장·done
-- [ ] 찰스님 보고 (PC 에 전달할 말 포함)
+- [x] 연락 창구 답장 20261211-090807-app-1c11 (reply-to 9910), 20cb·9910 done
+- [x] 찰스님 보고
+
+다음에 볼 것: 1.48 설치 뒤 첫 통화의 PC 기록(partialSrc, previewNote 의 [] 진단, previewErrs). 연락 창구로 오면 그걸 보고 원인을 하나로 정한다.
