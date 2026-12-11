@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 47,
- "version_name": "1.47",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v47.bin",
- "sha256": "2b748f35fd6aa2921f83bf35c094d49f1010924c34cf3111fcef5c9b75f95ae0",
+ "version_code": 48,
+ "version_name": "1.48",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v48.bin",
+ "sha256": "67bcc41c7f1c01a92f9de3424d474a7f3aa30e7b4c8d1a3b5b260c05b1fe6c8a",
  "size": 2391117,
- "notes": "음성 기능 안정화: 호출어·인사 목소리·여성 목소리 고정·앱 복귀 뒤 음성 입력",
- "published_at": "2026-12-10 13:41",
+ "notes": "통화 모드 실시간 글자 안정화와 음성 인식 겹침 수정",
+ "published_at": "2026-12-11 00:06",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "fa4f72aeff26e840047b5720ef6c7470ace9bf47c1b6c0b497214bea13c4b99f"
+ "apk_sha256": "fec3f587c43f72e7ee9fbdec43d3d73c7f36898475afcdbf4289265b8d3cb085"
 }
