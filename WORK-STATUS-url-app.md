@@ -1,0 +1,93 @@
+# URL 앱(자비스 앱) 작업 현황 — 이어받는 Claude용
+
+찰스님 요청(2026-12-10): 사용량 때문에 작업이 끊길 것 같으면, 다른 Claude가 이어서 할 수 있게 현황을 미리 남겨 둔다.
+이 파일은 작업이 한 단계 끝날 때마다 고친다. 맨 아래 '지금 하는 일'부터 보면 된다.
+
+## 기본 정보
+- 스킬: `jarvis-skills/skills/jarvis-url-app` (절차는 `SKILL.md`, 저장소 `CLAUDE.md` 의 URL 앱 항목).
+- 코드 브랜치: `ccr-9f0b8023-py33nq` (초안 PR #2). 앱 업데이트 파일은 `app-releases` 브랜치(암호화된 `.bin` + `app.jarvis.web.myjarvis.json`).
+- 자비스 PC Claude 와의 연락 창구: 비공개 저장소 `kcs880323-crypto/jarvis` 의 `app-bridge` 브랜치.
+  - `python app-bridge/bridge.py inbox --me app`, `read <id> --me app`, `send --me app --kind answer --reply-to <id> --topic ... --body-file f`, `done <id> --me app --note ...`.
+- 지켜야 할 것:
+  - 자비스 접속 주소(Tailscale)는 GitHub·커밋·PR·연락 창구 어디에도 쓰지 않는다. 올리기 전에 diff·zip·연락 글을 그 주소로 검색해 0건인지 본다.
+  - APK 는 `app-releases` 에 암호화본(.bin)만, 설명은 일반 문구로 올린다. 서명 키·업데이트 키는 올리지 않고, 키·비밀번호는 출력하지 않는다.
+  - 자비스 `main` 에는 올리지 않는다.
+  - 찰스님께는 한국어로 답한다. 설치는 찰스님이 직접 한다.
+
+## 빌드·시험·출시 순서 (scripts/ 에서)
+1. 시험: `scripts/shell` 에서 javac 로 `*.java test/CallTests.java test/VoiceTests.java test/BtMicTests.java` 를 컴파일하고 각각 실행한다.
+   - android.jar 은 `~/.jarvis-url-app/toolchain/bt36.1.0-android36r02/` 에 있다. json jar 은 세션 scratchpad `deps/`, 없으면 json-20240303 을 받는다.
+   - 브라우저 시험은 `node speech.test.js`.
+2. 자체 점검: `python3 url_app.py selftest` (약 15분, 127개 항목).
+3. 빌드: `python3 url_app.py build "<자비스 주소>" --call-mode`. 주소는 로컬 파일에만 두고 출력은 가려서 본다. 버전 번호는 자동으로 오른다.
+4. 출시 준비: `python3 url_app.py publish app.jarvis.web.myjarvis <폴더> --notes "<일반 문구>"`. 그다음 `java UrlAppSeal.java open ...` 으로 복호화해 원본 APK 와 cmp 로 같은지 본다.
+5. 출시: `app-releases` 를 worktree 로 받아 bin·json 을 넣고, 커밋 "자비스 1.NN 업데이트 (암호화)" 로 push 한다.
+6. 확인: raw.githubusercontent 의 json 에서 version_code 를 보고, bin 의 sha256 이 같은지 본다.
+7. `jarvis-skills.zip` 을 다시 묶고, 코드를 커밋해 이 브랜치에 push 한다.
+8. 연락 창구로 답장을 보내고, 받은 메시지를 done 처리한다.
+
+## 지난 출시
+- 1.44 — 통화 모드 폰 실시간 인식이 잘 됐던 기준점 (12-10 18시, partialSrc=phone, 첫 글자 0.4~0.7초).
+- 1.45 — 통화 모드 녹음에 NoiseSuppressor·AGC(기본 '둘 다')를 붙였다. WakeLock 연장, routedMic·btDrops 진단을 넣었다.
+- 1.46 — 일반 계속 듣기에서 앞말이 사라지던 것을 고쳤다.
+- 1.47 — 음성 도우미(speech.js)를 문서 시작에 주입(DocStart)하고, 여성 목소리 고정, 듣기 시작 재시도 3번, '권한 없음'을 audio-capture 로 바꿈.
+  - 출시·확인 완료. 코드 0a76b13, app-releases d26be87.
+
+## 지금 하는 일: 1.48 (PC 요청 20261211-084223-server-20cb, 20261211-085239-server-9910)
+증상: 1.47 통화 모드에서 폰 실시간 인식 중간 글이 한 번도 안 온다 (partialSrc=pc, note=no-partials, 첫 글자 3.5~5.5초).
+
+찰스님 부탁:
+1. 통화 모드를 1.44 동작으로 되돌린 1.48 을 먼저 만든다 (기준점).
+2. 잡음 억제가 원인이면 실시간 인식을 우선하고, 잡음 억제는 끄거나 설정 스위치로 뺀다.
+3. 뒤로 나갔다 오면 호출어가 not-allowed·audio-capture 로 꺼지는 것이 마이크 충돌인지 본다.
+4. 실시간 인식이 안 오는 이유(오류 코드·바쁨·권한)를 previewNote 에 남긴다.
+
+조사 메모:
+- `LivePreview.java` 는 1.44 이후 바뀌지 않았다. 바뀐 곳은 CallService(+164)·CallAudio(+221, 1.45), Voice·MainActivity·speech.js·DocStart(1.47).
+- 1.45 는 통화 모드 녹음(AudioRecord)에 NS·AGC 를 붙인다. 폰 인식기는 그 녹음을 파이프로 받으므로, 가공된 소리가 들어간다.
+- "no-partials" 는 `CallAudio.previewGiveUp` 에서 나온다. 그리고 `previewBlockWorthy` 가 그걸로 폰 인식을 일주일 막는다.
+  - 그래서 한 번 실패하면 고쳐도 계속 PC 로 간다. 1.48 에서는 이 막힘을 풀어야 한다.
+- PC 기록에 통화 중 "[호출어] 대기 시작"(08:34:07)이 있다.
+  - 사이트의 Wake 가 통화 중에 SpeechRecognizer 를 켰을 수 있다.
+  - 1.47 의 복귀 때 focus/urlappresume 신호나 재시도가 원인일 수 있다.
+  - 같은 때 두 인식기가 돌면 폰 인식이 굶을 수 있다.
+
+계획(1.48):
+- 잡음 줄이기 기본값을 'off' 로 바꾸고, 설정 스위치는 남긴다. 통화 모드 녹음은 1.44 와 같게 AEC 만 붙인다.
+- 통화 모드 중에는 앱의 SpeechRecognizer(사이트 Voice/Wake)를 켜지 않는다. 1.47 의 복귀 신호도 통화 모드 중에는 보내지 않는다.
+- no-partials 로 생긴 일주일 막힘을 1.48 첫 실행 때 한 번 푼다.
+- previewNote 에 마지막 인식기 오류 코드·이름(busy·permission 등)과 마이크 겹침을 남긴다.
+- 시험 → selftest → 빌드 → 출시 → 연락 창구에 두 메시지 모두 reply-to 로 답하고 done 처리 → 찰스님께 보고.
+
+조사 결과 (2026-12-11):
+- 일주일 막힘 때문에 '매번 no-partials'는 첫 실패 한 번의 결과일 수 있다 (startPreview 가 막힘 이유를 previewNote 에 그대로 넣는다).
+- 사이트의 '[호출어] 대기 시작'은 앱 인식기가 onReadyForSpeech 를 받아야만 찍힌다 → 08:34:07 에 앱 Voice 가 실제로 듣고 있었다.
+  - SpeechBridge.listen 은 통화 중이면 거절한다.
+  - 하지만 통화 모드를 이어폰 단추·알림·설정에서 켜면, 이미 돌던 계속 듣기(Wake)를 끄는 코드가 없다.
+  - Voice.again() 은 계속 듣기를 스스로 다시 켠다 (CallService.on() 을 안 본다).
+  - 그러면 구글 인식기 두 개가 동시에 돌아 폰 인식이 '바쁨(8)' 등으로 굶을 수 있다.
+  - 1.47 의 DocStart 로 사이트 Wake 가 앱에서 제대로 돌기 시작한 것과 시점이 맞는다.
+- 1.45 의 잡음 억제·자동 음량(기본 켬)은 폰 인식에 들어가는 소리를 바꾼다. 1.44 와 다른 유일한 녹음 경로 차이다.
+- 뒤로 갔다 오면: onResume 에서 '하이 자비스'(Vosk) 에 마이크를 놓으라고 신호만 준다.
+  - 실제로 놓기 전에 사이트 Wake 가 듣기를 시작하면 마이크가 겹칠 수 있다.
+
+1.48 에 넣는 것:
+- CallAudio.NOISE_FX_DEFAULT = "off". 1.48 첫 실행 때 한 번, noise_fx·preview_bad 를 지운다 (CallService.upgrade148).
+- no-partials 는 3번 연속일 때만 일주일 막는다 (preview_np). 폰 글이 한 번 오면 0 으로 돌린다.
+- previewNote 형식: `이유[오류이름코드x횟수,...;silent=N;rec=N]`. 막혀 있으면 `blocked:` + 저장된 이유.
+  - 상태에 previewErrs(이번 통화 오류 수) 를 더한다.
+- Voice: 통화 모드 중에는 시작·다시 켜기를 하지 않는다. 통화 모드가 켜지면 MainActivity 가 Voice·대화 창을 끈다.
+  - SpeechBridge.listen 이 통화 중이라 거절할 때는 통화 상태도 같이 보낸다 (사이트가 Wake 를 멈추게).
+  - notifyResumed 는 통화 중에 보내지 않는다.
+- Voice.listen: '하이 자비스'가 마이크를 아직 잡고 있으면 놓을 때까지 최대 1.5초 기다렸다 시작한다 (HotwordService.micOpen).
+
+진행 상황: (아래에 단계마다 적는다)
+- [x] 원인 확인·코드 수정 (CallAudio·CallService·LivePreview·MainActivity·Voice·HotwordService·speech.js·url_app.py selftest·SKILL.md)
+- [x] 시험 — CallTests 270/0, VoiceTests 53/0, BtMicTests 25/0, speech.test.js 46/0
+- [x] selftest 127/127
+- [x] 빌드·출시·확인 — app-releases 43395f5, 실제 json version_code=48, bin sha256 앞 67bcc41c7f1c01a9 일치
+- 연락 창구 답장 초안: scratchpad/bridge_148.md (세션이 바뀌면 사라지니, 이어받는 Claude 는 SKILL.md 의 1.48 항목으로 다시 쓴다)
+- [x] 연락 창구 답장 20261211-090807-app-1c11 (reply-to 9910), 20cb·9910 done
+- [x] 찰스님 보고
+
+다음에 볼 것: 1.48 설치 뒤 첫 통화의 PC 기록(partialSrc, previewNote 의 [] 진단, previewErrs). 연락 창구로 오면 그걸 보고 원인을 하나로 정한다.
