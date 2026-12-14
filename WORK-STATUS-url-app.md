@@ -91,3 +91,21 @@
 - [x] 찰스님 보고
 
 다음에 볼 것: 1.48 설치 뒤 첫 통화의 PC 기록(partialSrc, previewNote 의 [] 진단, previewErrs). 연락 창구로 오면 그걸 보고 원인을 하나로 정한다.
+
+
+## 지금 하는 일: 1.49 (PC 요청 20261214-234935-server-6982, 찰스님 지시 2026-12-14 "자비스 1.49로 업데이트내용 확인해서 진행")
+요청:
+1. 위치 권한 ACCESS_COARSE_LOCATION·ACCESS_FINE_LOCATION (포그라운드만 — ACCESS_BACKGROUND_LOCATION 은 절대 안 넣음).
+   WebView setGeolocationEnabled(true) + onGeolocationPermissionsShowPrompt: 자비스 사이트 origin 만, OS 권한 없으면 한 번 묻고 결과대로 callback.
+   선택: JS window.urlappGetLocation(timeoutMs) → Promise {lat, lon, accuracy} 또는 {error} (LocationManager 1회 조회).
+2. 선택: 주머니 통화(CallService)의 POST /api/urlapp/ask 본문에 geo {lat, lon, accuracy}.
+   위치 권한이 있고 질문에 길찾기·위치 단서(얼마나 걸·어떻게 가·길찾·경로·주변·근처·여기·있는 곳·날씨)가 있을 때만, 90초 안의 마지막 위치 또는 1회 측위.
+3. kakaomap:// 를 shouldOverrideUrlLoading 에서 Intent.ACTION_VIEW 로 외부 실행 (미설치면 조용히 무시 또는 웹 폴백).
+
+진행 상황:
+- [ ] 코드 조사·수정
+- [ ] 시험
+- [ ] selftest
+- [ ] 빌드·출시·확인
+- [ ] 연락 창구 답장(reply-to 6982)·done
+- [ ] 찰스님 보고
