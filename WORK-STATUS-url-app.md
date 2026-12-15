@@ -110,5 +110,5 @@
 - [x] selftest 129/129
 - 빌드 명령: cd scripts && python3 url_app.py build "$(cat $SP/jurl)" --call-mode --location (기존 옵션은 apps.json 에 저장돼 있음)
 - [x] 빌드·출시·확인 — myjarvis-v49.apk, 복호화 cmp SAME, bin sha256 앞 fbf6993549fb6c15, app-releases 531b020, 실서버 version_code=49·해시 일치. jarvis-skills.zip 179 파일/60 폴더, 주소 검사 0
-- [ ] 연락 창구 답장(reply-to 6982)·done
-- [ ] 찰스님 보고
+- [x] 연락 창구 답장 20261215-090807-app-5257 (reply-to 6982), 6982 done
+- [x] 찰스님 보고 — 1.49 끝 (다음 요청을 기다림)
