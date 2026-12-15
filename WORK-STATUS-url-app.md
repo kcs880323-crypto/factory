@@ -107,8 +107,8 @@
       CallAudio.askBody(text, session, geo), CallService(lastGeo·위치 FGS 종류는 권한 있을 때만), MainActivity(geoPrompt·
       LocationBridge 'UrlAppLocation'·REQ_LOC 44·권한 창 순서), url_app.py --location(매니페스트·자산·요약·selftest), SKILL.md 1.49
 - [x] 시험 — CallTests 282/0, VoiceTests 53/0, BtMicTests 25/0, speech.test.js 49/0
-- [ ] selftest (예상 129개 — 위치 검사 2개 추가)
+- [x] selftest 129/129
 - 빌드 명령: cd scripts && python3 url_app.py build "$(cat $SP/jurl)" --call-mode --location (기존 옵션은 apps.json 에 저장돼 있음)
-- [ ] 빌드·출시·확인
+- [x] 빌드·출시·확인 — myjarvis-v49.apk, 복호화 cmp SAME, bin sha256 앞 fbf6993549fb6c15, app-releases 531b020, 실서버 version_code=49·해시 일치. jarvis-skills.zip 179 파일/60 폴더, 주소 검사 0
 - [ ] 연락 창구 답장(reply-to 6982)·done
 - [ ] 찰스님 보고
