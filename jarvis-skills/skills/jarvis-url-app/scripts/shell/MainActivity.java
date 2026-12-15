@@ -35,6 +35,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
@@ -146,6 +147,13 @@ public class MainActivity extends Activity {
     private Object carAudio;        // AudioDeviceCallback (안드로이드 6+)
     private String notifyJs;
     private boolean notifyAsking;
+    // 1.49 위치 (--location 으로 만든 앱만): 사이트의 navigator.geolocation(자기 사이트만, 물을 때 한 번 OS 권한)과
+    // window.urlappGetLocation(timeoutMs) 한 번 재기 (assets/urlapp-location.js — LocationOnce). 늘 따라다니지 않는다.
+    private static final int REQ_LOC = 44;
+    private boolean locationOn;
+    private String locationJs;
+    private boolean locAsking;
+    private final ArrayList<Runnable[]> locWaiters = new ArrayList<>();
     private final HashMap<String, PendingFile> pendingFiles = new HashMap<>();
 
     @Override
@@ -393,6 +401,8 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setSupportMultipleWindows(false); // target=_blank 링크는 같은 화면에서 연다
         s.setJavaScriptCanOpenWindowsAutomatically(false);
+        locationOn = cfg.optBoolean("location", false); // 1.49
+        s.setGeolocationEnabled(locationOn);
         if (cfg.optBoolean("desktop", false)) s.setUserAgentString(desktopUserAgent(s.getUserAgentString()));
         // --live: 사이트를 자주 고치는 앱. 저장(캐시)한 화면·스크립트를 쓰지 않고 늘 서버에서 새로 받는다 (고친 내용이 바로 보이게)
         if (cfg.optBoolean("live", false)) s.setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -426,6 +436,8 @@ public class MainActivity extends Activity {
         }
         notifyJs = readAssetOrNull("urlapp-notify.js");
         if (notifyJs != null) web.addJavascriptInterface(new NotifyBridge(), "UrlAppNotify");
+        locationJs = locationOn ? readAssetOrNull("urlapp-location.js") : null; // 1.49
+        if (locationJs != null) web.addJavascriptInterface(new LocationBridge(), "UrlAppLocation");
         if (AlarmSync.enabled(this)) web.addJavascriptInterface(new AlarmBridge(), "UrlAppAlarms");
         addDocStart();
 
@@ -515,6 +527,11 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(PermissionRequest r) {
                 runOnUiThread(() -> webPermission(r));
             }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                runOnUiThread(() -> geoPrompt(origin, cb)); // 1.49
+            }
         });
 
         web.setDownloadListener((url, ua, disposition, mime, length) -> download(url, ua, disposition, mime));
@@ -576,9 +593,10 @@ public class MainActivity extends Activity {
                     toast(t("이 링크를 열 수 없어요.", "Can't open this link."));
                 }
                 return true;
-            default: // tel:, mailto:, sms:, market:, 카카오톡 같은 앱 링크
+            default: // tel:, mailto:, sms:, market:, 카카오톡·카카오맵(kakaomap://) 같은 앱 링크
                 if (!startSafely(new Intent(Intent.ACTION_VIEW, uri))) {
-                    toast(t("이 링크를 열 앱이 없어요.", "No app can open this link."));
+                    toast("kakaomap".equals(scheme) ? t("카카오맵 앱이 없어요 — Play 스토어에서 '카카오맵'을 설치해 주세요.",
+                            "KakaoMap is not installed.") : t("이 링크를 열 앱이 없어요.", "No app can open this link."));
                 }
                 return true;
         }
@@ -920,7 +938,7 @@ public class MainActivity extends Activity {
     /** '근처 기기' 권한 (안드로이드 12+): 처음 한 번만 묻는다. 거절해도 소리 장치 이름으로 대부분 알아본다 (설정: 바로가기 '차량 블루투스'). */
     private void carAskOnce() {
         if (Build.VERSION.SDK_INT < 31 || !resumed || !CarBt.enabled(this) || CarBt.permitted(this)) return;
-        if (carAsking || notifyAsking || micAsking) {
+        if (carAsking || notifyAsking || micAsking || locAsking) {
             if (web != null) web.postDelayed(this::carAskOnce, 4000);
             return;
         }
@@ -945,11 +963,12 @@ public class MainActivity extends Activity {
      * 자기 사이트(https, 맨 위 화면)에만. 못 걸면 이유를 남기고 예전 방식(페이지 시작·보임·끝)으로 넣는다.
      */
     private void addDocStart() {
-        if (speechJs == null && notifyJs == null) return;
+        if (speechJs == null && notifyJs == null && locationJs == null) return;
         String token = JSONObject.quote(dlToken);
         java.util.List<String> parts = new ArrayList<>();
         if (speechJs != null) parts.add(speechJs.replace("\"__URLAPP_TOKEN__\"", token));
         if (notifyJs != null) parts.add(notifyJs.replace("\"__URLAPP_TOKEN__\"", token));
+        if (locationJs != null) parts.add(locationJs.replace("\"__URLAPP_TOKEN__\"", token)); // 1.49
         String[] rules = DocStart.originRules(ownHosts, startUrl);
         docStartNote = rules.length == 0 ? "rules" : DocStart.add(web, DocStart.wrap(ownHosts, parts), rules);
     }
@@ -960,6 +979,77 @@ public class MainActivity extends Activity {
         String token = JSONObject.quote(dlToken);
         if (speechJs != null) web.evaluateJavascript(speechJs.replace("\"__URLAPP_TOKEN__\"", token), null);
         if (notifyJs != null) web.evaluateJavascript(notifyJs.replace("\"__URLAPP_TOKEN__\"", token), null);
+        if (locationJs != null) web.evaluateJavascript(locationJs.replace("\"__URLAPP_TOKEN__\"", token), null);
+    }
+
+    // ---------- 위치 (--location, 1.49) ----------
+
+    /** 위치 권한이 있으면 바로, 없으면 한 번 묻고 (자세한 위치·대략적 위치 중 하나라도 허락하면) granted. 앱이 앞에 있을 때만 묻는다. */
+    private void withLocation(Runnable granted, Runnable denied) {
+        if (LocationOnce.granted(this)) {
+            granted.run();
+            return;
+        }
+        if (!resumed) {
+            denied.run();
+            return;
+        }
+        locWaiters.add(new Runnable[] {granted, denied});
+        askLocationIfFree();
+    }
+
+    private void askLocationIfFree() {
+        if (locWaiters.isEmpty() || locAsking || micAsking || notifyAsking || carAsking) return; // 다른 권한 창이 끝나면 다시
+        locAsking = true;
+        requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+    }
+
+    /** 사이트의 navigator.geolocation: 이 앱이 --location 이고 자기 사이트(https)일 때만, 권한이 있거나 허락하면 이번 한 번 허락 (기억하지 않음). */
+    private void geoPrompt(String origin, GeolocationPermissions.Callback cb) {
+        Uri o = origin == null ? null : Uri.parse(origin);
+        if (!locationOn || o == null || !"https".equalsIgnoreCase(o.getScheme()) || !isOwnHost(o.getHost())) {
+            cb.invoke(origin, false, false);
+            return;
+        }
+        withLocation(() -> cb.invoke(origin, true, false), () -> cb.invoke(origin, false, false));
+    }
+
+    /** window.urlappGetLocation 의 답을 사이트에 돌려준다. */
+    private void locationDone(String id, JSONObject r) {
+        if (web == null) return;
+        web.evaluateJavascript("(function(){try{if(window.__urlappLocationDone)window.__urlappLocationDone(" + JSONObject.quote(id) + ","
+                + r + ");}catch(e){}})()", null);
+    }
+
+    private final class LocationBridge {
+        /** {"permission": granted|prompt, "enabled": 위치 켜짐} — 묻지 않고 지금 상태만. */
+        @JavascriptInterface
+        public String state(String token) {
+            if (!dlToken.equals(token)) return "{}";
+            JSONObject o = new JSONObject();
+            try {
+                o.put("permission", LocationOnce.granted(MainActivity.this) ? "granted" : "prompt");
+                android.location.LocationManager lm = getSystemService(android.location.LocationManager.class);
+                o.put("enabled", lm != null && (Build.VERSION.SDK_INT < 28 || lm.isLocationEnabled()));
+            } catch (Exception ignored) {
+                // 아는 것만
+            }
+            return o.toString();
+        }
+
+        /** 한 번 잰다 → window.__urlappLocationDone(id, {lat, lon, accuracy, age, provider} 또는 {error}). */
+        @JavascriptInterface
+        public void get(String token, String id, int timeoutMs) {
+            if (!dlToken.equals(token) || id == null || !id.matches("[A-Za-z0-9_-]{1,24}")) return;
+            runOnUiThread(() -> {
+                if (!resumed) {
+                    locationDone(id, LocationOnce.err("background"));
+                    return;
+                }
+                withLocation(() -> LocationOnce.get(MainActivity.this, LocationOnce.clampTimeout(timeoutMs), LocationOnce.FRESH_MS,
+                        r -> locationDone(id, r)), () -> locationDone(id, LocationOnce.err("permission")));
+            });
+        }
     }
 
     // ---------- 알림 (--notify) ----------
@@ -985,7 +1075,7 @@ public class MainActivity extends Activity {
             sendNotifyState();
             return;
         }
-        if (notifyAsking || micAsking) return;
+        if (notifyAsking || micAsking || locAsking) return;
         notifyAsking = true;
         requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
     }
@@ -1058,7 +1148,7 @@ public class MainActivity extends Activity {
             return;
         }
         micWaiters.add(new Runnable[] {granted, denied});
-        if (!micAsking && !notifyAsking) {
+        if (!micAsking && !notifyAsking && !locAsking) {
             micAsking = true;
             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
         }
@@ -1067,6 +1157,20 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_LOC) { // 1.49: 자세한·대략적 위치 중 하나라도 허락하면
+            locAsking = false;
+            boolean ok = false;
+            for (int r : results) ok |= r == PackageManager.PERMISSION_GRANTED;
+            ArrayList<Runnable[]> w = new ArrayList<>(locWaiters);
+            locWaiters.clear();
+            for (Runnable[] r : w) (ok ? r[0] : r[1]).run();
+            if (!micWaiters.isEmpty() && !micAsking && !notifyAsking) { // 위치를 묻는 동안 기다린 마이크 요청
+                micAsking = true;
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            }
+            return;
+        }
+        if ((code == REQ_MIC || code == REQ_NOTIFY || code == REQ_CAR_BT) && web != null) web.post(this::askLocationIfFree); // 1.49: 다른 권한 창 뒤에 기다린 위치 요청
         if (code == REQ_NOTIFY) {
             notifyAsking = false;
             if (results.length > 0) getSharedPreferences(NotifyJob.PREFS, MODE_PRIVATE).edit().putBoolean("asked", true).apply();

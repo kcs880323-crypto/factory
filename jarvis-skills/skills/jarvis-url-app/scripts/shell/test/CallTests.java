@@ -894,6 +894,46 @@ public class CallTests {
                     && "이번 통화: 잡음 억제 켜짐".equals(CallAudio.fxStatusText("ns", true, false, "ns,agc", false, 0)), "");
         }
 
+        System.out.println("현재 위치 한 번 (1.49 — LocationOnce·통화 질문 geo)");
+        {
+            String[] yes = {"여기서 강남역까지 얼마나 걸려?", "시청 어떻게 가", "길찾기 해 줘", "회사까지 경로 알려줘", "주변 맛집",
+                    "근처 약국", "여기 어디야", "내가 있는 곳 날씨", "오늘 날씨 어때", "얼마나걸려", "어떻게가요", "있는곳 알려줘"};
+            boolean allYes = true;
+            for (String q : yes) allYes &= LocationOnce.wantsGeo(q);
+            check("위치 단서가 있는 질문 (띄어쓰기 무시)", allYes, "");
+            check("단서 없는 질문·빈 글은 위치를 안 붙임", !LocationOnce.wantsGeo("오늘 일정 알려줘") && !LocationOnce.wantsGeo("메일 정리해 줘")
+                    && !LocationOnce.wantsGeo("") && !LocationOnce.wantsGeo(null), "");
+            check("시간 제한 1~30초 (모르면 8초)", LocationOnce.clampTimeout(0) == 8000 && LocationOnce.clampTimeout(-5) == 8000
+                    && LocationOnce.clampTimeout(200) == 1000 && LocationOnce.clampTimeout(5000) == 5000
+                    && LocationOnce.clampTimeout(999_999) == 30000, "");
+            check("마지막 위치 고르기: 90초 안의 것만", LocationOnce.pick(new long[]{100_000, 200_000}, new float[]{5, 5}, 90_000) == -1
+                    && LocationOnce.pick(new long[]{100_000, 30_000}, new float[]{5, 50}, 90_000) == 1, "");
+            check("마지막 위치 고르기: 가장 새것에서 10초 안이면 정확한 쪽", LocationOnce.pick(new long[]{1_000, 8_000, 40_000},
+                    new float[]{80, 12, 3}, 90_000) == 1, LocationOnce.pick(new long[]{1_000, 8_000, 40_000}, new float[]{80, 12, 3}, 90_000));
+            check("마지막 위치 고르기: 정확도 모름(0)은 가장 나쁨·나이 음수·빈 목록 제외",
+                    LocationOnce.pick(new long[]{1_000, 2_000}, new float[]{0, 30}, 90_000) == 1
+                            && LocationOnce.pick(new long[]{-1}, new float[]{5}, 90_000) == -1
+                            && LocationOnce.pick(new long[0], new float[0], 90_000) == -1
+                            && LocationOnce.pick(null, null, 90_000) == -1, "");
+            JSONObject fix = new JSONObject().put("lat", 37.4979512345).put("lon", 127.0276198765).put("accuracy", 25)
+                    .put("age", 3000).put("provider", "fused");
+            JSONObject g = LocationOnce.geoOf(fix);
+            check("서버로 보낼 geo {lat, lon, accuracy} (소수 6자리, 나이·제공자는 빼고)", g != null && g.length() == 3
+                    && g.getDouble("lat") == 37.497951 && g.getDouble("lon") == 127.02762 && g.getInt("accuracy") == 25, g);
+            check("오류·빈 결과면 geo 없음", LocationOnce.geoOf(LocationOnce.err("permission")) == null && LocationOnce.geoOf(null) == null, "");
+            check("상태 한 줄: sent·stale·오류", "sent:25m".equals(LocationOnce.note(fix))
+                    && "stale:25m".equals(LocationOnce.note(new JSONObject(fix.toString()).put("stale", true)))
+                    && "timeout".equals(LocationOnce.note(LocationOnce.err("timeout"))) && "none".equals(LocationOnce.note(null)), "");
+            JSONObject withGeo = new JSONObject(CallAudio.askBody("근처 약국", "s1", g));
+            check("묻기 본문에 geo (단서가 있고 권한이 있을 때)", "근처 약국".equals(withGeo.optString("text")) && "s1".equals(withGeo.optString("session"))
+                    && withGeo.optJSONObject("geo") != null && withGeo.getJSONObject("geo").getDouble("lat") == 37.497951, withGeo);
+            check("geo 가 없으면 예전 본문 그대로", !new JSONObject(CallAudio.askBody("근처 약국", "s1", null)).has("geo")
+                    && CallAudio.askBody("hi", "s").equals(CallAudio.askBody("hi", "s", null))
+                    && !new JSONObject(CallAudio.askBody("hi", "s", new JSONObject().put("error", "x"))).has("geo"), "");
+            check("90초·10분·질문 때 4초", LocationOnce.FRESH_MS == 90_000 && LocationOnce.STALE_MAX_MS == 600_000
+                    && LocationOnce.ASK_TIMEOUT_MS == 4_000, "");
+        }
+
         System.out.println("\n" + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

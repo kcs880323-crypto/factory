@@ -49,6 +49,9 @@
 //       (폰 인식 오류 이름·번호·횟수, 글 없던 2초 넘는 말 수, 폰 전체 녹음 수), 지난 통화 때문에 쉬는 중이면 "blocked:" 를 앞에.
 //       previewErrs — 이번 통화의 폰 인식 오류 수 "busy8x2,no-match7x1" (그만두기 전에도). 통화 모드 동안은 앱이 이 도우미의 듣기를
 //       받지 않는다 (audio-capture + 통화 상태를 같이 보냄 — 호출어 듣기는 통화가 끝난 뒤에), 돌아올 때 urlappresume 도 보내지 않는다.
+// 1.49 (--location 앱): 통화 질문에 '얼마나 걸'·'어떻게 가'·'길찾'·'경로'·'주변'·'근처'·'여기'·'있는 곳'·'날씨' 가 있고 위치 권한이 있으면
+//       POST /api/urlapp/ask 에 geo {lat, lon, accuracy} 를 붙인다 (90초 안의 위치, 없으면 4초 동안 한 번). 상태의 geo 는 마지막 질문의
+//       결과 "sent:25m"·"stale:120m"·"permission"·"timeout"…(안 붙였으면 ""). 사이트의 한 번 재기는 window.urlappGetLocation (urlapp-location.js).
 (function (token) {
   "use strict";
   var B = window.UrlAppSpeech;
@@ -325,7 +328,7 @@
       noiseFx: String(ev.noiseFx || ""), ns: !!ev.ns, agc: !!ev.agc, fxAvail: String(ev.fxAvail || ""), wakeLock: !!ev.wakeLock,
       routedMic: String(ev.routedMic || ""), micFallback: !!ev.micFallback, micSwitches: Number(ev.micSwitches) || 0,
       btDrops: Number(ev.btDrops) || 0, btGaps: Number(ev.btGaps) || 0, btClicks: Number(ev.btClicks) || 0,
-      btDropsTotal: Number(ev.btDropsTotal) || 0, previewErrs: String(ev.previewErrs || "") };
+      btDropsTotal: Number(ev.btDropsTotal) || 0, previewErrs: String(ev.previewErrs || ""), geo: String(ev.geo || "") };
   }
   function onCallMode(ev) {
     var st = callState(ev);

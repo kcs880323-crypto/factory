@@ -1378,10 +1378,16 @@ final class CallAudio {
 
     /** 본문: {"text": 질문, "session": 같은 대화 표시(15분)}. */
     static String askBody(String text, String session) {
+        return askBody(text, session, null);
+    }
+
+    /** 1.49: geo {lat, lon, accuracy} 가 있으면 같이 (길찾기·위치 단서가 있는 질문 — LocationOnce.forQuestion). */
+    static String askBody(String text, String session, JSONObject geo) {
         JSONObject o = new JSONObject();
         try {
             o.put("text", text == null ? "" : text);
             if (session != null && !session.isEmpty()) o.put("session", session);
+            if (geo != null && geo.has("lat") && geo.has("lon")) o.put("geo", geo);
         } catch (Exception ignored) {
             // 글만 넣는다
         }

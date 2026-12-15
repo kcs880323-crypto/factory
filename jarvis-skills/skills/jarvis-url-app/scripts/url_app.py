@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 SHELL_DIR = HERE / "shell"  # 안드로이드 껍데기 자바 코드 (MainActivity, WidgetProvider)
 DOWNLOAD_JS = HERE / "shell" / "download.js"  # 페이지가 만든 파일(blob:) 받기 도우미. 앱마다 assets 로 들어간다
 NOTIFY_JS = HERE / "shell" / "notify.js"  # --notify: 웹 알림(Notification)을 폰 알림으로 바꾸는 도우미
+LOCATION_JS = HERE / "shell" / "location.js"  # --location: window.urlappGetLocation (현재 위치 한 번)
 SEAL_TOOL = HERE / "UrlAppSeal.java"  # --update-encrypt: 업데이트 파일 암호화 (AES-256-GCM)
 HOTWORD_DIR = HERE / "hotword"  # --hotword: '하이 자비스' 호출어 엔진(VoskEngine)·채움말 (이 앱들에만 따로 들어간다)
 MAVEN = "https://repo1.maven.org/maven2/"
@@ -767,7 +768,7 @@ def android_string(s):
 def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widget_label=False, widget_alt=False,
                  view_hosts=(), update=False, widget_extra_sizes=0, mic=False, notify=False, hotword=False,
                  voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False, car=False,
-                 bt_mic=False, call_mode=False):
+                 bt_mic=False, call_mode=False, location=False):
     """cards: None(없음) | "intent"(MacroDroid 가 보내 줌) | "listener"(앱이 직접 알림 읽기).
     widget_label: 첫 위젯에 따로 이름(@string/widget_name)이 있는지. widget_alt: 두 번째 위젯(@string/widget_alt_name)."""
     orient = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(orientation)
@@ -937,14 +938,18 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
         card_perm += '\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />'
     # --call-mode: 이어폰 통화 모드 = 마이크 전경 서비스(화면이 꺼져도 녹음·'통화 종료' 알림), CPU 깨워 두기, 켜고 끄는 창(바로가기 '이어폰 통화')
     if call_mode:
-        for perm in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE", "WAKE_LOCK", "POST_NOTIFICATIONS"):
+        call_perms = ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE", "WAKE_LOCK", "POST_NOTIFICATIONS")
+        if location:  # 통화 중 위치 한 번 (화면이 꺼져도) — 위치 권한이 있을 때만 서비스가 이 종류를 쓴다 (늘 따라가지 않음)
+            call_perms += ("FOREGROUND_SERVICE_LOCATION",)
+        for perm in call_perms:
             if f'"android.permission.{perm}"' not in card_perm:
                 card_perm += f'\n    <uses-permission android:name="android.permission.{perm}" />'
+        call_type = "microphone|location" if location else "microphone"
         card_parts += f"""
         <service
             android:name="app.jarvis.urlapp.CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="{call_type}" />
         <activity
             android:name="app.jarvis.urlapp.CallActivity"
             android:exported="false"
@@ -963,6 +968,11 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:label="@string/sc_car" />"""
+    # --location: 앱을 쓰는 동안의 위치만 (사이트가 물을 때·통화 질문에 '근처'·'길찾기' 같은 말이 있을 때 한 번). 뒤에서 늘 재는
+    # ACCESS_BACKGROUND_LOCATION 은 넣지 않는다.
+    if location:
+        for perm in ("ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"):
+            card_perm += f'\n    <uses-permission android:name="android.permission.{perm}" />'
     # --mic: 마이크 권한(앱이 처음 쓸 때 묻는다)과 폰의 음성 인식·읽어 주기 서비스를 찾는 허락 (안드로이드 11+)
     queries = ""
     if mic:
@@ -2661,11 +2671,12 @@ def save_registry(home, reg):
 
 EXPLICIT_KEYS = ("name", "icon", "icon_color", "accent", "widget", "widget_param", "cards", "cards_via", "color", "bg", "orientation", "external", "allow_host", "desktop",
                  "fullscreen", "keep_awake", "dark", "id", "update_url", "live", "widget_style", "mic", "widget_sizes", "notify",
-                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode")
+                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location")
 DEFAULTS = {"orientation": "auto", "external": "browser", "allow_host": [], "desktop": False,
             "fullscreen": False, "keep_awake": False, "dark": "auto", "live": False, "widget_style": "auto", "mic": False, "notify": False,
             "update_encrypt": False, "hotword": False, "hotword_phrase": [], "voice_icon": False, "voice_icon_name": None, "watch": False,
-            "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False, "call_mode": False}
+            "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False, "call_mode": False,
+            "location": False}
 
 
 def cmd_build(args):
@@ -2886,7 +2897,7 @@ def cmd_build(args):
                "fullscreen": bool(opt["fullscreen"]), "keep_awake": bool(opt["keep_awake"]), "dark": opt["dark"],
                "live": bool(opt["live"]), "mic": bool(opt["mic"]), "notify": bool(opt["notify"]), "accent": accent, "widget_refresh_min": widget_refresh if widget_js else 0,
                "alarms": bool(opt["alarms"]), "car_bt": car_bt, "bt_mic": bt_mic,
-               "call_mode": call_mode}
+               "call_mode": call_mode, "location": bool(opt["location"])}
         if widget_js and refresh_plan[0]:
             cfg["widget_offline"] = True
             cfg["widget_offline_hosts"] = refresh_plan[1]
@@ -2917,6 +2928,8 @@ def cmd_build(args):
             shutil.copyfile(SPEECH_JS, assets / "urlapp-speech.js")
         if opt["notify"]:
             shutil.copyfile(NOTIFY_JS, assets / "urlapp-notify.js")
+        if opt["location"]:
+            shutil.copyfile(LOCATION_JS, assets / "urlapp-location.js")
         if hotword:
             shutil.copyfile(HOTWORD_DIR / "fillers-ko.txt", assets / "hotword-fillers.txt")
         if cards_cfg:
@@ -2934,7 +2947,8 @@ def cmd_build(args):
                                                                   watch=watch,
                                                                   widget_alt_extra=max(0, len(alt_sizes) - 1),
                                                                   widget_alt_scroll=alt_scroll, alarms=bool(opt["alarms"]),
-                                                                  car=bool(car_bt), bt_mic=bt_mic, call_mode=call_mode),
+                                                                  car=bool(car_bt), bt_mic=bt_mic, call_mode=call_mode,
+                                                                  location=bool(opt["location"])),
                                                      encoding="utf-8")
 
         say("APK 만드는 중")
@@ -3058,6 +3072,12 @@ def cmd_build(args):
             "최종 인식 글이 깨졌으면(�) 자비스에 보내지 않고 다시 묻는다. 말 끝은 3초 조용할 때(설정 창 1.5~5초) — 그 사이 이어 말하면 한 말로 "
             "이어 붙이고(폰 인식 엔진도 같은 말 안에서 다시 켜 조각 글을 잇고, 쉼 뒤 엔진이 중간 글을 새로 써도 앞 글을 먼저 모은다), "
             "말 끝 '보내'·'전송'이나 사이트의 window.urlappCallSendNow() 면 바로 보낸다)")
+    if opt["location"]:
+        say("  현재 위치: 있음 (앱을 쓰는 동안만 — 사이트가 처음 물을 때 폰이 위치 권한을 한 번 묻는다. 자기 사이트의 "
+            "navigator.geolocation·window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy} 또는 {error}, 한 번 재고 끝"
+            + (". 통화 모드에서 질문에 '얼마나 걸려'·'어떻게 가'·'길찾기'·'근처'·'여기'·'날씨' 같은 말이 있으면 90초 안의 위치(없으면 "
+               "한 번 새로 재서)를 POST /api/urlapp/ask 의 geo 로 붙인다" if call_mode else "")
+            + ". 뒤에서 늘 재는 권한(ACCESS_BACKGROUND_LOCATION)은 넣지 않는다)")
     if opt["alarms"]:
         say("  알람: 있음 (사이트의 /urlapp-alarms.json 을 앱을 열 때·15분마다·재부팅 뒤·사이트의 urlappSyncAlarms() 때 읽어 정각에 — "
             "화면이 꺼져 있어도 강한 반복 진동 + 알림(끄기 / 5분 뒤) + 잠금 화면 창, 끄기·미루기는 POST /api/alarms 로 사이트에도)")
@@ -3945,6 +3965,31 @@ def cmd_selftest(args):
                   "app.jarvis.urlapp.CallService" not in mfb and "FOREGROUND_SERVICE_MICROPHONE" not in mfb and '"call"' not in scb
                   and cfgb.get("call_mode") is False and "drawable/urlapp_call" not in resb, cfgb.get("call_mode"))
             check("--call-mode 는 --bt-mic 없이 거부", raises(lambda: build(base + "/callmode2", "--no-fetch", "--mic", "--call-mode")))
+            # --location (1.49): 앱을 쓰는 동안의 위치 한 번 — 통화 모드와 같이면 통화 서비스 종류에 location 이 더해진다
+            build(base + "/callloc", "--no-fetch", "--mic", "--bt-mic", "--call-mode", "--location")
+            recl = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/callloc"))
+            mfl = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recl["apk"]], tmp_home, "xmltree")
+            with zipfile.ZipFile(recl["apk"]) as z:
+                cfgl = json.loads(z.read("assets/urlapp.json"))
+                dexl = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+                locl = z.read("assets/urlapp-location.js").decode("utf-8") if "assets/urlapp-location.js" in z.namelist() else ""
+            perms_l = re.findall(r'android:name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mfl)
+            svc_l = block(mfl, "app.jarvis.urlapp.CallService")
+            check("현재 위치(--location): 앱을 쓰는 동안 위치 권한 2개(뒤에서 재는 권한 없음)·통화 서비스 종류 마이크+위치·"
+                  "urlapp-location.js(urlappGetLocation)·LocationOnce·통화 질문 geo",
+                  all(f"android.permission.{x}" in perms_l for x in ("ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION",
+                                                                      "FOREGROUND_SERVICE_LOCATION", "FOREGROUND_SERVICE_MICROPHONE"))
+                  and "android.permission.ACCESS_BACKGROUND_LOCATION" not in perms_l
+                  and perms_l.count("android.permission.ACCESS_FINE_LOCATION") == 1
+                  and re.search(r"foregroundServiceType\(0x[0-9a-f]+\)=(\(type 0x11\))?0x0*88\b", svc_l) is not None
+                  and cfgl.get("location") is True and "urlappGetLocation" in locl and "__URLAPP_TOKEN__" in locl
+                  and b"Lapp/jarvis/urlapp/LocationOnce;" in dexl and b"UrlAppLocation" in dexl and b"__urlappLocationDone" in dexl
+                  and b"setGeolocationEnabled" in dexl and b"onGeolocationPermissionsShowPrompt" in dexl
+                  and b"\x03geo\x00" in dexl,
+                  (perms_l, svc_l[:300], cfgl.get("location")))
+            check("위치가 없는 앱엔 위치 권한·위치 도우미 없음 (통화 서비스는 마이크만)",
+                  not any("LOCATION" in x for x in perms_c) and cfgc.get("location") is False
+                  and "assets/urlapp-location.js" not in zipfile.ZipFile(recc["apk"]).namelist(), perms_c)
             keyfile = tmp_home / "update-keys" / (ide + ".key")
             check("암호화 업데이트: 열쇠 파일(나만 읽기)과 앱 안 열쇠가 같음", keyfile.is_file()
                   and (os.name == "nt" or (keyfile.stat().st_mode & 0o077) == 0)
@@ -4154,6 +4199,10 @@ def build_parser():
                    help="이어폰 통화 모드 (--bt-mic 필요): 전화처럼 이어폰으로 계속 대화 — 화면이 꺼져도·주머니에서도. 앱이 직접 이어폰 마이크로 "
                         "녹음해 사이트의 POST /api/stt({audio: base64 WAV, mime}) 로 글로 바꾸고 urlappAsk 로 물어 이어폰으로 읽는다. "
                         "바로가기 '이어폰 통화', 사이트는 window.urlappCallMode(true|false)")
+    b.add_argument("--location", action=argparse.BooleanOptionalAction, default=None,
+                   help="현재 위치 한 번 (앱을 쓰는 동안만, 처음 쓸 때 위치 권한을 묻는다): 사이트의 navigator.geolocation·"
+                        "window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy}. --call-mode 와 같이 쓰면 통화 질문에 "
+                        "'근처'·'길찾기'·'날씨' 같은 말이 있을 때 POST /api/urlapp/ask 에 geo 를 붙인다. 뒤에서 늘 재지 않는다")
     b.add_argument("--alarms", action=argparse.BooleanOptionalAction, default=None,
                    help="사이트의 알람(/urlapp-alarms.json: {alarms:[{id, label, fire_ms}]})을 폰의 정각 알람으로 — 앱이 꺼져 있거나 "
                         "화면이 꺼져 있어도 시계 앱처럼 강한 반복 진동 + 알림(끄기 / 5분 뒤). 끄기·미루기는 POST /api/alarms 로 사이트에도 알린다")

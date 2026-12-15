@@ -8,6 +8,7 @@ const { chromium } = require("playwright");
 
 const SHIM = fs.readFileSync(path.join(__dirname, "speech.js"), "utf8");
 const NOTIFY = fs.readFileSync(path.join(__dirname, "notify.js"), "utf8");
+const LOCATION = fs.readFileSync(path.join(__dirname, "location.js"), "utf8");
 const MAIN = fs.readFileSync(path.join(__dirname, "MainActivity.java"), "utf8");
 const VOICE = fs.readFileSync(path.join(__dirname, "VoiceActivity.java"), "utf8");
 const WATCHJOB = fs.readFileSync(path.join(__dirname, "WatchAskJob.java"), "utf8");
@@ -642,6 +643,61 @@ function check(label, cond, detail) {
     check("나중에 들어가면 via page·early false 이고 urlappspeechready 를 한 번 보냄",
       !l.cap.info && l.ready === 1 && l.info.via === "page" && l.info.early === false, l);
     await lp.close();
+  }
+
+  // 1.49 위치 도우미 (urlapp-location.js): 가짜 UrlAppLocation 이 앱처럼 __urlappLocationDone 으로 답한다
+  {
+    const lc = await browser.newPage();
+    await lc.setContent("<!doctype html><html lang='ko-KR'><body>loc</body></html>");
+    const before = await lc.evaluate(() => typeof window.urlappGetLocation);
+    await lc.evaluate(LOCATION.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)));
+    const noBridge = await lc.evaluate(() => typeof window.urlappGetLocation);
+    const r = await lc.evaluate(async (args) => {
+      const [code, TOKEN] = args;
+      window.__lcalls = [];
+      window.UrlAppLocation = {
+        state(t) { return t === TOKEN ? JSON.stringify({ permission: "granted", enabled: true }) : "{}"; },
+        get(t, id, ms) {
+          window.__lcalls.push([t === TOKEN, id, ms]);
+          if (ms === 2000) return; // 앱이 답하지 않음 → JS 시간 제한
+          if (ms === 3000) throw new Error("bridge gone");
+          setTimeout(() => window.__urlappLocationDone(id, ms === 8000
+            ? { lat: 37.497951, lon: 127.02762, accuracy: 25, age: 1200, provider: "fused" } : { error: "permission" }), 10);
+        },
+      };
+      delete window.__urlappLocation;
+      (0, eval)(code);
+      const out = {};
+      out.kind = typeof window.urlappGetLocation + "/" + typeof window.urlappLocationState;
+      out.state = window.urlappLocationState();
+      out.fix = await window.urlappGetLocation();
+      out.denied = await window.urlappGetLocation(5000);
+      out.thrown = await window.urlappGetLocation(3000);
+      const t0 = Date.now();
+      const realTimeout = window.setTimeout;
+      window.setTimeout = (fn, ms) => realTimeout(fn, ms > 20000 ? 30 : ms); // 기다림 줄이기
+      out.timeout = await window.urlappGetLocation(2000);
+      window.setTimeout = realTimeout;
+      out.waitMs = Date.now() - t0;
+      window.__urlappLocationDone("l999", { lat: 1, lon: 2 }); // 모르는 번호는 무시
+      out.calls = window.__lcalls;
+      return out;
+    }, [LOCATION.replace('"__URLAPP_TOKEN__"', JSON.stringify(TOKEN)), TOKEN]);
+    await lc.close();
+    check("위치 도우미: 앱 다리가 없으면 아무것도 안 만듦, 있으면 urlappGetLocation·urlappLocationState",
+      before === "undefined" && noBridge === "undefined" && r.kind === "function/function"
+      && r.state.permission === "granted" && r.state.enabled === true, { before, noBridge, r });
+    check("위치 도우미: 한 번 재기 {lat, lon, accuracy} (기본 8초), 거절은 {error:permission}, 다리 오류는 unavailable, 답 없으면 timeout",
+      r.fix.lat === 37.497951 && r.fix.lon === 127.02762 && r.fix.accuracy === 25 && r.denied.error === "permission"
+      && r.thrown.error === "unavailable" && r.timeout.error === "timeout"
+      && r.calls.length === 4 && r.calls.every((c) => c[0] === true && /^l\d+$/.test(c[1]))
+      && JSON.stringify(r.calls.map((c) => c[2])) === "[8000,5000,3000,2000]", r);
+    const javaOk = /addJavascriptInterface\(new LocationBridge\(\), "UrlAppLocation"\)/.test(MAIN)
+      && /public void get\(String token, String id, int timeoutMs\)/.test(MAIN) && /public String state\(String token\)/.test(MAIN)
+      && /window\.__urlappLocationDone\(/.test(MAIN) && /setGeolocationEnabled\(locationOn\)/.test(MAIN)
+      && /onGeolocationPermissionsShowPrompt/.test(MAIN) && /isOwnHost\(o\.getHost\(\)\)/.test(MAIN)
+      && /cb\.invoke\(origin, false, false\)/.test(MAIN) && !/ACCESS_BACKGROUND_LOCATION/.test(MAIN);
+    check("위치: 앱 쪽 이름·자기 사이트만 허락·기억하지 않음(retain false)·뒤에서 재는 권한 없음", javaOk, "");
   }
 
   await browser.close();

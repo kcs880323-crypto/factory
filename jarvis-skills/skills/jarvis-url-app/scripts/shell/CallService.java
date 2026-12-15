@@ -65,6 +65,11 @@ package app.jarvis.urlapp;
 //    (오류 이름·번호·횟수, 글 없던 2초 넘는 말 수, 폰 전체 녹음 수), 지난 통화 때문에 쉬는 중이면 "blocked:" 를 앞에.
 //    상태 previewErrs = 이번 통화 폰 인식 오류 수. 통화 모드 동안은 앱의 다른 음성 인식(사이트 호출어·대화 창)이 돌지 않게 한다
 //    (MainActivity·Voice — 같은 구글 인식 엔진이 둘이면 폰 인식이 '바쁨'으로 굶는다).
+//  - 1.49 (PC 요청 20261214-234935-server-6982 — 카카오맵 길찾기·위치 공유): --location 앱에서 위치 권한이 있으면, 질문에 길찾기·위치
+//    단서(얼마나 걸·어떻게 가·길찾·경로·주변·근처·여기·있는 곳·날씨)가 있을 때만 90초 안의 마지막 위치 또는 한 번 잰 값(4초까지)을
+//    POST /api/urlapp/ask 의 geo {lat, lon, accuracy} 로 보낸다 (LocationOnce — 늘 따라다니지 않음). 주머니 속(화면 꺼짐)에서도 재도록
+//    위치 권한이 있을 때 전경 서비스 종류에 location 을 더한다 (안 되면 마이크만으로). 상태 geo = 마지막 질문의 위치 결과
+//    ("sent:25m"·"stale:120m"·"permission"·"off"·"timeout", 단서 없는 질문이면 "").
 //  - 끝: 알림의 [통화 종료], 앱의 끝내기(사이트 window.urlappCallMode(false)·바로가기·설정 창), 말로 "그만 / 통화 종료",
 //    전화가 오면(소리 모드가 벨·통화로 바뀌면), 이어폰 연결이 끊기면, 30분 동안 말이 없으면 (배터리). 끝나면 이어폰·소리 모드를 되돌린다.
 //  - 안드로이드 14+ 는 앱이 뒤에 있을 때 마이크 서비스를 새로 켤 수 없다 → 앱 화면·바로가기·설정 창에서만 켠다 (켠 뒤에는 화면이 꺼져도 계속).
@@ -162,6 +167,14 @@ public class CallService extends Service {
     private static volatile int countdownSec, vadPieces, phonePieces;  // 1.43: 보내기까지 남은 초·이어 붙인 조각 수(녹음·폰 인식)
     private static volatile String endBy = "";                         // 1.43: 마지막 말이 끝난 방법 (silence·word·button·max)
     private static volatile String mergedLengths = "";                 // 1.44: 폰 인식 조각별 글자 수 (진단용 — 글은 없이)
+    private static volatile String lastGeo = "";                       // 1.49: 마지막 질문의 위치 결과 (상태 geo)
+    private static volatile Boolean locBuilt;                          // 1.49: 이 앱이 위치 권한을 선언했나 (--location)
+
+    static boolean locationBuilt(Context c) {
+        Boolean b = locBuilt;
+        if (b == null) locBuilt = b = LocationOnce.built(c);
+        return b;
+    }
     private static volatile boolean nsOn, agcOn, micFallback;          // 1.45: 잡음 억제·자동 음량이 실제로 붙었나, 폰 마이크로 떨어졌나
     private static volatile String fxAvail = "", routedMic = "";       // 1.45: 폰이 가진 효과(ns,agc,aec), 실제 녹음 장치 (종류:제품명)
     private static volatile int micSwitches, btDrops, btGaps, btClicks, btDropsTotal; // 1.45: 녹음 장치가 바뀐 횟수, 끊김 진단
@@ -431,6 +444,7 @@ public class CallService extends Service {
             o.put("partialMs", partialMs);
             o.put("previewNote", previewNote);
             o.put("previewErrs", on() ? LivePreview.liveErrs : ""); // 1.48: 이번 통화 폰 인식 오류 수
+            o.put("geo", on() ? lastGeo : "");                       // 1.49: 마지막 질문의 위치 결과
             o.put("sttGarbled", garbledCount);
             o.put("finalSrc", on() ? finalSrc : "");
             o.put("finalReason", on() ? finalReason : "");
@@ -548,8 +562,18 @@ public class CallService extends Service {
         }
         try {
             Notification n = note();
-            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-            else startForeground(NOTE_ID, n);
+            if (Build.VERSION.SDK_INT >= 29) {
+                int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                if (locationBuilt(this) && LocationOnce.granted(this)) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION; // 1.49: 주머니 속에서도 한 번 재게
+                try {
+                    startForeground(NOTE_ID, n, type);
+                } catch (Exception e) { // 위치 종류가 안 되면 예전처럼 마이크만 (통화 모드는 그대로)
+                    if (type == ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) throw e;
+                    startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                }
+            } else {
+                startForeground(NOTE_ID, n);
+            }
         } catch (Exception e) { // 뒤에서 켜려 했거나 마이크 권한이 없음
             requested = false;
             cancelled = false;
@@ -607,6 +631,7 @@ public class CallService extends Service {
         phonePieces = 0;
         endBy = "";
         mergedLengths = "";
+        lastGeo = ""; // 1.49
         nsOn = false;
         agcOn = false;
         micFallback = false;
@@ -2036,7 +2061,9 @@ public class CallService extends Service {
 
     /** 사이트의 POST /api/urlapp/ask {text, session} → {ok, text} (작업 스레드). */
     static Ask askServer(Context ctx, String text, String session) {
-        Resp r = post(ctx, "/api/urlapp/ask", CallAudio.askBody(text, session), ASK_CONNECT_MS, ASK_READ_MS);
+        JSONObject g = locationBuilt(ctx) ? LocationOnce.forQuestion(ctx, text) : null; // 1.49: 길찾기·위치 질문만
+        lastGeo = g == null ? "" : LocationOnce.note(g);
+        Resp r = post(ctx, "/api/urlapp/ask", CallAudio.askBody(text, session, LocationOnce.geoOf(g)), ASK_CONNECT_MS, ASK_READ_MS);
         if (r.code == 200) {
             String a = CallAudio.askText(r.body);
             if (!a.isEmpty()) return new Ask(true, 200, a);
