@@ -103,9 +103,12 @@
 3. kakaomap:// 를 shouldOverrideUrlLoading 에서 Intent.ACTION_VIEW 로 외부 실행 (미설치면 조용히 무시 또는 웹 폴백).
 
 진행 상황:
-- [ ] 코드 조사·수정
-- [ ] 시험
-- [ ] selftest
+- [x] 코드 조사·수정 — 커밋 0af005b (ccr-9f0b8023-py33nq): 새 shell/LocationOnce.java·shell/location.js,
+      CallAudio.askBody(text, session, geo), CallService(lastGeo·위치 FGS 종류는 권한 있을 때만), MainActivity(geoPrompt·
+      LocationBridge 'UrlAppLocation'·REQ_LOC 44·권한 창 순서), url_app.py --location(매니페스트·자산·요약·selftest), SKILL.md 1.49
+- [x] 시험 — CallTests 282/0, VoiceTests 53/0, BtMicTests 25/0, speech.test.js 49/0
+- [ ] selftest (예상 129개 — 위치 검사 2개 추가)
+- 빌드 명령: cd scripts && python3 url_app.py build "$(cat $SP/jurl)" --call-mode --location (기존 옵션은 apps.json 에 저장돼 있음)
 - [ ] 빌드·출시·확인
 - [ ] 연락 창구 답장(reply-to 6982)·done
 - [ ] 찰스님 보고
