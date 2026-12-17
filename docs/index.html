@@ -60,6 +60,14 @@
   .search button { flex: none; width: 48px; height: 48px; border: 0; background: transparent; color: var(--ink); cursor: pointer; display: grid; place-items: center; }
   .search svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 4px; }
+  .tabs button { font: 600 15.5px var(--body); color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 11px 8px; cursor: pointer; min-width: 0; }
+  .tabs button[aria-selected="true"] { background: var(--sun); color: #1F2A5A; border-color: var(--navy); }
+  .tabs button:focus-visible { outline: 3px solid var(--beak); outline-offset: 2px; }
+  .tabs small { font-weight: 400; font-size: 13px; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .tabnote { margin: 8px 0 12px; padding: 8px 14px; font-size: 14px; background: var(--band-bg); color: var(--band-fg); border-radius: 12px; }
+  .tabnote button { border: 0; background: none; color: inherit; font: 600 14px var(--body); text-decoration: underline; cursor: pointer; padding: 0 2px; }
+
   .group { margin: 26px 0 6px; }
   .ghead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .ghead h2 { font: 600 19px/1.3 var(--body); margin: 0; letter-spacing: -0.01em; }
@@ -111,6 +119,10 @@
       <input id="q" type="search" placeholder="찰스의 추천템을 검색해 보세요 (번호·이름)" aria-label="추천템 검색" autocomplete="off">
       <button type="submit" aria-label="검색"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
     </form>
+    <div class="tabs" id="tabs" role="tablist" aria-label="추천템 종류">
+      <button type="button" role="tab" id="tab-product" data-tab="product" aria-selected="true">🛍 제품<small id="n-product"></small></button>
+      <button type="button" role="tab" id="tab-travel" data-tab="travel" aria-selected="false">✈ 여행<small id="n-travel"></small></button>
+    </div>
     <div id="groups"></div>
     <div class="empty" id="empty" hidden>
       <strong>첫 추천을 고르는 중이에요</strong>
@@ -131,7 +143,16 @@
   (function () {
     var PARTNER_HOSTS = ['link.coupang.com', 'coupa.ng', 'naver.me'];
     var $ = function (id) { return document.getElementById(id); };
-    var state = { items: [], q: '', open: {}, pack: null };
+    var state = { items: [], q: '', open: {}, pack: null, tab: 'product' };
+    // 탭: 카테고리에 '여행'이 들어간 항목(네이버 커넥트 여행 패키지)은 여행, 나머지는 제품(2026-12-17)
+    function kindOf(p) { return /여행/.test(p.category || '') ? 'travel' : 'product'; }
+    function inTab(t) { return state.items.filter(function (p) { return kindOf(p) === t; }); }
+    var TAB_NAME = { product: '제품', travel: '여행' };
+    function setTab(t, keepUrl) {
+      state.tab = t; state.pack = null;
+      if (!keepUrl) { try { history.replaceState(null, '', location.pathname + '?tab=' + t); } catch (e) {} }
+      render();
+    }
     // 🏆 공간별 BEST5 묶음(?pack=<slug>) — 자비스가 products.json의 packs 칸에 올린다. 대가성·AI 고지를 묶음 위에 함께 보인다(2026-12-03).
     var PACK_DISC = '쿠팡 파트너스 및 네이버 브랜드 커넥트 활동의 일환으로 일정액의 수수료를 제공받습니다.';
     var PACK_AI = '영상 내 일부 동작 시연은 AI로 제작되었으며, 제품 정보는 공식 상품 기준입니다.';
@@ -186,23 +207,39 @@
     }
 
     function render() {
+      $('tabs').hidden = !!state.pack;
+      ['product', 'travel'].forEach(function (t) {
+        $('tab-' + t).setAttribute('aria-selected', String(state.tab === t));
+        $('n-' + t).textContent = state.items.length ? inTab(t).length : '';
+      });
       if (state.pack) { renderPack(state.pack); return; }
       var box = $('groups'); box.textContent = '';
       var q = state.q.trim().replace(/번$/, '');
       if (q) {
-        var hits = state.items.filter(function (p) { return /^\d+$/.test(q) ? String(p.no) === q : (p.title + ' ' + (p.category || '')).toLowerCase().indexOf(q.toLowerCase()) !== -1; });
+        var isNo = /^\d+$/.test(q);
+        function match(p) { return isNo ? String(p.no) === q : (p.title + ' ' + (p.category || '')).toLowerCase().indexOf(q.toLowerCase()) !== -1; }
+        var all = state.items.filter(match);
+        if (isNo && all.length && kindOf(all[0]) !== state.tab) { state.tab = kindOf(all[0]); render(); return; }
+        var hits = all.filter(function (p) { return kindOf(p) === state.tab; });
+        var other = state.tab === 'product' ? 'travel' : 'product', otherHits = all.length - hits.length;
         var g = el('section', 'group'), h = el('div', 'ghead');
         h.appendChild(el('h2', null, hits.length ? '검색 결과 ' + hits.length + '개' : '찾는 추천템이 없어요'));
         var clr = el('button', null, '전체 보기'); clr.type = 'button'; clr.onclick = function () { state.q = ''; $('q').value = ''; render(); };
         h.appendChild(clr); g.appendChild(h);
         var grid = el('div', 'results'); hits.forEach(function (p) { var c = card(p); if (/^\d+$/.test(q)) c.classList.add('hit'); grid.appendChild(c); });
         g.appendChild(grid); box.appendChild(g);
+        if (!hits.length && otherHits) {
+          var tn = el('p', 'tabnote', TAB_NAME[other] + ' 탭에 ' + otherHits + '개 있어요 ');
+          var go = el('button', null, TAB_NAME[other] + ' 탭에서 보기'); go.type = 'button'; go.onclick = function () { setTab(other, true); };
+          tn.appendChild(go); g.insertBefore(tn, grid);
+        }
         $('empty').hidden = true;
         return;
       }
       // 번호 10개씩 묶음(새 번호가 위로): 1~10, 11~20 …
       var groups = {};
-      state.items.forEach(function (p) { var k = Math.floor((p.no - 1) / 10); (groups[k] = groups[k] || []).push(p); });
+      var tabItems = inTab(state.tab);
+      tabItems.forEach(function (p) { var k = Math.floor((p.no - 1) / 10); (groups[k] = groups[k] || []).push(p); });
       Object.keys(groups).map(Number).sort(function (a, b) { return b - a; }).forEach(function (k) {
         var list = groups[k].sort(function (a, b) { return b.no - a.no; });
         var g = el('section', 'group'), h = el('div', 'ghead');
@@ -216,6 +253,7 @@
         g.appendChild(row); box.appendChild(g);
       });
       $('empty').hidden = state.items.length > 0;
+      if (state.items.length && !tabItems.length) { var ng = el('div', 'empty'); ng.appendChild(el('strong', null, TAB_NAME[state.tab] + ' 추천은 준비 중이에요')); box.appendChild(ng); }
     }
 
     function applySite(site) {
@@ -229,6 +267,7 @@
     }
 
     $('search').addEventListener('submit', function (e) { e.preventDefault(); state.pack = null; state.q = $('q').value; render(); });
+    Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.addEventListener('click', function () { setTab(b.getAttribute('data-tab')); }); });
     $('q').addEventListener('input', function () { if (!$('q').value) { state.q = ''; render(); } });
 
     fetch('products.json', { cache: 'no-store' })
@@ -246,6 +285,8 @@
         $('site-meta').textContent = items.length ? '추천템 ' + items.length + '개' + (last ? ' · ' + last.replace(/-/g, '.') + ' 업데이트' : '') : '추천 목록을 준비하고 있어요';
         var m = /^#(\d+)$/.exec(location.hash || '');
         if (m) { state.q = m[1]; $('q').value = m[1]; }
+        var tm = /[?&]tab=(travel|product)(?:&|$)/.exec(location.search || '');
+        if (tm) state.tab = tm[1];
         var pm = /[?&]pack=([a-z0-9][a-z0-9-]{1,39})(?:&|$)/.exec(location.search || '');
         if (pm) { state.pack = (data.packs || []).filter(function (x) { return x && x.slug === pm[1] && Array.isArray(x.items); })[0] || null; }
         render();
