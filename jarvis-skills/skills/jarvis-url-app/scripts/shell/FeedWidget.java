@@ -102,6 +102,25 @@ final class FeedWidget {
         }
     }
 
+    /** 정류장마다 따로 저장하는 값의 이름 (전체 = 그대로, 정류장 = "이름:정류장"). 바꾸자마자 그 정류장의 지난 값을 보이려고. */
+    static String key(String base, String sel) {
+        return sel == null || sel.isEmpty() ? base : base + ":" + sel;
+    }
+
+    /** 위젯을 눌렀을 때: 정류장이 2곳 이상이면 다음 정류장으로 (1.51, 찰스님 "누르면 다른 정류장으로 — 자비스가 열리는 게 아니라"),
+     *  아니면 새로고침. */
+    static boolean tapCycles(int stationCount) {
+        return stationCount >= 2;
+    }
+
+    /** 정류장 단추 글자: 지금 보는 정류장 이름 (전체면 '전체'). */
+    static String stationLabel(List<Station> list, String sel, boolean ko) {
+        if (sel != null && !sel.isEmpty() && list != null) {
+            for (Station s : list) if (s.key.equals(sel)) return s.name;
+        }
+        return ko ? "전체" : "All";
+    }
+
     /** 전환 단추: 전체("") → 1번 → 2번 → … → 전체. 지금 값이 목록에 없으면 전체로. */
     static String nextStation(List<String> keys, String cur) {
         if (keys == null || keys.isEmpty()) return "";
@@ -177,10 +196,21 @@ final class FeedWidget {
         prefs(c).edit().putString("station", nextStation(keys, station(c))).apply();
     }
 
-    /** 마지막으로 읽은 값 (없으면 null). */
+    /** 지금 고른 정류장의 마지막 값 (없으면 null). 정류장을 바꾸면 그 정류장의 지난 값이 바로 보이고, 새 값은 곧 덮어쓴다. */
     static Parsed last(Context c) {
-        String raw = prefs(c).getString("data", null);
+        String raw = prefs(c).getString(key("data", station(c)), null);
         return raw == null ? null : parse(raw);
+    }
+
+    /** 지금 고른 정류장의 값을 읽은 시각 (없으면 0). */
+    static long lastAt(Context c) {
+        return prefs(c).getLong(key("at", station(c)), 0);
+    }
+
+    /** 지금 고른 정류장에서 난 실패 시각 (다른 정류장의 실패는 0). */
+    static long failedAt(Context c) {
+        SharedPreferences p = prefs(c);
+        return station(c).equals(p.getString("failed_sel", "")) ? p.getLong("failed_at", 0) : 0;
     }
 
     /** 뒤에서 한 번 읽고 위젯을 다시 그린다. 이미 읽는 중이면 그 결과를 기다린다. done 은 끝날 때 (방송을 놓는 데). */
@@ -194,7 +224,12 @@ final class FeedWidget {
         WidgetProviderFeed.redraw(app);
         WORKER.execute(() -> {
             try {
-                fetch(app);
+                // 읽는 동안 정류장을 또 바꿨으면 바뀐 정류장으로 한 번 더 (최대 4번 — 계속 누르고 있어도 끝나게)
+                for (int i = 0; i < 4; i++) {
+                    String sel = station(app);
+                    fetch(app, sel);
+                    if (sel.equals(station(app))) break;
+                }
             } finally {
                 BUSY.set(false);
                 prefs(app).edit().remove("busy_at").apply();
@@ -205,13 +240,12 @@ final class FeedWidget {
     }
 
     /** 사이트에서 읽어 저장한다 (백그라운드 스레드). 실패하면 지난 값은 그대로 두고 이유만 남긴다. */
-    static void fetch(Context ctx) {
+    static void fetch(Context ctx, String sel) {
         JSONObject f = config(ctx);
         String origin = f == null ? null : f.optString("_origin", null);
-        String sel = station(ctx);
         String u = f == null ? null : url(origin, f.optString("path", ""), sel);
         if (u == null) {
-            fail(ctx, "설정 없음");
+            fail(ctx, sel, "설정 없음");
             return;
         }
         try {
@@ -231,11 +265,11 @@ final class FeedWidget {
                 }
                 int code = c.getResponseCode();
                 if (code == 401 || code == 403) {
-                    fail(ctx, "로그인 필요");
+                    fail(ctx, sel, "로그인 필요");
                     return;
                 }
                 if (code != 200) {
-                    fail(ctx, "HTTP " + code);
+                    fail(ctx, sel, "HTTP " + code);
                     return;
                 }
                 String body;
@@ -244,12 +278,12 @@ final class FeedWidget {
                 }
                 Parsed p = parse(body);
                 if (p == null) {
-                    fail(ctx, "모양이 달라요");
+                    fail(ctx, sel, "모양이 달라요");
                     return;
                 }
                 SharedPreferences.Editor e = prefs(ctx).edit()
-                        .putString("data", body).putLong("at", System.currentTimeMillis())
-                        .remove("failed_at").remove("why");
+                        .putString(key("data", sel), body).putLong(key("at", sel), System.currentTimeMillis());
+                if (sel.equals(prefs(ctx).getString("failed_sel", ""))) e.remove("failed_at").remove("why").remove("failed_sel");
                 // 전체를 본 응답의 정류장 목록만 전환 단추에 쓴다 (한 곳만 보면 목록이 한 개뿐일 수 있음)
                 if (sel.isEmpty() || p.stations.size() > 1) {
                     JSONArray a = new JSONArray();
@@ -261,12 +295,13 @@ final class FeedWidget {
                 c.disconnect();
             }
         } catch (Exception e) {
-            fail(ctx, "연결 안 됨");
+            fail(ctx, sel, "연결 안 됨");
         }
     }
 
-    private static void fail(Context ctx, String why) {
-        prefs(ctx).edit().putLong("failed_at", System.currentTimeMillis()).putString("why", why).apply();
+    private static void fail(Context ctx, String sel, String why) {
+        prefs(ctx).edit().putLong("failed_at", System.currentTimeMillis()).putString("why", why)
+                .putString("failed_sel", sel == null ? "" : sel).apply();
     }
 
     /** 아래 줄: 사이트의 note(기준 시각 포함) · 읽은 시각 · 상태. */

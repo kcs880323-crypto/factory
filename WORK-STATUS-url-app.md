@@ -152,3 +152,19 @@
 - **다음 세션에서 키가 없으면**: 찰스님께 jarvis-app-keys-backup.zip 을 올려 달라고 해서 ~/.jarvis-url-app/ 에 푼다 (zip 안의 .jarvis-url-app/ 아래).
   그러면 apps.json 에 옵션이 그대로 있어 `build "$U"` 만으로 같은 앱이 된다 (icons·widgets 경로는 /root/.jarvis-url-app 기준).
 - [x] 연락 창구 답장 20261222-081811-app-6149 (reply-to 2e7a, ee7d·5c03·2af8 내용 포함), 빌드 알림 20261222-083405-app-91b6 + 정정 57dd, ee7d done. 2e7a·5c03·2af8 은 코치·제어 결정 뒤 done
+
+
+## 지금 하는 일: 1.51 (찰스님 2026-12-22 1.50 설치 후: "버스 위젯도 종류 다양하게, 위젯 누르면 다른 버스 정거장으로 넘어가는 전환 — 자비스 열리는 게 아니라")
+- 코드: WidgetProviderFeed(크기 종류 kind·누르면 ACTION_STATION·2곳 미만이면 새로고침) + 새 WidgetProviderFeed2/3/4, FeedWidget(정류장별 저장 key()·
+  tapCycles·stationLabel·failed_sel·읽는 중 바뀌면 다시 읽기), url_app.py(--feed-sizes 기본 4x3,4x2,2x2,4x1, write_feed_widget(w, sizes)·feed_rows,
+  매니페스트 receiver 크기별, 요약, selftest), SKILL.md 1.51
+- 시험: FeedTests 35/0, CallTests 282/0, VoiceTests 53/0, BtMicTests 25/0
+- 키: 이 컨테이너의 ~/.jarvis-url-app 에 1.50 에서 만든 새 키가 있다 (찰스님도 백업 zip 보관). 1.51 은 app-releases 로 앱 안 업데이트.
+- 빌드 명령: cd scripts && python3 url_app.py build "$(cat $SP/jurl)" (옵션은 apps.json 에 기억됨, --feed-sizes 기본)
+- 찰스님 질문 "pc 라이브코치 핸드폰에서도 되는 거 아니었어?" → 아직 앱에 안 넣었다(1.50 때 위험 때문에 미룸). 방법(가볍게 버블만 / 접근성까지 / 따로 앱)을 여쭘.
+
+진행 상황:
+- [x] 코드·JVM 시험
+- [ ] selftest (진행 중: JARVIS_URL_APP_HOME=$SP/sthome, 도구는 ~/.jarvis-url-app 것)
+- [ ] 빌드 1.51 → publish → 복호화 cmp → app-releases → 실서버 json 확인
+- [ ] zip·커밋·push, 연락 창구(위젯 누르기가 open 경로를 더는 열지 않음을 알림), 찰스님 보고

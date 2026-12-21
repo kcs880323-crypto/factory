@@ -40,6 +40,7 @@ SHELL_DIR = HERE / "shell"  # 안드로이드 껍데기 자바 코드 (MainActiv
 DOWNLOAD_JS = HERE / "shell" / "download.js"  # 페이지가 만든 파일(blob:) 받기 도우미. 앱마다 assets 로 들어간다
 NOTIFY_JS = HERE / "shell" / "notify.js"  # --notify: 웹 알림(Notification)을 폰 알림으로 바꾸는 도우미
 FEED_ROWS = 8  # --feed-widget: 위젯 줄 수 (서버 rows 의 앞 8줄)
+FEED_SIZES_DEFAULT = [(4, 3), (4, 2), (2, 2), (4, 1)]  # --feed-sizes 기본 (1.51, 찰스님 "버스 위젯도 종류 다양하게")
 LOCATION_JS = HERE / "shell" / "location.js"  # --location: window.urlappGetLocation (현재 위치 한 번)
 SEAL_TOOL = HERE / "UrlAppSeal.java"  # --update-encrypt: 업데이트 파일 암호화 (AES-256-GCM)
 HOTWORD_DIR = HERE / "hotword"  # --hotword: '하이 자비스' 호출어 엔진(VoskEngine)·채움말 (이 앱들에만 따로 들어간다)
@@ -787,7 +788,7 @@ def android_string(s):
 def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widget_label=False, widget_alt=False,
                  view_hosts=(), update=False, widget_extra_sizes=0, mic=False, notify=False, hotword=False,
                  voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False, car=False,
-                 bt_mic=False, call_mode=False, location=False, feed=False):
+                 bt_mic=False, call_mode=False, location=False, feed=0):
     """cards: None(없음) | "intent"(MacroDroid 가 보내 줌) | "listener"(앱이 직접 알림 읽기).
     widget_label: 첫 위젯에 따로 이름(@string/widget_name)이 있는지. widget_alt: 두 번째 위젯(@string/widget_alt_name)."""
     orient = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(orientation)
@@ -822,8 +823,9 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             receiver += widget_receiver("WidgetProviderAlt", "@string/widget_alt_name", "urlapp_widget_alt_info")
             for i in range(2, 2 + min(widget_alt_extra, 2)):  # 두 번째 위젯의 다른 크기 (예: 4×2)
                 receiver += widget_receiver(f"WidgetProviderAlt{i}", "@string/widget_alt_name", f"urlapp_widget_alt{i}_info")
-        if feed:  # 사이트 JSON 위젯 (--feed-widget, 예: '자비스 버스') — 앱이 직접 읽고 ⟳·정류장 단추를 받는다
-            receiver += widget_receiver("WidgetProviderFeed", "@string/widget_feed_name", "urlapp_widget_feed_info")
+        for i in range(min(int(feed or 0), 4)):  # 사이트 JSON 위젯 (--feed-widget, 예: '자비스 버스') — 크기마다 하나 (--feed-sizes)
+            sfx = "" if i == 0 else str(i + 1)
+            receiver += widget_receiver(f"WidgetProviderFeed{sfx}", "@string/widget_feed_name", f"urlapp_widget_feed{sfx}_info")
         if widget_alt and widget_alt_scroll:
             if True:
                 # 넘겨 보는 목록의 줄을 런처에 주는 곳 (안드로이드 11 이하 — 12+ 는 위젯에 줄을 바로 넣는다). 시스템만 묶는다
@@ -1672,7 +1674,7 @@ def widget_labels(script_text):
 
 
 def write_widget_resources(res, accent, rows=4, label=None, alt_label=None, alt_rows=None, dark_bg=None,
-                           sizes=(), mic=False, alt_scroll=False, alt_sizes=(), feed_label=None):
+                           sizes=(), mic=False, alt_scroll=False, alt_sizes=(), feed_label=None, feed_sizes=()):
     """홈 화면 위젯의 모양 (RemoteViews 로 그릴 수 있는 LinearLayout·TextView·ImageView 만 쓴다).
     dark_bg 가 있으면(--widget-style dark) 기기의 밝은/어두운 모드와 상관없이 그 바탕색의 어두운 위젯으로 만든다.
     rows: 줄 수. 4줄이 넘으면 처음 크기를 세 칸 높이로 한다 (이미 놓인 위젯은 사용자가 늘린다).
@@ -2249,15 +2251,28 @@ def write_widget_resources(res, accent, rows=4, label=None, alt_label=None, alt_
 </LinearLayout>
 """)
     if feed_label:
-        write_feed_widget(w, FEED_ROWS)
-        counts += f'    <integer name="urlapp_widget_feed_rows">{FEED_ROWS}</integer>\n'
+        counts += write_feed_widget(w, feed_sizes or FEED_SIZES_DEFAULT)
     w("values/widget_rows.xml", '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + counts + "</resources>\n")
 
 
-def write_feed_widget(w, rows):
-    """--feed-widget 위젯 모양 (WidgetProviderFeed 가 그림): 제목 줄 [아이콘 제목 … 정류장⇄ ⟳] / 줄 rows 개 / 아래 줄.
-    그리는 코드가 만지는 id(w_root·w_bg·w_title·w_row1…·w_label1…·w_value1…·w_note·w_refresh·w_station)는 모두 있다.
-    처음 크기 4×3 (8줄이 13sp 로 들어가는 높이). 길게 눌러 크기를 바꾸면 줄이 그 높이를 나눠 쓴다."""
+def feed_rows(size):
+    """버스 위젯 한 크기의 줄 수: 세로 1칸은 한 줄(가로 한 줄 모양), 세로 3칸 이상이면 FEED_ROWS(가로 2칸이면 덜), 그 밖은 size_rows."""
+    w_, h_ = size
+    if h_ == 1:
+        return 1
+    if h_ >= 3 and w_ >= 3:
+        return FEED_ROWS
+    return size_rows(size, FEED_ROWS)
+
+
+def write_feed_widget(w, sizes):
+    """--feed-widget 위젯 모양들 (WidgetProviderFeed[2|3|4] 가 그림). 크기마다 모양 urlapp_widget_feed[2|3|4]·정보 xml 을 만들고,
+    widget_rows.xml 에 넣을 줄 수(_rows)·가로 한 줄 표시(_oneline)를 돌려준다.
+      보통(가로 3칸 이상): [아이콘 제목 … 정류장⇄ ⟳] / 줄 / 아래 줄
+      좁은 것(가로 2칸): [제목 … ⟳] / 줄 / [아래 줄 … 정류장⇄]  (글자를 줄이고 아이콘을 뺀다)
+      가로 한 줄(세로 1칸): [아이콘] [제목 / 첫 줄(없으면 안내)] [정류장⇄] [⟳]
+    그리는 코드가 만지는 id(w_root·w_bg·w_title·w_note·w_refresh·w_station·그 모양의 줄 w_row/label/value 1…)는 모든 모양에 있다.
+    위젯 전체를 누르면 다음 정류장(앱은 열지 않음, 1.51)."""
     w("drawable/urlapp_widget_chip.xml", """<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <stroke android:width="1dp" android:color="@color/widget_note" />
@@ -2274,12 +2289,48 @@ def write_feed_widget(w, rows):
     <string name="widget_feed_station">Switch stop</string>
 </resources>
 """)
-    rows_xml = "".join(f"""
+
+    def chip(compact):
+        return f"""
+        <TextView
+            android:id="@+id/w_station"
+            android:layout_width="wrap_content"
+            android:layout_height="{22 if compact else 26}dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/urlapp_widget_chip"
+            android:contentDescription="@string/widget_feed_station"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="{7 if compact else 9}dp"
+            android:paddingEnd="{7 if compact else 9}dp"
+            android:textColor="@color/widget_label"
+            android:textSize="{10 if compact else 11}sp"
+            android:visibility="gone" />"""
+
+    def refresh(px):
+        return f"""
+        <ImageView
+            android:id="@+id/w_refresh"
+            android:layout_width="{px}dp"
+            android:layout_height="{px}dp"
+            android:padding="{6 if px < 36 else 7}dp"
+            android:contentDescription="@string/widget_refresh"
+            android:src="@drawable/urlapp_widget_refresh" />"""
+
+    icon = """
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:importantForAccessibility="no"
+            android:src="@mipmap/ic_launcher" />"""
+
+    def row(i, label_sp, value_sp, weight=True):
+        return f"""
     <LinearLayout
         android:id="@+id/w_row{i}"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="{'0dp' if weight else 'wrap_content'}"{'''
+        android:layout_weight="1"''' if weight else ''}
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
@@ -2291,7 +2342,7 @@ def write_feed_widget(w, rows):
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/widget_label"
-            android:textSize="13sp" />
+            android:textSize="{label_sp}sp" />
         <TextView
             android:id="@+id/w_value{i}"
             android:layout_width="wrap_content"
@@ -2299,10 +2350,37 @@ def write_feed_widget(w, rows):
             android:layout_marginStart="6dp"
             android:maxLines="1"
             android:textColor="@color/widget_value"
-            android:textSize="14sp"
+            android:textSize="{value_sp}sp"
             android:textStyle="bold" />
-    </LinearLayout>""" for i in range(1, rows + 1))
-    w("layout/urlapp_widget_feed.xml", f"""<?xml version="1.0" encoding="utf-8"?>
+    </LinearLayout>"""
+
+    note = """
+    <TextView
+        android:id="@+id/w_note"
+        android:layout_width="{width}"
+        android:layout_height="wrap_content"{weight}
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="@string/widget_hint"
+        android:textColor="@color/widget_note"
+        android:textSize="10sp" />"""
+
+    def title(sp, margin):
+        return f"""
+        <TextView
+            android:id="@+id/w_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="{margin}dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/widget_feed_name"
+            android:textColor="@color/widget_title"
+            android:textSize="{sp}sp"
+            android:textStyle="bold" />"""
+
+    frame_top = """<?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"
     android:layout_width="match_parent"
@@ -2313,89 +2391,105 @@ def write_feed_widget(w, rows):
     android:layout_height="match_parent"
     android:importantForAccessibility="no"
     android:scaleType="fitXY"
-    android:src="@drawable/urlapp_widget_bg" />
+    android:src="@drawable/urlapp_widget_bg" />"""
+
+    counts = ""
+    for idx, size in enumerate(sizes[:4]):
+        suffix = "" if idx == 0 else str(idx + 1)
+        name, info = f"urlapp_widget_feed{suffix}", f"urlapp_widget_feed{suffix}_info"
+        n = feed_rows(size)
+        cw, ch = size
+        compact = cw <= 2
+        if ch == 1:
+            body = f"""{frame_top}
 <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:paddingStart="16dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="10dp">
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="{12 if compact else 14}dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="4dp">{'' if compact else icon}
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="{0 if compact else 10}dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">{title(12, 0)}
+        </LinearLayout>{row(1, 12, 14, weight=False)}{note.format(width="match_parent", weight="")}
+    </LinearLayout>{chip(True)}{refresh(32)}
+</LinearLayout>
+</FrameLayout>
+"""
+            counts += f'    <integer name="{name}_oneline">1</integer>\n'
+        else:
+            label_sp, value_sp = (12, 13) if compact else (13, 14)
+            rows_xml = "".join(row(i, label_sp, value_sp) for i in range(1, n + 1))
+            if compact:
+                head = f"""
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">{title(13, 0)}{refresh(32)}
+    </LinearLayout>"""
+                foot = f"""
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">{note.format(width="0dp", weight='''
+        android:layout_weight="1"''')}{chip(True)}
+    </LinearLayout>"""
+            else:
+                head = f"""
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="2dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:importantForAccessibility="no"
-            android:src="@mipmap/ic_launcher" />
-        <TextView
-            android:id="@+id/w_title"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="@string/widget_feed_name"
-            android:textColor="@color/widget_title"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-        <TextView
-            android:id="@+id/w_station"
-            android:layout_width="wrap_content"
-            android:layout_height="26dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/urlapp_widget_chip"
-            android:contentDescription="@string/widget_feed_station"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingStart="9dp"
-            android:paddingEnd="9dp"
-            android:textColor="@color/widget_label"
-            android:textSize="11sp"
-            android:visibility="gone" />
-        <ImageView
-            android:id="@+id/w_refresh"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:padding="7dp"
-            android:contentDescription="@string/widget_refresh"
-            android:src="@drawable/urlapp_widget_refresh" />
-    </LinearLayout>{rows_xml}
-    <TextView
-        android:id="@+id/w_note"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="@string/widget_hint"
-        android:textColor="@color/widget_note"
-        android:textSize="10sp" />
+        android:orientation="horizontal">{icon}{title(14, 8)}{chip(False)}{refresh(36)}
+    </LinearLayout>"""
+                foot = note.format(width="match_parent", weight="")
+            body = f"""{frame_top}
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingStart="{12 if compact else 16}dp"
+    android:paddingTop="{8 if compact else 10}dp"
+    android:paddingEnd="{6 if compact else 10}dp"
+    android:paddingBottom="{8 if compact else 10}dp">{head}{rows_xml}{foot}
 </LinearLayout>
 </FrameLayout>
-""")
-    w("xml/urlapp_widget_feed_info.xml", """<?xml version="1.0" encoding="utf-8"?>
+"""
+        w(f"layout/{name}.xml", body)
+        counts += f'    <integer name="{name}_rows">{n}</integer>\n'
+        min_w = {1: 40, 2: 130, 3: 210, 4: 300, 5: 380}[cw]
+        min_h = {1: 50, 2: 125, 3: 270, 4: 400}[ch]
+        w(f"xml/{info}.xml", f"""<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_desc"
-    android:initialLayout="@layout/urlapp_widget_feed"
-    android:minWidth="300dp"
-    android:minHeight="270dp"
-    android:minResizeWidth="110dp"
-    android:minResizeHeight="125dp"
-    android:previewLayout="@layout/urlapp_widget_feed"
+    android:initialLayout="@layout/{name}"
+    android:minWidth="{min_w}dp"
+    android:minHeight="{min_h}dp"
+    android:minResizeWidth="{min(110, min_w)}dp"
+    android:minResizeHeight="{min(90 if ch > 1 else 40, min_h)}dp"
+    android:previewLayout="@layout/{name}"
     android:resizeMode="horizontal|vertical"
-    android:targetCellWidth="4"
-    android:targetCellHeight="3"
+    android:targetCellWidth="{cw}"
+    android:targetCellHeight="{ch}"
     android:configure="app.jarvis.urlapp.WidgetSettingsActivity"
     android:widgetFeatures="reconfigurable|configuration_optional"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />
 """)
+    return counts
 
 
 PARAM_RE = re.compile(r"__PARAM_([A-Z0-9_]+)__")
@@ -2841,12 +2935,12 @@ def save_registry(home, reg):
 
 EXPLICIT_KEYS = ("name", "icon", "icon_color", "accent", "widget", "widget_param", "cards", "cards_via", "color", "bg", "orientation", "external", "allow_host", "desktop",
                  "fullscreen", "keep_awake", "dark", "id", "update_url", "live", "widget_style", "mic", "widget_sizes", "notify",
-                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location", "feed_widget")
+                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location", "feed_widget", "feed_sizes")
 DEFAULTS = {"orientation": "auto", "external": "browser", "allow_host": [], "desktop": False,
             "fullscreen": False, "keep_awake": False, "dark": "auto", "live": False, "widget_style": "auto", "mic": False, "notify": False,
             "update_encrypt": False, "hotword": False, "hotword_phrase": [], "voice_icon": False, "voice_icon_name": None, "watch": False,
             "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False, "call_mode": False,
-            "location": False, "feed_widget": None}
+            "location": False, "feed_widget": None, "feed_sizes": None}
 
 
 def cmd_build(args):
@@ -2936,6 +3030,7 @@ def cmd_build(args):
         feed = parse_feed_widget(opt["feed_widget"])  # 사이트 JSON 위젯 (앱이 직접 읽음, 예: '자비스 버스')
         if feed and not widget_js:
             raise Fail("--feed-widget 은 --widget 과 같이 씁니다 (위젯 모양·색을 같이 쓴다).")
+        feed_sizes = parse_widget_sizes(opt["feed_sizes"]) if feed else []  # 버스 위젯 크기들 (없으면 FEED_SIZES_DEFAULT)
         call_mode = bool(opt["call_mode"])  # 이어폰 통화 모드 (앱이 직접 이어폰 마이크로 녹음 → /api/stt → urlappAsk, 화면 꺼져도)
         if call_mode and not bt_mic:
             raise Fail("--call-mode 는 --bt-mic(그리고 --mic) 와 같이 씁니다 (통화 모드는 이어폰을 통화용으로 잡아 그 마이크로 녹음한다).")
@@ -3058,7 +3153,7 @@ def cmd_build(args):
                 dark_bg = bg if is_dark(bg) else "#0F172A"
             write_widget_resources(res, widget_accent, widget_n, widget_label, widget_alt_label,
                                    widget_rows(widget_text, alt=True), dark_bg, widget_sizes, bool(opt["mic"]),
-                                   alt_scroll, alt_sizes, feed_label=feed[0] if feed else None)
+                                   alt_scroll, alt_sizes, feed_label=feed[0] if feed else None, feed_sizes=feed_sizes)
 
         # 설정과 매니페스트
         version_code = int(prev.get("version_code", 0)) + 1
@@ -3123,7 +3218,8 @@ def cmd_build(args):
                                                                   widget_alt_extra=max(0, len(alt_sizes) - 1),
                                                                   widget_alt_scroll=alt_scroll, alarms=bool(opt["alarms"]),
                                                                   car=bool(car_bt), bt_mic=bt_mic, call_mode=call_mode,
-                                                                  location=bool(opt["location"]), feed=bool(widget_js and feed)),
+                                                                  location=bool(opt["location"]),
+                                                                  feed=len(feed_sizes or FEED_SIZES_DEFAULT) if widget_js and feed else 0),
                                                      encoding="utf-8")
 
         say("APK 만드는 중")
@@ -3224,8 +3320,9 @@ def cmd_build(args):
             kinds += ", 마이크 단추(음성 대화)"
         say(f"  홈 화면 위젯: 있음{kinds} (설치 후 홈 화면을 길게 눌러 '위젯'에서 이 앱을 고른다. 앱을 열 때마다 새로 읽는다)")
         if feed:
-            say(f"  '{feed[0]}' 위젯: 있음 (앱이 로그인 쿠키로 {feed[1]} 를 직접 읽음 — ⟳ 바로 새로고침, 정류장 단추(2곳 이상일 때), "
-                "화면이 켜져 있을 때 1분마다, 누르면 앱이 응답의 open 경로를 연다)")
+            say(f"  '{feed[0]}' 위젯: 있음, 크기별: " + ", ".join(f"{a}×{b}" for a, b in (feed_sizes or FEED_SIZES_DEFAULT))
+                + f" (앱이 로그인 쿠키로 {feed[1]} 를 직접 읽음 — ⟳ 바로 새로고침, 위젯을 누르면 다음 정류장(2곳 이상일 때, "
+                "전체→1번→2번, 아니면 새로고침 — 앱은 열지 않음), 화면이 켜져 있을 때 1분마다)")
     if opt["notify"]:
         say("  앱 알림: 있음 (사이트의 /urlapp-notify.json 을 15분마다, 웹 알림 → 폰 알림. 안드로이드 13+ 은 처음 열 때 권한을 묻는다)")
     if car_bt:
@@ -4168,37 +4265,67 @@ def cmd_selftest(args):
             check("위치가 없는 앱엔 위치 권한·위치 도우미 없음 (통화 서비스는 마이크만)",
                   not any("LOCATION" in x for x in perms_c) and cfgc.get("location") is False
                   and "assets/urlapp-location.js" not in zipfile.ZipFile(recc["apk"]).namelist(), perms_c)
-            # --feed-widget (1.50 '자비스 버스'): 앱이 직접 읽는 JSON 위젯 — ⟳·정류장 단추, 누르면 open 경로를 앱 화면으로
+            # --feed-widget (1.50 '자비스 버스'): 앱이 직접 읽는 JSON 위젯 — ⟳·정류장 단추.
+            # 1.51: 크기별 위젯 4종(기본 4×3·4×2·2×2·4×1, --feed-sizes), 위젯을 누르면 다음 정류장(앱을 열지 않음)
             build(base + "/feed", "--no-fetch", "--widget", str(wjs), "--feed-widget", "자비스 버스=/urlapp-bus.json")
             recf = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/feed"))
             mff = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recf["apk"]], tmp_home, "xmltree")
             resf = run([tp["aapt2"], "dump", "resources", recf["apk"]], tmp_home, "dump resources")
-            layf = run([tp["aapt2"], "dump", "xmltree", "--file", "res/layout/urlapp_widget_feed.xml", recf["apk"]], tmp_home, "xmltree")
             with zipfile.ZipFile(recf["apk"]) as z:
                 cfgf = json.loads(z.read("assets/urlapp.json"))
                 dexf = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
             idhexf = dict((n, h) for h, n in re.findall(r"resource (0x[0-9a-f]+) id/(w_[a-z0-9_]+)", resf))
-            missf = [n for n in ["w_root", "w_bg", "w_title", "w_note", "w_refresh", "w_station"]
-                     + [f"w_{k}{i}" for k in ("row", "label", "value") for i in range(1, FEED_ROWS + 1)]
-                     if n not in idhexf or f"=@{idhexf[n]}" not in layf]
-            # receiver 부터 다음 구성 요소 앞까지 (block 은 안쪽 meta-data 에서 끊으므로 provider 정보까지 보려고 따로)
-            _i = mff.find('"app.jarvis.urlapp.WidgetProviderFeed"')
-            _k = re.search(r"\n\s+E: (?:receiver|service|activity|provider|activity-alias)\b", mff[_i:]) if _i >= 0 else None
-            rx_f = "" if _i < 0 else mff[mff.rfind("E: ", 0, _i):_i + (_k.start() if _k else len(mff))]
+
+            def rx_of(cls):  # receiver 부터 다음 구성 요소 앞까지 (block 은 안쪽 meta-data 에서 끊으므로 provider 정보까지 보려고 따로)
+                _i = mff.find(f'"app.jarvis.urlapp.{cls}"')
+                _k = re.search(r"\n\s+E: (?:receiver|service|activity|provider|activity-alias)\b", mff[_i:]) if _i >= 0 else None
+                return "" if _i < 0 else mff[mff.rfind("E: ", 0, _i):_i + (_k.start() if _k else len(mff))]
+            missf, badrx = {}, []
+            for sfx, n_rows, (cw_, ch_) in (("", 8, (4, 3)), ("2", 4, (4, 2)), ("3", 3, (2, 2)), ("4", 1, (4, 1))):
+                lay = run([tp["aapt2"], "dump", "xmltree", "--file", f"res/layout/urlapp_widget_feed{sfx}.xml", recf["apk"]],
+                          tmp_home, "xmltree")
+                info = run([tp["aapt2"], "dump", "xmltree", "--file", f"res/xml/urlapp_widget_feed{sfx}_info.xml", recf["apk"]],
+                           tmp_home, "xmltree")
+                miss = [n for n in ["w_root", "w_bg", "w_title", "w_note", "w_refresh", "w_station"]
+                        + [f"w_{k}{i}" for k in ("row", "label", "value") for i in range(1, n_rows + 1)]
+                        if n not in idhexf or f"=@{idhexf[n]}" not in lay]
+                if f"w_row{n_rows + 1}" in idhexf and f"=@{idhexf[f'w_row{n_rows + 1}']}" in lay:
+                    miss.append(f"w_row{n_rows + 1} 더 있음")
+                if not re.search(rf"integer/urlapp_widget_feed{sfx}_rows\n\s+\(\) {n_rows}\b", resf):
+                    miss.append("rows")
+                if (ch_ == 1) != bool(re.search(rf"integer/urlapp_widget_feed{sfx}_oneline\n\s+\(\) 1", resf)):
+                    miss.append("oneline")
+                if not (re.search(rf"targetCellWidth\(0x[0-9a-f]+\)=(?:\(type 0x1[01]\))?(?:0x0*)?{cw_}\b", info)
+                        and re.search(rf"targetCellHeight\(0x[0-9a-f]+\)=(?:\(type 0x1[01]\))?(?:0x0*)?{ch_}\b", info)):
+                    miss.append(f"크기 {cw_}x{ch_}")
+                if miss:
+                    missf[sfx or "1"] = miss
+                rx = rx_of("WidgetProviderFeed" + sfx)
+                if not ("android.appwidget.provider" in rx and f"urlapp_widget_feed{sfx}_info" in resf
+                        and re.search(r"exported\(0x[0-9a-f]+\)=(false|\(type 0x12\)0x0\b)", rx)):
+                    badrx.append(sfx or "1")
             perms_f = re.findall(r'android:name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mff)
-            check("버스 위젯(--feed-widget): 세 번째 위젯 receiver(내보내지 않음)·모양(⟳·정류장 단추·8줄 id 모두)·4×3·이름·"
-                  "설정 feed_widget·FeedWidget/WidgetProviderFeed·새 권한 없음",
-                  "android.appwidget.provider" in rx_f and "urlapp_widget_feed_info" in resf and not missf
-                  and re.search(r"exported\(0x[0-9a-f]+\)=(false|\(type 0x12\)0x0\b)", rx_f) is not None
-                  and re.search(r"integer/urlapp_widget_feed_rows\n\s+\(\) 8", resf) is not None
+            check("버스 위젯(--feed-widget): 크기별 4종(4×3 8줄·4×2 4줄·2×2 3줄·4×1 한 줄) receiver(내보내지 않음)·모양(⟳·정류장 단추·"
+                  "그 크기의 줄 id 모두)·이름·설정 feed_widget·FeedWidget/WidgetProviderFeed2~4·새 권한 없음",
+                  not missf and not badrx and "WidgetProviderFeed5" not in mff
                   and re.search(r"string/widget_feed_name\n\s+\(\) \"?자비스 버스", resf) is not None
                   and cfgf.get("feed_widget") == {"label": "자비스 버스", "path": "/urlapp-bus.json", "rows": 8, "refresh_min": 1}
                   and b"Lapp/jarvis/urlapp/WidgetProviderFeed;" in dexf and b"Lapp/jarvis/urlapp/FeedWidget;" in dexf
+                  and all(f"Lapp/jarvis/urlapp/WidgetProviderFeed{i};".encode() in dexf for i in (2, 3, 4))
                   and b"app.jarvis.urlapp.action.FEED_REFRESH" in dexf and b"app.jarvis.urlapp.action.FEED_STATION" in dexf
-                  and b"station=" in dexf and "app.jarvis.urlapp.WidgetProvider" in mff
+                  and b"station=" in dexf and b"failed_sel" in dexf and "app.jarvis.urlapp.WidgetProvider" in mff
                   and not any(x in perms_f for x in ("android.permission.ACCESS_FINE_LOCATION", "android.permission.SYSTEM_ALERT_WINDOW",
                                                      "android.permission.BIND_ACCESSIBILITY_SERVICE")),
-                  (missf, rx_f[:300], cfgf.get("feed_widget")))
+                  (missf, badrx, cfgf.get("feed_widget")))
+            build(base + "/feed", "--no-fetch", "--feed-sizes", "3x2")
+            recf2 = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/feed"))
+            mff2 = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recf2["apk"]], tmp_home, "xmltree")
+            resf2 = run([tp["aapt2"], "dump", "resources", recf2["apk"]], tmp_home, "dump resources")
+            check("--feed-sizes 3x2: 버스 위젯 한 종류(3×2, 4줄)만 — 다른 크기 receiver·모양 없음 (옵션 기억)",
+                  "app.jarvis.urlapp.WidgetProviderFeed" in mff2 and "WidgetProviderFeed2" not in mff2
+                  and "layout/urlapp_widget_feed2" not in resf2
+                  and re.search(r"integer/urlapp_widget_feed_rows\n\s+\(\) 4\b", resf2) is not None,
+                  (re.findall(r"WidgetProviderFeed\d?", mff2)))
             check("버스 위젯이 없는 앱엔 그 위젯 없음 (통화·위치 앱)", "WidgetProviderFeed" not in mfl and "feed_widget" not in cfgl, "")
             check("--feed-widget: --widget 없이·모양이 틀리면 거부, none 이면 끔",
                   raises(lambda: build(base + "/feed2", "--no-fetch", "--feed-widget", "버스=/urlapp-bus.json"))
@@ -4424,6 +4551,8 @@ def build_parser():
                         "JSON {title, rows:[{label, value, tone}], note, open, stations} 를 읽어 그린다. ⟳ 를 누르면 바로 다시 읽고, "
                         "stations 가 2곳 이상이면 정류장 단추(전체→1번→2번, ?station=), 누르면 앱이 open 경로를 연다. "
                         "--widget 과 같이 쓴다. 끄려면 --feed-widget none")
+    b.add_argument("--feed-sizes", dest="feed_sizes",
+                   help="--feed-widget 위젯의 크기들 (예: 4x3,4x2,2x2,4x1 — 기본값). 크기마다 위젯 목록에 따로 보인다 (1~4개)")
     b.add_argument("--alarms", action=argparse.BooleanOptionalAction, default=None,
                    help="사이트의 알람(/urlapp-alarms.json: {alarms:[{id, label, fire_ms}]})을 폰의 정각 알람으로 — 앱이 꺼져 있거나 "
                         "화면이 꺼져 있어도 시계 앱처럼 강한 반복 진동 + 알림(끄기 / 5분 뒤). 끄기·미루기는 POST /api/alarms 로 사이트에도 알린다")

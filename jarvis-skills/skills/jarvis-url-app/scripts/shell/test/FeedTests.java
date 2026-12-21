@@ -90,6 +90,17 @@ public class FeedTests {
         check("정류장이 없으면 늘 전체", FeedWidget.nextStation(Collections.emptyList(), "x").isEmpty()
                 && FeedWidget.nextStation(null, null).isEmpty(), "");
 
+        System.out.println("위젯 누르기 (1.51: 다음 정류장 — 앱을 열지 않음)·정류장 이름·정류장별 저장");
+        check("정류장 2곳 이상이면 누르면 다음 정류장", FeedWidget.tapCycles(2) && FeedWidget.tapCycles(3), "");
+        check("1곳 이하면 누르면 새로고침", !FeedWidget.tapCycles(1) && !FeedWidget.tapCycles(0), "");
+        List<FeedWidget.Station> st = p.stations;
+        check("단추 글자: 전체 / 고른 정류장 이름 / 모르는 값은 전체",
+                FeedWidget.stationLabel(st, "", true).equals("전체") && FeedWidget.stationLabel(st, "221000999", true).equals(st.get(1).name)
+                        && FeedWidget.stationLabel(st, "없는값", true).equals("전체") && FeedWidget.stationLabel(null, "x", false).equals("All"),
+                FeedWidget.stationLabel(st, "221000999", true));
+        check("정류장별 저장 이름: 전체는 그대로, 정류장은 '이름:정류장'", FeedWidget.key("data", "").equals("data")
+                && FeedWidget.key("at", "221000240").equals("at:221000240") && FeedWidget.key("data", null).equals("data"), "");
+
         System.out.println("읽을 주소");
         String o = "https://example.test";
         check("전체: 경로 그대로", "https://example.test/urlapp-bus.json".equals(FeedWidget.url(o, "/urlapp-bus.json", "")), "");

@@ -2,8 +2,11 @@ package app.jarvis.urlapp;
 
 // 사이트 JSON 위젯 (--feed-widget, 자비스 1.50 '자비스 버스'). 앱이 직접 읽는다 (FeedWidget) — 위젯 스크립트와 따로.
 //  - 제목 줄 오른쪽 ⟳: 누르면 바로 다시 읽음 (서버 0.5초, 숨은 웹 화면 없이)
-//  - 정류장 단추(정류장이 2곳 이상일 때만): 전체 → 1번 → 2번 → … → 전체 (?station=)
-//  - 본문을 누르면 앱이 응답의 open 경로(예: /urlapp-card/bus)를 최상위 화면으로 연다 (iframe 아님)
+//  - 위젯을 누르면 (1.51, 찰스님 "누르면 다른 버스 정거장으로 넘어가게 — 자비스가 열리는 게 아니라"):
+//    정류장이 2곳 이상이면 다음 정류장(전체 → 1번 → 2번 → … → 전체, ?station=), 아니면 새로고침. 앱은 열지 않는다.
+//    정류장 단추(지금 보는 정류장 이름)도 같은 동작. 바꾸자마자 그 정류장의 지난 값을 보이고 곧 새 값으로 바꾼다.
+//  - 크기별 위젯 (1.51, --feed-sizes, 기본 4×3·4×2·2×2·4×1): WidgetProviderFeed(첫 크기)·Feed2·Feed3·Feed4.
+//    모양 urlapp_widget_feed[2|3|4], 줄 수 <모양>_rows, 가로 한 줄 모양 <모양>_oneline (줄이 있으면 아래 줄을 숨김).
 //  - 화면이 켜져 있고 위젯이 놓여 있을 때만 refresh_min 분마다 (깨우지 않는 알람). 꺼져 있으면 건너뜀.
 // tone: pos = 강조색(곧 도착), neg = 흐린 색(미등록·도착 없음), 그 밖 = 보통.
 
@@ -33,11 +36,20 @@ public class WidgetProviderFeed extends AppWidgetProvider {
     static final long BUSY_SHOW_MS = 25_000;   // '새로고침 중…'을 보이는 최대 시간
     static final long STALE_MS = 30_000;       // 놓거나 다시 그릴 때 이보다 오래된 값이면 새로 읽는다
 
+    /** 크기 종류: "" 첫 크기, "2"·"3"·"4" 다른 크기 (모양 이름 urlapp_widget_feed + 종류). */
+    String kind() {
+        return "";
+    }
+
+    private static final Class<?>[] KINDS = {WidgetProviderFeed.class, WidgetProviderFeed2.class,
+            WidgetProviderFeed3.class, WidgetProviderFeed4.class};
+    private static final String[] KIND_NAMES = {"", "2", "3", "4"};
+
     @Override
     public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) {
-        mgr.updateAppWidget(ids, build(ctx));
+        mgr.updateAppWidget(ids, build(ctx, kind()));
         scheduleAuto(ctx);
-        if (System.currentTimeMillis() - FeedWidget.prefs(ctx).getLong("at", 0) > STALE_MS) runNow(ctx);
+        if (System.currentTimeMillis() - FeedWidget.lastAt(ctx) > STALE_MS) runNow(ctx);
     }
 
     @Override
@@ -47,7 +59,7 @@ public class WidgetProviderFeed extends AppWidgetProvider {
 
     @Override
     public void onDisabled(Context ctx) {
-        cancelAuto(ctx);
+        if (!placed(ctx)) cancelAuto(ctx); // 모든 크기를 홈 화면에서 치웠을 때만
     }
 
     @Override
@@ -58,8 +70,10 @@ public class WidgetProviderFeed extends AppWidgetProvider {
             return;
         }
         if (ACTION_STATION.equals(a)) {
-            FeedWidget.cycleStation(ctx);
-            redraw(ctx); // 단추 글자는 바로 바뀌고 줄은 곧 새로 읽은 값으로
+            if (FeedWidget.tapCycles(FeedWidget.stations(ctx).size())) {
+                FeedWidget.cycleStation(ctx);
+                redraw(ctx); // 정류장 이름과 그 정류장의 지난 값은 바로, 새 값은 곧
+            }
             runNow(ctx);
             return;
         }
@@ -109,30 +123,47 @@ public class WidgetProviderFeed extends AppWidgetProvider {
         if (am != null) am.cancel(autoIntent(ctx));
     }
 
+    /** 어느 크기든 홈 화면에 놓여 있는지. */
     static boolean placed(Context ctx) {
-        try {
-            AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
-            int[] ids = mgr == null ? null : mgr.getAppWidgetIds(new ComponentName(ctx, WidgetProviderFeed.class));
-            return ids != null && ids.length > 0;
-        } catch (RuntimeException e) {
-            return false; // 매니페스트에 없는 앱
+        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+        if (mgr == null) return false;
+        for (Class<?> c : KINDS) {
+            try {
+                int[] ids = mgr.getAppWidgetIds(new ComponentName(ctx, c));
+                if (ids != null && ids.length > 0) return true;
+            } catch (RuntimeException ignored) {
+                // 매니페스트에 없는 크기
+            }
         }
+        return false;
     }
 
-    /** 놓인 버스 위젯을 모두 다시 그린다 (읽은 뒤·투명도를 바꾼 뒤). */
+    /** 놓인 버스 위젯을 크기마다 모두 다시 그린다 (읽은 뒤·정류장을 바꾼 뒤·투명도를 바꾼 뒤). */
     static void redraw(Context ctx) {
-        try {
-            AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
-            if (mgr == null) return;
-            int[] ids = mgr.getAppWidgetIds(new ComponentName(ctx, WidgetProviderFeed.class));
-            if (ids != null && ids.length > 0) mgr.updateAppWidget(ids, build(ctx));
-        } catch (RuntimeException ignored) {
-            // 매니페스트에 없는 앱
+        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+        if (mgr == null) return;
+        for (int i = 0; i < KINDS.length; i++) {
+            try {
+                int[] ids = mgr.getAppWidgetIds(new ComponentName(ctx, KINDS[i]));
+                if (ids != null && ids.length > 0) mgr.updateAppWidget(ids, build(ctx, KIND_NAMES[i]));
+            } catch (RuntimeException ignored) {
+                // 매니페스트에 없는 크기 (또는 이 앱에 버스 위젯이 없음)
+            }
         }
     }
 
     private static int id(Resources res, String pkg, String name) {
         return res.getIdentifier(name, "id", pkg);
+    }
+
+    private static int integer(Resources res, String pkg, String name, int fallback) {
+        int r = res.getIdentifier(name, "integer", pkg);
+        if (r == 0) return fallback;
+        try {
+            return res.getInteger(r);
+        } catch (Resources.NotFoundException e) {
+            return fallback;
+        }
     }
 
     private static int color(Resources res, String pkg, String name, int fallback) {
@@ -145,10 +176,21 @@ public class WidgetProviderFeed extends AppWidgetProvider {
         }
     }
 
-    static RemoteViews build(Context ctx) {
+    private static PendingIntent broadcast(Context ctx, int code, String action) {
+        return PendingIntent.getBroadcast(ctx, code, new Intent(ctx, WidgetProviderFeed.class).setAction(action),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static RemoteViews build(Context ctx, String kind) {
         Resources res = ctx.getResources();
         String pkg = ctx.getPackageName();
-        RemoteViews v = new RemoteViews(pkg, res.getIdentifier("urlapp_widget_feed", "layout", pkg));
+        String name = "urlapp_widget_feed" + (kind == null ? "" : kind);
+        int layout = res.getIdentifier(name, "layout", pkg);
+        if (layout == 0) {
+            name = "urlapp_widget_feed";
+            layout = res.getIdentifier(name, "layout", pkg);
+        }
+        RemoteViews v = new RemoteViews(pkg, layout);
         int bg = id(res, pkg, "w_bg");
         if (bg != 0) v.setInt(bg, "setImageAlpha", WidgetProvider.bgAlpha(WidgetProvider.transparency(ctx)));
         boolean ko = "ko".equals(Locale.getDefault().getLanguage());
@@ -160,17 +202,13 @@ public class WidgetProviderFeed extends AppWidgetProvider {
         if (title.isEmpty()) title = cfg != null ? cfg.optString("label", "") : "";
         v.setTextViewText(id(res, pkg, "w_title"), title);
 
-        int rowsInLayout = 0;
-        int rr = res.getIdentifier("urlapp_widget_feed_rows", "integer", pkg);
-        try {
-            rowsInLayout = rr != 0 ? res.getInteger(rr) : 0;
-        } catch (Resources.NotFoundException ignored) {
-            rowsInLayout = 0;
-        }
+        // 그 모양에 있는 줄 수까지만 (줄 id 는 모양들이 같이 쓰므로, 모양에 없는 줄을 건드리면 위젯이 깨진다)
+        int rowsInLayout = integer(res, pkg, name + "_rows", 0);
         int accent = color(res, pkg, "widget_accent", 0xFF4F46E5);
         int dim = color(res, pkg, "widget_note", 0xFF94A3B8);
         int normal = color(res, pkg, "widget_value", 0xFF0F172A);
         int label = color(res, pkg, "widget_label", 0xFF64748B);
+        int shown = 0;
         for (int i = 0; i < Math.min(rowsInLayout, FeedWidget.MAX_ROWS); i++) {
             int row = id(res, pkg, "w_row" + (i + 1));
             if (row == 0) break;
@@ -180,6 +218,7 @@ public class WidgetProviderFeed extends AppWidgetProvider {
                 continue;
             }
             v.setViewVisibility(row, View.VISIBLE);
+            shown++;
             int lab = id(res, pkg, "w_label" + (i + 1)), val = id(res, pkg, "w_value" + (i + 1));
             v.setTextViewText(lab, r[0]);
             v.setTextViewText(val, r[1]);
@@ -189,43 +228,34 @@ public class WidgetProviderFeed extends AppWidgetProvider {
 
         long busyAt = p.getLong("busy_at", 0);
         boolean busy = busyAt > 0 && System.currentTimeMillis() - busyAt < BUSY_SHOW_MS;
-        v.setTextViewText(id(res, pkg, "w_note"), FeedWidget.noteLine(data, p.getLong("at", 0), p.getLong("failed_at", 0),
+        int note = id(res, pkg, "w_note");
+        v.setTextViewText(note, FeedWidget.noteLine(data, FeedWidget.lastAt(ctx), FeedWidget.failedAt(ctx),
                 p.getString("why", ""), busy, ko));
+        if (integer(res, pkg, name + "_oneline", 0) == 1) { // 가로 한 줄 모양: 줄이 있으면 그 줄, 없으면 안내 글
+            v.setViewVisibility(note, shown > 0 ? View.GONE : View.VISIBLE);
+        }
 
         // ⟳ 새로고침
         int refresh = id(res, pkg, "w_refresh");
         if (refresh != 0) {
             v.setViewVisibility(refresh, View.VISIBLE);
-            v.setOnClickPendingIntent(refresh, PendingIntent.getBroadcast(ctx, 22,
-                    new Intent(ctx, WidgetProviderFeed.class).setAction(ACTION_REFRESH),
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            v.setOnClickPendingIntent(refresh, broadcast(ctx, 22, ACTION_REFRESH));
         }
 
-        // 정류장 전환 (2곳 이상일 때만): 지금 보는 것 이름 — 전체 / 1번 이름 …
+        // 위젯 전체와 정류장 단추: 다음 정류장 (2곳 미만이면 새로고침) — 앱은 열지 않는다
+        PendingIntent tap = broadcast(ctx, 23, ACTION_STATION);
+        List<FeedWidget.Station> list = FeedWidget.stations(ctx);
         int stationBtn = id(res, pkg, "w_station");
         if (stationBtn != 0) {
-            List<FeedWidget.Station> list = FeedWidget.stations(ctx);
-            if (list.size() >= 2) {
-                String sel = FeedWidget.station(ctx);
-                String name = ko ? "전체" : "All";
-                for (FeedWidget.Station s : list) if (s.key.equals(sel)) name = s.name;
+            if (FeedWidget.tapCycles(list.size())) {
                 v.setViewVisibility(stationBtn, View.VISIBLE);
-                v.setTextViewText(stationBtn, name + " ⇄");
-                v.setOnClickPendingIntent(stationBtn, PendingIntent.getBroadcast(ctx, 23,
-                        new Intent(ctx, WidgetProviderFeed.class).setAction(ACTION_STATION),
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                v.setTextViewText(stationBtn, FeedWidget.stationLabel(list, FeedWidget.station(ctx), ko) + " ⇄");
+                v.setOnClickPendingIntent(stationBtn, tap);
             } else {
                 v.setViewVisibility(stationBtn, View.GONE);
             }
         }
-
-        // 본문을 누르면 앱이 그 경로를 연다 (응답의 open, 없으면 앱 첫 화면)
-        String open = data != null ? data.open : "";
-        Intent i = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (!open.isEmpty()) i.setAction(MainActivity.ACTION_OPEN).putExtra("path", open);
-        else i.setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        v.setOnClickPendingIntent(id(res, pkg, "w_root"), PendingIntent.getActivity(ctx, 24, i,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        v.setOnClickPendingIntent(id(res, pkg, "w_root"), tap);
         return v;
     }
 }
