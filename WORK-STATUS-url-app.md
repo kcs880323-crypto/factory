@@ -139,5 +139,16 @@
 - [x] selftest 132/132 (이번 컨테이너는 JARVIS_URL_APP_TOOLCHAIN=$SP/testhome/toolchain/bt36.1.0-android36r02 로 돌림), speech.test.js 49/0, widget.test.js 58/0
 - [x] SKILL.md 1.50 항목, jarvis-skills.zip 182 파일/60 폴더, 주소 검사 0, 커밋·push (이 커밋)
 - 연락 창구 답장 초안: scratchpad/bridge_150.md (세션이 바뀌면 사라짐 — SKILL.md 1.50 항목으로 다시 쓴다)
-- [ ] 찰스님께 키 문제 결정 받기 → 빌드·출시
-- [x] 연락 창구 답장 20261222-081811-app-6149 (reply-to 2e7a, ee7d·5c03·2af8 내용 포함). done 은 아직 안 함 (배포 뒤 ee7d·2e7a done, 5c03·2af8 은 찰스님 결정 뒤)
+- [x] 찰스님 결정 (2026-12-22): "새 키로 1.50 만들어줘, 키 파일도 보내줘"
+- [x] 빌드 — myjarvis-v50.apk (2151KB, 새 서명 SHA-256 앞 bf8d4ff32c3f879e) + 워치 myjarvis-watch-v50.apk. APK 와 키 백업
+      (jarvis-app-keys-backup.zip: signing/·update-keys/·apps.json·icons/·widgets/ — 자비스 주소 들어 있음)을 찰스님께 파일로 전달.
+  - 옵션은 1.49 빌드 요약(지난 기록)에서 되살림: --id app.jarvis.web.myjarvis --name 자비스 --color/--bg #011B20
+    --widget widgets/charles-jobs.js --widget-sizes 4x2,3x2,2x2,4x1 --mic --notify --car-bt default --bt-mic --call-mode --location
+    --alarms --update-url <app-releases json> --update-encrypt --watch --voice-icon --feed-widget "자비스 버스=/urlapp-bus.json".
+    아이콘은 원본이 없어 자비스 사이트의 static/charles-circle-512.png (바탕색이 #011B20 과 같아 같은 그림으로 추정).
+    live·widget-style·dark 는 기록이 없어 기본값. 버전 50 이 되도록 apps.json 에 version_code 49 를 미리 넣고 빌드.
+  - **app-releases 에는 1.50 을 올리지 않았다**: 설치된 1.49 는 옛 열쇠라 새 .bin 을 못 풀어 업데이트 실패만 뜬다. 1.50 은 직접 설치,
+    1.51 부터 새 열쇠로 app-releases 에 올리면 앱 안 업데이트가 다시 된다.
+- **다음 세션에서 키가 없으면**: 찰스님께 jarvis-app-keys-backup.zip 을 올려 달라고 해서 ~/.jarvis-url-app/ 에 푼다 (zip 안의 .jarvis-url-app/ 아래).
+  그러면 apps.json 에 옵션이 그대로 있어 `build "$U"` 만으로 같은 앱이 된다 (icons·widgets 경로는 /root/.jarvis-url-app 기준).
+- [x] 연락 창구 답장 20261222-081811-app-6149 (reply-to 2e7a, ee7d·5c03·2af8 내용 포함), 빌드 알림 20261222-083405-app-91b6 + 정정 57dd, ee7d done. 2e7a·5c03·2af8 은 코치·제어 결정 뒤 done
