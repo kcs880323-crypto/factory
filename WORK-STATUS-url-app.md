@@ -165,6 +165,8 @@
 
 진행 상황:
 - [x] 코드·JVM 시험
-- [ ] selftest (진행 중: JARVIS_URL_APP_HOME=$SP/sthome, 도구는 ~/.jarvis-url-app 것)
-- [ ] 빌드 1.51 → publish → 복호화 cmp → app-releases → 실서버 json 확인
-- [ ] zip·커밋·push, 연락 창구(위젯 누르기가 open 경로를 더는 열지 않음을 알림), 찰스님 보고
+- [x] selftest 133/133
+- [x] 빌드 1.51 (myjarvis-v51.apk 2156KB, 서명 SHA-256 bf8d4ff3… = 1.50 과 같은 새 키) → publish → 복호화 cmp SAME
+      → app-releases dfab451 → raw json version_code 51, bin sha256 9d97a72026d4e255 확인
+- [x] zip(185 files/60 dirs, 실주소 0)·커밋·push
+- [ ] 연락 창구(위젯 누르기가 open 경로를 더는 열지 않음을 알림), 찰스님 보고, 라이브코치 방향 답 기다림
