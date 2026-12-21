@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 49,
- "version_name": "1.49",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v49.bin",
- "sha256": "fbf6993549fb6c152ef28f8d94882bcb1d2a1b93f81241270d696468cc732334",
- "size": 2399380,
- "notes": "1.49: 현재 위치 한 번(길찾기·근처 질문), 카카오맵 링크 안내",
- "published_at": "2026-12-15 00:05",
+ "version_code": 51,
+ "version_name": "1.51",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v51.bin",
+ "sha256": "9d97a72026d4e255f7486e511dbfa18f58e8fce0d12b83bc26edd91ac6863273",
+ "size": 2207595,
+ "notes": "1.51: 버스 위젯 크기 4종, 누르면 다음 정류장",
+ "published_at": "2026-12-21 23:57",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "305a5b0455904f5531f49c95638fa49990ce1ebafcab3a7881e74a5435b7165e"
+ "apk_sha256": "c046117bb2f0ec18294ff3293da1924f2e0e1dc792cd0a661619af727bf681f1"
 }
