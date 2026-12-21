@@ -112,3 +112,32 @@
 - [x] 빌드·출시·확인 — myjarvis-v49.apk, 복호화 cmp SAME, bin sha256 앞 fbf6993549fb6c15, app-releases 531b020, 실서버 version_code=49·해시 일치. jarvis-skills.zip 179 파일/60 폴더, 주소 검사 0
 - [x] 연락 창구 답장 20261215-090807-app-5257 (reply-to 6982), 6982 done
 - [x] 찰스님 보고 — 1.49 끝 (다음 요청을 기다림)
+
+
+## 지금 하는 일: 1.50 (PC 요청 20261221-192032-server-ee7d 버스 위젯, 20261221-193745-server-2e7a 통합 요청서 — 찰스님이 요청서를 붙여 보냄 2026-12-21)
+범위 결정: **1.50 = 1순위 '자비스 버스' 위젯만.** 2순위(라이브 코치 버블·접근성)·3순위(모든 앱 말 제어·카톡)는 찰스님과 위험을 먼저 정하고 1.51 이후로 미룬다
+(옆에서 설치한 앱의 접근성 서비스는 안드로이드 13+ '제한된 설정'에 걸리고, 접근성 앱이 깔려 있으면 국내 은행·증권 앱이 원격 제어 앱으로 보고 막을 가능성이 높음 — 가계부 앱의 은행 차단 전례 20261123-232418-server-258c. Play 프로텍트 경고도 예상).
+
+설계 (코드 끝, 커밋 전):
+- 새 `shell/FeedWidget.java`(읽기·정류장 순환·주소·아래 줄, 순수 함수는 PC 자바 시험) + `shell/WidgetProviderFeed.java`(세 번째 위젯: ⟳·정류장 단추·누르면 open 경로)
+- 앱이 로그인 쿠키로 `GET /urlapp-bus.json[?station=<station_id>]` 를 직접 읽는다 (숨은 웹 화면 없음 → ⟳ 바로). 누르면 MainActivity ACTION_OPEN + path(같은 사이트만) → 최상위 웹 화면 (iframe 아님)
+- `url_app.py --feed-widget "자비스 버스=/urlapp-bus.json"` (--widget 필요, 기억됨, none 으로 끔): 매니페스트 receiver, 모양 urlapp_widget_feed(8줄·4×3), cfg feed_widget, 요약 줄, selftest +3
+- WidgetProvider.setTransparency → 버스 위젯도 다시 그림
+- 덤: 워치 라이브러리 listenablefuture-1.0.jar 가 dl.google.com 에서 404 → 같은 해시 파일을 Maven Central 에서 받게 바꿈
+- 시험: FeedTests 31/0 (새), CallTests 282/0, VoiceTests 53/0, BtMicTests 25/0
+
+⚠ **막힌 것 (찰스님 결정 필요)**: 이 클라우드 컨테이너가 새로 만들어지면서 `~/.jarvis-url-app` 가 사라졌다 — 서명 키(signing/), 업데이트 키
+(update-keys/app.jarvis.web.myjarvis.key), apps.json, 자비스 주소 파일(jurl) 모두 없음. 그래서
+- 새 키로 만든 1.50 은 설치된 1.49 위에 업데이트로 깔리지 않는다(서명 다름) → 1.49 를 지우고 새로 설치, 앱 로그인·위젯·권한 다시.
+- 1.49 의 앱 안 '업데이트'도 새 키로 암호화한 .bin 을 못 푼다 → app-releases 로 내보내도 1.49 에선 실패. 새 설치본은 직접 전달해야 함.
+- 방법 후보: (가) 자비스 PC(키가 남아 있으면)에서 빌드, (나) 찰스님 폰/PC 에 1.49 를 만든 키 백업이 있으면 그걸로, (다) 여기서 새 키로 만들고 키를 찰스님께 백업용으로 전달(저장소에는 절대 안 올림).
+- 자비스 주소도 다시 받아야 함 (로컬 파일에만, 출력·커밋 금지).
+- 시험용 빌드 도구·시험 키는 scratchpad/testhome (진짜 키 아님, 자비스 앱에 쓰지 않음).
+
+진행 상황:
+- [x] 코드·시험 (위)
+- [x] selftest 132/132 (이번 컨테이너는 JARVIS_URL_APP_TOOLCHAIN=$SP/testhome/toolchain/bt36.1.0-android36r02 로 돌림), speech.test.js 49/0, widget.test.js 58/0
+- [x] SKILL.md 1.50 항목, jarvis-skills.zip 182 파일/60 폴더, 주소 검사 0, 커밋·push (이 커밋)
+- 연락 창구 답장 초안: scratchpad/bridge_150.md (세션이 바뀌면 사라짐 — SKILL.md 1.50 항목으로 다시 쓴다)
+- [ ] 찰스님께 키 문제 결정 받기 → 빌드·출시
+- [ ] 연락 창구 답장 (ee7d·2e7a reply-to: 1.50 = 버스 위젯, 1.51 이후 = 코치·제어는 위험 확인 뒤) — 5c03·2af8 은 답만 하고 done 은 미룸

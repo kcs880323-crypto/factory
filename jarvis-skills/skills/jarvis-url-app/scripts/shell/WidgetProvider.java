@@ -154,6 +154,7 @@ public class WidgetProvider extends AppWidgetProvider {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putInt("bg_transparency", Math.max(0, Math.min(100, pct))).apply();
         refresh(ctx);
+        WidgetProviderFeed.redraw(ctx); // 1.50 버스 위젯(--feed-widget)도 같은 투명도 (없는 앱은 아무것도 안 함)
     }
 
     /** 투명도(%) → 바탕 그림의 알파 (0~255). */
