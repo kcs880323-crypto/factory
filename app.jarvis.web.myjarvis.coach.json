@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 31,
- "version_name": "1.31",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v31.bin",
- "sha256": "18a901ffb787f1b2a64ba56fcb2b242addfeb2c8be30ed3f716d5178586a82b9",
- "size": 697937,
- "notes": "이어서 말하기가 하던 일과 이어지게, 식당 예약 검색 고침, 하는 중 고쳐 말하기",
- "published_at": "2026-12-22 15:05",
+ "version_code": 32,
+ "version_name": "1.32",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v32.bin",
+ "sha256": "f65f871eff4d79c07df0d52ac65237b4a6092646ad2c440e8e3eac2b1dcc39d1",
+ "size": 702033,
+ "notes": "예약 창에서 인원·날짜·시간을 끝까지 고릅니다. 창이 뜨는 동안 기다리고, 막히면 창을 열어 둔 채 알려 드립니다.",
+ "published_at": "2026-12-22 15:54",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "75c8bf0b21774074d83d7a84740eb47cbaa08d77e6364195be2c1510b02411a7"
+ "apk_sha256": "017a9e145463d5783b19fa747fa63e48f3cd1eee22837809238d444ca5152406"
 }
