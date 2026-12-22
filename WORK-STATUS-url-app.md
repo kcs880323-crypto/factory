@@ -249,7 +249,7 @@
 - [x] **1.20** (찰스님 🧾 기록: 85쪽·544개 끝까지 훑고 지울 것 7개 정함 → 첫 파일 '길게 누름 됨 · 체크 null · 고르는 화면 false'):
   startSelect(손가락 1.2초 → 접근성 길게(그 줄만) → 손가락 2초 → ⋮ → 편집), waitSelect, 선택 수로 체크 확인, screenDiag 기록.
   coach-v20.apk 전달. selftest 137/137, app-releases 게시 4f6e1dc(복호화 cmp SAME). 다음 기록에서 '1) … 2) …' 줄로 어느 방법이 먹혔는지 본다.
-- [ ] **1.21** (찰스님 "앱정리 요청은 못하네 알아서 폴더 정리등" + 기록: 1.20 파일 정리 성공, 'bluegate v 앱폴더에 알아서 넣어줘'는 PC가 ask_user):
+- [x] **1.21** (찰스님 "앱정리 요청은 못하네 알아서 폴더 정리등" + 기록: 1.20 파일 정리 성공, 'bluegate v 앱폴더에 알아서 넣어줘'는 PC가 ask_user):
   홈 화면 앱 폴더 정리 폰 안에서(folderCommand·homePages·pickFolder·moveIntoFolder(+ 앱 추가 → 고르기 → 완료, 없으면 끌어다 놓기)·물어보고 기억),
   같은 동작 되풀이 감지(두 번째 손가락 톡, 세 번째 다른 방법 부탁, 네 번째 멈춤). CoachTests 308. coach-v21.apk 전달.
-  selftest 진행 중($SP/selftestcoach21.log) → 통과하면 publish. 실기기 미검증: 삼성 홈 폴더 설명에 '폴더'가 있는지, + 앱 추가 단추 이름 — 다음 기록의 [폴더] 줄로 확인.
+  selftest 137/137, app-releases 게시 20a4ece(복호화 cmp SAME), 연락 창구 ac28(long_click·되풀이 부탁). 실기기 미검증: 삼성 홈 폴더 설명에 '폴더'가 있는지, + 앱 추가 단추 이름 — 다음 기록의 [폴더] 줄로 확인.
