@@ -223,5 +223,5 @@
 - [x] **1.12** (찰스님 12:59: 폴드에서 '카카오톡은 보호하는 앱이라 멈췄어요' + 이어서 대화 요청): 별명만 말해도 카톡 요약·답장, '채팅 방' 띄어쓰기, '이 채팅방' = 지금 열린 방,
   요약 본문 nodes 빈 배열(개인정보), 🔁 이어서 대화(끝나면 다시 듣기, '그만'·말 없음·✕ 면 끝), history 전송(연락 창구 d60b). CoachTests 199.
   coach-v12.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(별명 카톡 요약·이어서 대화)와 d60b·f999·3a6c·29b3 답 기다림.
-- [ ] **1.13** (찰스님 13:12: 요약 칸에 서버의 화면 이동 계획 글): /plan 이 summary·reply 를 안 주면 /api/urlapp/ask 로 요약 부탁(요약:/답장: 형식), 대화 줄 '나:/상대:'.
-  CoachTests 207. 연락 창구 f30b(PC 부탁 4가지 정리 — 찰스님이 직접도 전달). coach-v13.apk 전달. selftest 진행 중($SP/selftestcoach13.log) → 통과하면 publish.
+- [x] **1.13** (찰스님 13:12: 요약 칸에 서버의 화면 이동 계획 글): /plan 이 summary·reply 를 안 주면 /api/urlapp/ask 로 요약 부탁(요약:/답장: 형식), 대화 줄 '나:/상대:'.
+  CoachTests 207. 연락 창구 f30b(PC 부탁 4가지 정리 — 찰스님이 직접도 전달). coach-v13.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(요약·답장 승인 카드·이어서 대화)와 f30b 답 기다림.
