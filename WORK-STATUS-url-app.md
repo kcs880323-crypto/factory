@@ -218,5 +218,5 @@
   selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(메시지 읽음 처리)와 3a6c·29b3 답 기다림.
 - [x] **1.10** (찰스님: 메시지 읽음 처리 OK, 카톡은 HTTP 502 — 방 이름 끝 💕): 이모지 무시 방 이름 비교, 카톡 🔍 검색으로 방 찾기, /plan 5xx 재시도.
   CoachTests 173. 연락 창구 20261222-124748-app-f999 (서버 502 Traceback 확인). coach-v10.apk 전달, selftest 137/137. app-releases 에는 올리지 않고 1.11 로 대체.
-- [ ] **1.11** (찰스님 폴드 펼친 두 칸 화면: 왼쪽 목록 + 오른쪽 방·메뉴, '방을 찾지 못했어요'): scanAll(화면 전체·칸 범위·목록 줄)로 방 찾기/읽기/보내기,
-  메뉴면 뒤로, 진단 글. CoachTests 180. coach-v11.apk 전달. selftest 진행 중($SP/selftestcoach11.log) → 통과하면 publish.
+- [x] **1.11** (찰스님 폴드 펼친 두 칸 화면: 왼쪽 목록 + 오른쪽 방·메뉴, '방을 찾지 못했어요'): scanAll(화면 전체·칸 범위·목록 줄)로 방 찾기/읽기/보내기,
+  메뉴면 뒤로, 진단 글. CoachTests 180. coach-v11.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(폴드 두 칸 화면 카톡 요약·답장)와 f999·3a6c·29b3 답 기다림.
