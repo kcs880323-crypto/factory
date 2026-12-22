@@ -4,7 +4,7 @@
 이 문서만 따라 하면 **내 웹사이트(서버)와 내 폰**으로 같은 코치를 만들 수 있습니다.
 APK는 이 저장소의 `jarvis-url-app` 스킬(`scripts/url_app.py`)이 Gradle 없이 만듭니다.
 
-> 이 문서의 기준은 코치 1.23입니다. 기능이 바뀌면 이 문서와 `SKILL.md`의 `--coach` 항목을 같이 고칩니다.
+> 이 문서의 기준은 코치 1.24입니다. 기능이 바뀌면 이 문서와 `SKILL.md`의 `--coach` 항목을 같이 고칩니다.
 
 ---
 
@@ -224,7 +224,7 @@ python "$T" build https://내-사이트.example --coach --id com.example.mycoach
 | `CoachSettingsActivity.java` | 코치 설정 화면(켜기, 접근성, 로그인, 카톡 별명, 배운 것) |
 | `CoachApi.java` | 서버 호출(쿠키·Origin) |
 | `CoachLog.java` | 🧾 기록(폰에만) |
-| `test/CoachTests.java` | JVM 시험(약 329개) — 고치면 꼭 돌리세요 |
+| `test/CoachTests.java` | JVM 시험(약 334개) — 고치면 꼭 돌리세요 |
 
 시험 돌리기(`scripts/shell`에서, `$TC`는 `url_app.py setup`이 받은 빌드 도구 폴더, `$JSON`은 org.json jar):
 ```bash

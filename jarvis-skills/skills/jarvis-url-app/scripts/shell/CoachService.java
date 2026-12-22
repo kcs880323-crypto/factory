@@ -118,6 +118,7 @@ public class CoachService extends AccessibilityService {
     private volatile String pendingHint, extraHint;
     private LinearLayout rowTeach, rowOffer, rowDo, rowLog;
     private LinearLayout rowKakaoAllow, rowNote, rowNote2; // 1.23 카톡 허용 · 중요 카톡 미리보기
+    private LinearLayout rowKakaoSum; // 1.24 PC 가 카톡 화면을 막을 때: 이미 되는 '채팅방 요약' 길로
     private volatile long taskEndAt;
     private volatile String localNote; // 1.16 폰 말풍선에만 보이는 덧말 (파일 이름 등 — 서버로 가는 기록에는 넣지 않음)
     private CoachPolicy.Tip tipShown;
@@ -840,8 +841,11 @@ public class CoachService extends AccessibilityService {
                 break;
             case "private":
                 setRing("private");
-                if (manual && CoachPolicy.isKakao(analyzePkg) && CoachPolicy.kakaoRead)
-                    showMessage("🔒 PC 자비스가 아직 카톡 화면을 막고 있어요", "폰에서는 허용했는데 PC 쪽이 보호 화면으로 막았어요 — PC 자비스에 풀어 달라고 부탁해 뒀어요.", false);
+                if (manual && CoachPolicy.isKakao(analyzePkg) && CoachPolicy.kakaoRead) {
+                    showMessage("🔒 PC 자비스가 아직 카톡 화면 팁을 막고 있어요", "PC 자비스에 풀어 달라고 부탁해 뒀어요. 그동안 채팅방 안에서는 아래 단추로 지금 방을 요약하거나 답장 초안을 받을 수 있어요 "
+                            + "(누르면 지금 방에 보이는 대화를 PC 자비스로 보내요, 답장은 확인 카드에서 승인해야 보내요).", false);
+                    rowKakaoSum.setVisibility(View.VISIBLE);
+                }
                 else if (manual) showMessage("🔒 민감한 화면", "이 화면은 서버도 보호 화면으로 봤어요. 코칭하지 않아요.", false);
                 break;
             case "disabled":
@@ -2237,6 +2241,10 @@ public class CoachService extends AccessibilityService {
                     + "판단은 폰 안에서만, 서버로 안 보내요. 끄기는 코치 설정에서.", false);
         }));
         balloon.addView(rowKakaoAllow);
+        rowKakaoSum = row(); // 1.24 찰스님 캡처 'PC 자비스가 아직 카톡 화면을 막고 있어요' — 기다리지 않게
+        rowKakaoSum.addView(pill("📝 이 방 요약", Color.WHITE, Color.rgb(37, 99, 235), v -> kakaoSumNow(false)));
+        rowKakaoSum.addView(pill("💬 요약 + 답장 초안", ink, soft, v -> kakaoSumNow(true)));
+        balloon.addView(rowKakaoSum);
         rowNote = row();
         rowNote.addView(pill("💬 열기", Color.WHITE, Color.rgb(37, 99, 235), v -> openNote()));
         rowNote.addView(pill("🔊 듣기", ink, soft, v -> speak()));
@@ -2287,6 +2295,7 @@ public class CoachService extends AccessibilityService {
         rowNote.setVisibility("note".equals(mode) ? View.VISIBLE : View.GONE);
         rowNote2.setVisibility("note".equals(mode) ? View.VISIBLE : View.GONE);
         rowKakaoAllow.setVisibility(View.GONE);
+        rowKakaoSum.setVisibility(View.GONE);
         rowDo.setVisibility(View.GONE);
         place();
         main.removeCallbacks(autoHide);
@@ -2413,6 +2422,14 @@ public class CoachService extends AccessibilityService {
         showBalloon("note");
         setRing("tip");
         main.postDelayed(autoHide, NOTE_SHOW_MS);
+    }
+
+    /** 1.24 [📝 이 방 요약]·[💬 요약 + 답장 초안]: 지금 열린 카톡 방을 '이 채팅방 요약해 줘'와 같은 길로 (찰스님이 누른 것 = 직접 시킨 일). */
+    private void kakaoSumNow(boolean wantReply) {
+        if (planRunning || plan == null) return;
+        hideBalloon();
+        log("카톡", "막힘 카드에서 " + (wantReply ? "요약 + 답장 초안" : "이 방 요약"));
+        plan.post(() -> runKakaoReply(wantReply ? "이 채팅방 요약해서 답장 초안" : "이 채팅방 요약해 줘", "", wantReply));
     }
 
     /** [💬 열기] 그 채팅방 (알림의 열기, 안 되면 카톡 앱). */

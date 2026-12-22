@@ -905,6 +905,20 @@ public class CoachTests {
         kn = CoachPolicy.judgeKakao("김대리", "총무팀", "긴급! 내일 9시 회의 자료 부탁", true, nv, nm);
         check("🔕 알림 끈 방은 급한 말이어도 안 띄움", kn != null && !kn.important, kn == null ? "null" : kn.score + " " + kn.why);
 
+
+        System.out.println("1.24 중요 카톡 판단 다듬기 (광고 머리말·농담·'사고 싶다')");
+        java.util.List<String> e0 = new java.util.ArrayList<>();
+        kn = CoachPolicy.judgeKakao("쇼핑몰", "", "(동영상 광고)오늘만 신제품 50% 할인, 내일 마감", false, e0, e0);
+        check("'(동영상 광고)…'도 광고", kn != null && !kn.important && kn.why.contains("광고"), kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("홍길동", "", "ㅋㅋㅋ 그거 나도 가능할까 ㅋㅋ", false, e0, e0);
+        check("농담 섞인 말은 안 중요", kn != null && !kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("홍길동", "", "나 이거 사고 싶다", false, e0, e0);
+        check("'사고 싶다'는 사고(응급)가 아님", kn != null && !kn.important && !kn.why.contains("응급"), kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("홍길동", "", "오는 길에 접촉 사고 났어", false, e0, e0);
+        check("'사고 났어'는 응급", kn != null && kn.important && kn.why.contains("응급"), kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("홍길동", "", "ㅋㅋ 아니 진짜 급해 전화 좀 줘", false, e0, e0);
+        check("ㅋㅋ가 있어도 급한 말은 중요", kn != null && kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

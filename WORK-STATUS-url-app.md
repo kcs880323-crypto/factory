@@ -261,3 +261,7 @@
   카톡 화면 읽기 스위치(kakao_read — 지금 봐줘·시키기만, 자동 보기 안 함, user_allowed=kakao_read), 중요 카톡 미리보기(kakao_alert — 알림 이벤트를 켤 때만 받고 judgeKakao 로 폰 안 판단, ⭐/🔕 목록),
   잠금 카드 [💬 카톡 허용]. CoachTests 329. coach-v23.apk 전달. 같이: 다른 사람용 구축 안내 COACH.md (dc8faa9).
   selftest 137/137, app-releases 게시 7730769(복호화 cmp SAME). 실기기 미검증: 카톡 알림 extras 모양(제목=보낸 사람, subText/대화 제목=방), 알림 열기 PendingIntent 가 백그라운드에서 열리는지, PC 가 user_allowed 를 받는지 (연락 창구 5440 부탁).
+- [ ] **1.24** (찰스님 캡처: 폰은 허용됐는데 '🔒 PC 자비스가 아직 카톡 화면을 막고 있어요'): 막힘 카드에 [📝 이 방 요약] [💬 요약 + 답장 초안] (kakaoSumNow → runKakaoReply),
+  광고 머리말·농담·'사고 싶다' 판단 고침. CoachTests 334. PC 쪽 허용은 연락 창구 5440 대기(답 없음).
+  시험 파일에 캡처 속 지인 이름을 쓴 것을 가상 이름으로 바꿈 (e40c2dc·db73cf7 이력에는 남아 있음 — 이력 정리는 찰스님 허락 필요).
+  selftest 진행 중($SP/selftestcoach24.log) → 통과하면 publish.

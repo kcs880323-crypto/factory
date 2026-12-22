@@ -2083,12 +2083,13 @@ final class CoachPolicy {
     }
 
     private static final Pattern K_NO_PREVIEW = Pattern.compile("^(새로운 메시지가 있습니다|새 메시지가? ?(있|도착)|메시지가 도착했습니다).*");
-    private static final Pattern K_AD = Pattern.compile("\\(광고\\)");
+    private static final Pattern K_AD = Pattern.compile("[(\\[][^)\\]]{0,8}광고[)\\]]"); // (광고) · (동영상 광고) · [광고]
+    private static final Pattern K_FUN = Pattern.compile("ㅋㅋ|ㅎㅎ"); // 1.24 농담 섞인 말은 1점 낮춤 (급함·응급이면 그대로)
     private static final Pattern K_LOW = Pattern.compile(
             "^((사진|동영상|이모티콘|파일|음성 ?메시지|스티커)(을|를)? ?(\\d+장 ?)?보냈습니다\\.?|[ㅋㅎㅠㅜ.!~^ ]+|"
                     + "(ㅇㅇ|ㅇㅋ|ㅇㅋㅇㅋ|넵|네|넹|예|응|웅|굿|ok|오케이|오키|감사합니다|고마워|ㄱㅅ|ㄳ|ㅊㅋ|축하해)[.!~ ]*)$", Pattern.CASE_INSENSITIVE);
     private static final String[][] K_RULES = {
-            {"응급", "4", "병원|응급|사고|다쳤|다치|수술|입원|부고|돌아가셨|장례|119|구급|경찰"},
+            {"응급", "4", "병원|응급|교통\\s?사고|사고\\s?(가|를|났|나서|로)|다쳤|다치|수술|입원|부고|돌아가셨|장례|119|구급|경찰"},
             {"급함", "3", "급해|급함|급한|급하|긴급|빨리|당장|asap|중요|필독|서둘"},
             {"부탁", "2", "부탁|확인\\s?(해|좀|부탁|바랍|요|하)|검토|회신|답장|답\\s?좀|연락\\s?(줘|주|바랍|부탁)|전화\\s?(줘|주|해|좀|부탁|가능|받)|콜백|가능(해|한|하|할)|될까|되나요|해\\s?줄|해\\s?주(세요|실|라|어)|보내\\s?(줘|주)"},
             {"일정", "2", "회의|미팅|약속|일정|예약|마감|기한|까지|오늘|내일|모레|이번\\s?주|다음\\s?주|\\d{1,2}\\s?시|\\d{1,2}:\\d{2}|\\d{1,2}월\\s?\\d{1,2}일|몇\\s?시|언제"},
@@ -2126,6 +2127,7 @@ final class CoachPolicy {
                 k.score += Integer.parseInt(r[1]);
                 k.why.add(r[0]);
             }
+        if (K_FUN.matcher(k.text).find() && !k.why.contains("응급") && !k.why.contains("급함")) k.score -= 1;
         if (k.text.contains("?")) {
             k.score += 1;
             k.why.add("질문");
