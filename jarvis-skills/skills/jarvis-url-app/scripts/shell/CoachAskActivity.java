@@ -41,6 +41,8 @@ import java.util.ArrayList;
 public class CoachAskActivity extends Activity {
     /** 얼굴의 🎙 시키기: 열자마자 아래 막대로 듣는다. */
     static final String EXTRA_VOICE = "voice";
+    /** 1.12 이어서 대화: 일이 끝난 뒤 코치가 다시 연 막대 — 말이 없으면 조용히 닫히고, '그만'·✕ 면 대화를 끝낸다. */
+    static final String EXTRA_FOLLOW = "follow";
 
     private static final int REQ_VOICE = 61, REQ_MIC = 62;
     private static final int INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139);
@@ -49,7 +51,7 @@ public class CoachAskActivity extends Activity {
     private FrameLayout root;
     private EditText input;
     private SpeechRecognizer sr;
-    private boolean listening, submitted, micAsked;
+    private boolean listening, submitted, micAsked, follow;
     private TextView barText, barMic;
     private GradientDrawable glow;
 
@@ -62,6 +64,7 @@ public class CoachAskActivity extends Activity {
         if (!CoachService.on(this) || CoachService.instance == null) {
             Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요", Toast.LENGTH_LONG).show();
         }
+        follow = getIntent().getBooleanExtra(EXTRA_FOLLOW, false);
         if (getIntent().getBooleanExtra(EXTRA_VOICE, false)) showBar();
         else showText();
     }
@@ -71,6 +74,7 @@ public class CoachAskActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         submitted = false;
+        follow = intent.getBooleanExtra(EXTRA_FOLLOW, false);
         if (intent.getBooleanExtra(EXTRA_VOICE, false)) showBar();
     }
 
@@ -104,7 +108,7 @@ public class CoachAskActivity extends Activity {
         pill.addView(barMic, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         barText = new TextView(this);
-        barText.setText("듣는 중…");
+        barText.setText(follow ? "이어서 말씀하세요… ('그만'이면 끝)" : "듣는 중…");
         barText.setTextSize(16);
         barText.setTextColor(GRAY);
         barText.setMaxLines(2);
@@ -116,7 +120,10 @@ public class CoachAskActivity extends Activity {
             stopListening();
             showText();
         }));
-        pill.addView(small("✕", v -> close()));
+        pill.addView(small("✕", v -> {
+            CoachService.endTalk(); // ✕ = 이어서 대화도 끝
+            close();
+        }));
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -239,6 +246,11 @@ public class CoachAskActivity extends Activity {
                 return;
             }
             String why;
+            if (follow && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                CoachService.endTalk(); // 이어서 대화에서 말이 없으면 조용히 끝
+                close();
+                return;
+            }
             switch (error) {
                 case SpeechRecognizer.ERROR_NO_MATCH:
                 case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
@@ -268,6 +280,13 @@ public class CoachAskActivity extends Activity {
             String t = first(results);
             if (t.isEmpty()) {
                 onError(SpeechRecognizer.ERROR_NO_MATCH);
+                return;
+            }
+            if (CoachPolicy.stopTalk(t)) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
+                submitted = true;
+                CoachService.endTalk();
+                bar("👋 " + t + " — 필요하면 얼굴의 🎙 시키기", false);
+                if (root != null) root.postDelayed(CoachAskActivity.this::close, 900);
                 return;
             }
             bar("▶ " + t, true);
@@ -418,7 +437,7 @@ public class CoachAskActivity extends Activity {
     private void submit(String text) {
         String t = text == null ? "" : text.trim();
         if (t.isEmpty() || submitted) return;
-        if (!CoachService.goal(getApplicationContext(), t)) {
+        if (!CoachService.goal(getApplicationContext(), t, true)) { // 1.12: 직접 시킨 말 → 끝나면 이어서 대화
             Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요", Toast.LENGTH_LONG).show();
             return;
         }
@@ -439,6 +458,7 @@ public class CoachAskActivity extends Activity {
         super.onStop();
         // 다른 앱으로 넘어가면(홈 키 등) 마이크를 놓는다. 권한 창·음성 입력 창은 onStop 전에 결과가 오므로 여기서 닫지 않는다.
         if (listening && !isChangingConfigurations()) stopListening();
+        if (follow && !submitted && !isChangingConfigurations()) CoachService.endTalk(); // 다른 앱으로 넘어가면 이어서 대화도 끝
     }
 
     @Override

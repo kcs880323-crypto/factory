@@ -172,6 +172,14 @@ public class CoachSettingsActivity extends Activity {
         auto.setOnCheckedChangeListener((v, checked) -> CoachService.setAuto(this, checked));
         panel.addView(auto);
 
+        CheckBox follow = new CheckBox(this); // 1.12
+        follow.setText("🔁 이어서 대화 — 일이 끝나면 아래 막대로 다시 듣기 (말이 없거나 '그만'·✕ 이면 끝, 보내기·삭제는 여전히 승인 카드)");
+        follow.setTextSize(13.5f);
+        follow.setTextColor(INK);
+        follow.setChecked(CoachService.follow(this));
+        follow.setOnCheckedChangeListener((v, checked) -> CoachService.setFollow(this, checked));
+        panel.addView(follow);
+
         text("접근성: " + (acc ? "켜짐 ✅" : "꺼짐 — 아래 [접근성 켜기] → 설치된 앱 → '자비스 코치' → 사용"), 14, acc ? GREEN : RED, true);
         if (!acc) {
             button("접근성 켜기", v -> openAccessibility());

@@ -98,6 +98,10 @@ public class CoachService extends AccessibilityService {
     private String ringState = "watch";
     private volatile ArrayBlockingQueue<Boolean> confirmQ;
     private TextToSpeech tts;
+    /** 1.12 이어서 대화: 켜져 있는지, 이어진 횟수(10번까지), 최근 3번의 말과 결과(서버 /command·/plan 에 history 로). */
+    volatile boolean talk;
+    volatile int talkTurns;
+    private final ArrayDeque<String[]> history = new ArrayDeque<>();
     private boolean ttsReady;
     private String ttsPending;
     private List<String[]> appsCache;
@@ -172,6 +176,24 @@ public class CoachService extends AccessibilityService {
         prefs(c).edit().putBoolean("auto", v).apply();
     }
 
+    /** 1.12 이어서 대화: 일이 끝나면 아래 막대로 다시 듣기 (기본 켬 — 찰스님 12-22 '작업 끝나면 다시 대화 활성화'). */
+    static boolean follow(Context c) {
+        return prefs(c).getBoolean("talk_follow", true);
+    }
+
+    static void setFollow(Context c, boolean v) {
+        prefs(c).edit().putBoolean("talk_follow", v).apply();
+        if (!v) endTalk();
+    }
+
+    /** 이어서 대화를 끝낸다 (✕·'그만'·말 없음·설정에서 끔). */
+    static void endTalk() {
+        CoachService s = instance;
+        if (s == null) return;
+        s.talk = false;
+        s.talkTurns = 0;
+    }
+
     static void wake(Context c) {
         prefs(c).edit().remove("snooze_until").apply();
         CoachService s = instance;
@@ -192,8 +214,14 @@ public class CoachService extends AccessibilityService {
 
     /** 시키기 창·사이트(urlappMobileControl)에서: 글로 시킨 일. 코치가 꺼져 있으면 false. */
     static boolean goal(Context c, String text) {
+        return goal(c, text, false);
+    }
+
+    /** talk=true: 시키기 막대·창에서 찰스님이 직접 말한 것 — 끝나면 이어서 대화(다시 듣기). */
+    static boolean goal(Context c, String text, boolean talk) {
         CoachService s = instance;
         if (s == null || !on(c) || text == null || text.trim().isEmpty()) return false;
+        if (talk) s.talk = true;
         String t = text.trim();
         if (t.length() > CoachPolicy.GOAL_MAX) t = t.substring(0, CoachPolicy.GOAL_MAX);
         final String goal = t;
@@ -621,19 +649,22 @@ public class CoachService extends AccessibilityService {
         String[] alias = CoachPolicy.aliasCommand(text);
         if (alias != null) {
             putAlias(this, alias[1], alias[0]);
-            ui(() -> showMessage("💬 카톡 별명 저장", "✅ 이제 '" + alias[1] + "' = 카톡 채팅방 '" + alias[0] + "'\n"
-                    + "예: '" + alias[1] + " 채팅방 요약해서 답장 보내 줘' · '카톡으로 " + alias[1] + "한테 곧 도착 보내 줘'", false));
+            String saved = "✅ 이제 '" + alias[1] + "' = 카톡 채팅방 '" + alias[0] + "'\n"
+                    + "예: '" + alias[1] + " 채팅방 요약해서 답장 보내 줘' · '" + alias[1] + "한테 곧 도착한다고 보내 줘'";
+            ui(() -> showMessage("💬 카톡 별명 저장", saved, false));
+            afterTask(text, saved);
             return;
         }
         // 1.8: '와이프 채팅방 내용 요약해서 답장 보내 줘'
-        String[] reply = CoachPolicy.kakaoReply(text);
+        Map<String, String> al = aliases(this);
+        String[] reply = CoachPolicy.kakaoReply(text, al); // 1.12: '와이프 대화 요약해서 답장해 줘'처럼 별명만 말해도
         if (reply != null) {
             runKakaoReply(text, reply[0], "1".equals(reply[1]));
             return;
         }
         CoachPolicy.Command cmd = null;
         try {
-            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/command", new JSONObject().put("text", text), 25_000);
+            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/command", new JSONObject().put("text", text).put("history", historyJson()), 25_000);
             if (r.code == 401) {
                 ui(() -> showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 자비스에 로그인해 주세요.", false));
                 return;
@@ -648,9 +679,10 @@ public class CoachService extends AccessibilityService {
             cmd.explicit = true;
         }
         // 1.5: 찰스님이 직접 한 '카톡으로 ○○한테 … 보내 줘' 는 서버가 못 읽어도 카톡 보내기로 (전송은 [보내기 승인] 에서만)
-        CoachPolicy.explicitKakao(cmd, text);
-        if (CoachPolicy.KIND_KAKAO.equals(cmd.kind)) CoachPolicy.applyAlias(cmd, aliases(this)); // 1.8: '와이프' → 진짜 방 이름
-        cmd.heard = text;
+        String kt = CoachPolicy.kakaoText(text, al); // 1.12: 등록한 별명을 말하면 카톡을 직접 부른 것으로 ('와이프한테 곧 간다고 보내 줘')
+        CoachPolicy.explicitKakao(cmd, kt);
+        if (CoachPolicy.KIND_KAKAO.equals(cmd.kind)) CoachPolicy.applyAlias(cmd, al); // 1.8: '와이프' → 진짜 방 이름
+        cmd.heard = kt;
         runCommand(cmd);
     }
 
@@ -679,9 +711,12 @@ public class CoachService extends AccessibilityService {
             refreshRing();
             showMessage(fin.startsWith("✅") || fin.startsWith("📝") ? "💬 카톡 채팅방" : "시키기", fin, false);
         });
+        afterTask(heard, fin);
     }
 
-    private String kakaoReplyLoop(String heard, String said, boolean wantReply) {
+    private String kakaoReplyLoop(String heard, String said0, boolean wantReply) {
+        String said = said0;
+        if (said.isEmpty()) said = currentKakaoRoom(); // 1.12: '이 채팅방 요약해 줘' — 지금 열린 방
         String room = CoachPolicy.resolveAlias(aliases(this), said);
         String shown = room.equals(said) ? room : said + "(" + room + ")";
         ui(() -> {
@@ -716,7 +751,8 @@ public class CoachService extends AccessibilityService {
             body.put("goal", "카톡 '" + shown + "' 채팅방의 최근 대화(chat_log)를 3줄 안으로 요약해 summary(없으면 say)에 써 줘."
                             + (wantReply ? " 찰스님 대신 보낼 짧고 자연스러운 답장 초안을 reply(없으면 type_text 동작의 text)로 줘." : "")
                             + " 전송 버튼은 누르지 마 (보내기는 폰에서 찰스님이 승인).")
-                    .put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
+                    .put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
+                    .put("nodes", new JSONArray()) // 1.12: 화면 노드는 보내지 않는다 (두 칸 화면의 다른 방 목록이 섞이지 않게 — 대화는 chat_log 만)
                     .put("step", 1).put("explicit_command", true).put("kind", CoachPolicy.KIND_KAKAO)
                     .put("task", "summarize_reply").put("room", room).put("recipient", room).put("message", "")
                     .put("alias", room.equals(said) ? "" : said)
@@ -1014,6 +1050,7 @@ public class CoachService extends AccessibilityService {
             refreshRing();
             showMessage(end.startsWith("✅") ? "✅ 끝났어요" : "시키기", end, false);
         });
+        afterTask(cmd.heard, end);
     }
 
     private String loop(CoachPolicy.Command cmd) {
@@ -1034,11 +1071,17 @@ public class CoachService extends AccessibilityService {
             Screen s = capture(cmd.kind, true, cmd);
             if (s == null) return "화면을 읽지 못해 멈췄어요.";
             if (s.own) return "다른 앱 화면에서 시켜 주세요 (예: 쿠팡을 연 뒤 🎙 시키기).";
-            if (s.blocked) return "🔒 '" + (s.label.isEmpty() ? s.pkg : s.label) + "'은(는) 보호하는 앱이라 멈췄어요.";
+            if (s.blocked) {
+                String app = s.label.isEmpty() ? s.pkg : s.label;
+                String heard = cmd.heard.isEmpty() ? "" : "\n들은 말: “" + cmd.heard + "”";
+                if (CoachPolicy.messenger(s.pkg, s.label)) // 1.12: 대화 앱은 말에 앱 이름이나 등록한 별명을 넣으면 된다
+                    return "🔒 '" + app + "'은(는) 말에 앱 이름이나 채팅방 별명이 있어야 시킬 수 있어요 (예: '카톡 와이프 채팅방 요약해 줘')." + heard;
+                return "🔒 '" + app + "'은(는) 보호하는 앱이라 멈췄어요." + heard;
+            }
             JSONObject body = new JSONObject();
             try {
                 body.put("goal", cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
-                        .put("nodes", s.nodes).put("step", step).put("explicit_command", true);
+                        .put("nodes", s.nodes).put("step", step).put("explicit_command", true).put("history", historyJson());
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
@@ -1838,7 +1881,65 @@ public class CoachService extends AccessibilityService {
         main.postDelayed(this::refreshRing, SNOOZE_MS + 1000);
     }
 
+    // ---------- 1.12 이어서 대화 ----------
+
+    /** 일이 끝났을 때: 기록(최근 3번)하고, 이어서 대화가 켜져 있으면 결과를 읽을 틈을 준 뒤 아래 막대로 다시 듣는다. */
+    private void afterTask(String heard, String result) {
+        synchronized (history) {
+            history.addLast(new String[]{CoachPolicy.cut(heard == null ? "" : heard, 200), CoachPolicy.cut(result == null ? "" : result, 300)});
+            while (history.size() > 3) history.removeFirst();
+        }
+        if (!talk || !follow(this) || planStop || talkTurns >= 10) {
+            if (talkTurns >= 10) endTalk();
+            return;
+        }
+        talkTurns++;
+        main.postDelayed(this::openFollow, CoachPolicy.followDelayMs(result));
+    }
+
+    private void openFollow() {
+        if (!talk || planRunning || confirmQ != null || !on(this)) return;
+        if (tts != null && tts.isSpeaking()) { // 🔊 듣기로 읽는 중이면 다 읽은 뒤에
+            main.postDelayed(this::openFollow, 600);
+            return;
+        }
+        Intent i = new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(CoachAskActivity.EXTRA_VOICE, true).putExtra(CoachAskActivity.EXTRA_FOLLOW, true);
+        try {
+            startActivity(i); // 결과 말풍선은 그대로 두고 아래 막대만
+        } catch (RuntimeException e) {
+            endTalk();
+        }
+    }
+
+    private JSONArray historyJson() {
+        JSONArray a = new JSONArray();
+        synchronized (history) {
+            for (String[] h : history) {
+                try {
+                    a.put(new JSONObject().put("said", h[0]).put("result", h[1]));
+                } catch (Exception ignored) {
+                    // 넣을 수 없는 값 없음
+                }
+            }
+        }
+        return a;
+    }
+
+    /** 지금 앞에 열린 카톡 방 이름 (시키기 막대가 닫히고 카톡이 앞에 오기를 잠깐 기다린다). 없으면 빈 글. */
+    private String currentKakaoRoom() {
+        int h = getResources().getDisplayMetrics().heightPixels;
+        for (int i = 0; i < 4; i++) {
+            waitSettle();
+            Screen f = scanAll();
+            if (f != null) return CoachPolicy.currentRoom(f.nodes, h);
+            if (!sleep(300)) return "";
+        }
+        return "";
+    }
+
     private void openAsk() {
+        talkTurns = 0;
         hideBalloon();
         Intent i = new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 .putExtra(CoachAskActivity.EXTRA_VOICE, true); // 1.6: 바로 아래 막대로 듣는다 (⌨ 로 글쓰기)

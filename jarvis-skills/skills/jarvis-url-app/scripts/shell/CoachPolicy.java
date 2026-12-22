@@ -273,7 +273,7 @@ final class CoachPolicy {
         }
     }
 
-    private static String cut(String s, int max) {
+    static String cut(String s, int max) {
         if (s == null) return "";
         s = s.replaceAll("[\\u0000-\\u001f\\u007f]+", " ").trim();
         return s.length() > max ? s.substring(0, max) : s;
@@ -435,7 +435,7 @@ final class CoachPolicy {
     // 요약은 찰스님이 직접 '○○ 채팅방 요약' 이라고 시킬 때만 그 방을 열어 화면에 보이는 대화만 자비스 서버로 보낸다
     // (평소 보기는 그대로 막힘). 답장은 [보내기 승인]을 눌러야 코치가 입력하고 전송한다.
 
-    private static final Pattern ROOM_WORD = Pattern.compile("채팅방|카톡방|톡방|대화방|단톡방|단톡");
+    private static final Pattern ROOM_WORD = Pattern.compile("채팅 ?방|카톡 ?방|톡 ?방|대화 ?방|단톡 ?방|단톡"); // 1.12: 음성 인식이 '채팅 방'으로 띄어 써도
     private static final Pattern SAVE_WORD = Pattern.compile("저장|등록|지정|설정|불러|부를");
     private static final Pattern ALIAS_CMD = Pattern.compile(
             "^(.*\\S)\\s*(?:을|를)\\s+([^\\s'\"]+?)\\s*(?:으로|로|이라고|라고)\\s*(?:저장|등록|지정|설정|바꿔|해|불러|부를)");
@@ -443,9 +443,9 @@ final class CoachPolicy {
     private static String stripRoom(String r) {
         String t = r == null ? "" : r.trim();
         t = t.replaceAll("^(?i)(카카오톡|카톡|kakao ?talk)\\s*(의|에서|에 있는|에)?\\s*", "");
-        t = t.replaceAll("^(채팅방|카톡방|톡방|대화방|단톡방)\\s*(이름|이름이)?\\s*", "");
+        t = t.replaceAll("^(채팅 ?방|카톡 ?방|톡 ?방|대화 ?방|단톡 ?방)\\s*(이름|이름이)?\\s*", "");
         t = t.replaceAll("^(내|우리)\\s+", "");
-        t = t.replaceAll("\\s*(채팅방|카톡방|톡방|대화방|단톡방|방)\\s*(이름)?$", "");
+        t = t.replaceAll("\\s*(채팅 ?방|카톡 ?방|톡 ?방|대화 ?방|단톡 ?방|방)\\s*(이름)?$", "");
         t = t.replaceAll("의$", "").replaceAll("^['\"“‘]+|['\"”’]+$", "").trim();
         return t;
     }
@@ -535,7 +535,94 @@ final class CoachPolicy {
             }
         }
         if (KAKAO_WORD.matcher(room).matches()) room = "";
+        if (room.matches("(지금|현재|여기|방금)?\\s*(이|그|저|요|이거|열린|보는|보고 ?있는|열려 ?있는)?")) room = ""; // '이 채팅방' = 지금 열린 방
         return new String[]{cut(room, 60), reply};
+    }
+
+    // ---------- 1.12 별명만 말해도 카톡으로 · 지금 열린 방 · 이어서 대화 ----------
+    // 찰스님 12-22 폴드 화면: 방은 열렸는데 '카카오톡은 보호하는 앱이라 멈췄어요' — 말이 카톡 요약으로 읽히지 않아 일반 시키기로 갔다.
+    private static final Pattern NOT_KAKAO = Pattern.compile("문자|sms|텔레그램|telegram|왓츠앱|whatsapp|인스타|instagram|dm", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CHATTY = Pattern.compile("채팅|대화|톡|메시지|메세지|방|한테|에게|뭐래|뭐라고|뭐라 ?했");
+
+    /** 말에 들어 있는 카톡 별명 (두 글자 이상 중 가장 긴 것). 없으면 빈 글. */
+    static String mentionedAlias(String text, java.util.Map<String, String> aliases) {
+        if (text == null || aliases == null || aliases.isEmpty()) return "";
+        String t = rnorm(text), best = "";
+        int bestLen = 0;
+        for (String k : aliases.keySet()) {
+            String n = rnorm(k).replaceAll("님$", "");
+            if (n.length() >= 2 && t.contains(n) && n.length() > bestLen) {
+                best = k;
+                bestLen = n.length();
+            }
+        }
+        return best;
+    }
+
+    private static boolean otherMessenger(String s) {
+        return !KAKAO_WORD.matcher(s).find() && NOT_KAKAO.matcher(s).find();
+    }
+
+    /** kakaoReply + 별명: '와이프 대화 요약해서 답장해 줘'·'와이프한테 답장해 줘'처럼 카톡·채팅방 말이 없어도 등록한 별명이 있으면. */
+    static String[] kakaoReply(String text, java.util.Map<String, String> aliases) {
+        String[] r = kakaoReply(text);
+        String a = mentionedAlias(text, aliases);
+        if (r != null) {
+            if (r[0].isEmpty() && !a.isEmpty()) r[0] = a;
+            return r;
+        }
+        if (a.isEmpty() || otherMessenger(text)) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        boolean sum = SUMMARY_WORD.matcher(s).find(), rep = REPLY_WORD.matcher(s).find();
+        if (!(rep || (sum && CHATTY.matcher(s).find()))) return null;
+        return new String[]{a, rep ? "1" : ""};
+    }
+
+    /** 별명을 말했고 다른 메신저 말이 없으면 카톡 명령으로 읽을 말('카톡으로 '를 붙여), 아니면 그대로. */
+    static String kakaoText(String text, java.util.Map<String, String> aliases) {
+        if (text == null || KAKAO_WORD.matcher(text).find() || otherMessenger(text) || OTHER_APP_WORD.matcher(text).find()
+                || mentionedAlias(text, aliases).isEmpty()) return text; // 다른 앱 이름(쿠팡·유튜브…)이 있으면 그 앱 일
+        return "카톡으로 " + text;
+    }
+
+    private static final Pattern HEADER_JUNK = Pattern.compile("뒤로|뒤로 ?가기|검색|메뉴|채팅방 ?메뉴|통화|전화|더 ?보기|알림|설정|서랍|\\d{1,4}");
+
+    /** 지금 열린 카톡 방 이름: 아래쪽 쓰기 칸과 같은 칸의 맨 위(20% 안) 글 중 가장 긴 것 (버튼 말·인원 수 빼고). 없으면 빈 글. */
+    static String currentRoom(JSONArray nodes, int screenH) {
+        if (nodes == null) return "";
+        int in = -1;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject e = nodes.optJSONObject(i);
+            if (e == null || !e.optBoolean("editable") || e.optBoolean("is_password") || top(e) < screenH * 0.35) continue;
+            if (in < 0 || top(e) > top(nodes.optJSONObject(in))) in = i;
+        }
+        if (in < 0) return "";
+        JSONObject input = nodes.optJSONObject(in);
+        String best = "";
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || n.optBoolean("editable") || top(n) < 0 || top(n) >= screenH * 0.2 || !inPane(n, input)) continue;
+            String t = n.optString("text").trim();
+            if (t.isEmpty() || HEADER_JUNK.matcher(t).matches()) continue;
+            if (t.length() > best.length()) best = t;
+        }
+        return cut(best, 60);
+    }
+
+    private static final Pattern STOP_TALK = Pattern.compile(
+            "그만|그만해|그만해줘|그만할게|됐어|됐어요|이제됐어|됐다|끝|끝내|끝내줘|끝났어|대화끝|고마워|고마워요|고맙습니다|감사합니다|땡큐|"
+                    + "없어|없어요|아니야|아니|괜찮아|괜찮아요|닫아|닫아줘|종료|취소|잘했어|수고했어");
+
+    /** 이어서 대화 중 '그만'·'됐어'·'고마워'처럼 끝내는 말인지 (말 전체가 그 말일 때만 — '그만 보내'는 아님). */
+    static boolean stopTalk(String t) {
+        String n = rnorm(t).replaceAll("(요|자비스|코치|찰스)+$", "");
+        return !n.isEmpty() && (STOP_TALK.matcher(n).matches() || STOP_TALK.matcher(rnorm(t)).matches());
+    }
+
+    /** 이어서 대화가 다시 듣기까지 기다리는 시간: 결과 글 길이에 따라 1.2~4초. */
+    static long followDelayMs(String result) {
+        int n = result == null ? 0 : result.length();
+        return Math.max(1200, Math.min(4000, 1200 + 25L * n));
     }
 
     /** 노드 글자가 그 방 이름인지 (띄어쓰기·대소문자 무시, 세 글자 이상이면 뒤에 붙은 인원 수 같은 것도 허용). */

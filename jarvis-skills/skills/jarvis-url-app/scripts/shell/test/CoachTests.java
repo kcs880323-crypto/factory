@@ -232,6 +232,55 @@ public class CoachTests {
         String dg = CoachPolicy.roomDiag(two, "세상에서 제일 좋은 여봉", 1800);
         check("진단 글: 숫자만, 대화 내용 없음", dg.contains("글 쓰는 칸 1개") && dg.contains("두 칸 화면") && !dg.contains("숏츠"), dg);
 
+        System.out.println("별명만 말해도 카톡 · 지금 열린 방 · 이어서 대화 (1.12)");
+        java.util.Map<String, String> qal = new java.util.LinkedHashMap<>();
+        qal.put("와이프", "세상에서 제일 좋은 여봉💕");
+        qal.put("엄마", "엄마");
+        String[] qk1 = CoachPolicy.kakaoReply("와이프 대화 요약해서 답장해 줘", qal);
+        check("'와이프 대화 요약해서 답장해 줘' (카톡·채팅방 말 없이 별명만)", qk1 != null && qk1[0].equals("와이프") && qk1[1].equals("1"), java.util.Arrays.toString(qk1));
+        String[] qk2 = CoachPolicy.kakaoReply("와이프한테 답장 보내줘", qal);
+        check("'와이프한테 답장 보내줘'", qk2 != null && qk2[0].equals("와이프") && qk2[1].equals("1"), java.util.Arrays.toString(qk2));
+        String[] qk3 = CoachPolicy.kakaoReply("와이프 채팅 방 내용 요약해서 답장 보내 줘", qal);
+        check("음성 인식이 '채팅 방'으로 띄어 써도", qk3 != null && qk3[0].equals("와이프") && qk3[1].equals("1"), java.util.Arrays.toString(qk3));
+        String[] qk4 = CoachPolicy.kakaoReply("와이프가 뭐래 요약해 줘", qal);
+        check("'와이프가 뭐래 요약해 줘' (요약만)", qk4 != null && qk4[0].equals("와이프") && qk4[1].isEmpty(), java.util.Arrays.toString(qk4));
+        check("별명이 있어도 대화 말이 없으면 카톡 아님 ('엄마 생일 일정 정리해 줘')", CoachPolicy.kakaoReply("엄마 생일 일정 정리해 줘", qal) == null, "");
+        check("별명이 있어도 문자·인스타면 카톡 아님", CoachPolicy.kakaoReply("와이프 문자 요약해서 답장해 줘", qal) == null
+                && CoachPolicy.kakaoReply("와이프 인스타 dm 답장해 줘", qal) == null, "");
+        check("별명 없으면 그대로 (null)", CoachPolicy.kakaoReply("대화 요약해서 답장해 줘", qal) == null, "");
+        String[] qk5 = CoachPolicy.kakaoReply("이 채팅방 요약해 줘", qal);
+        check("'이 채팅방 요약해 줘' = 지금 열린 방 (방 이름 빈 글)", qk5 != null && qk5[0].isEmpty(), java.util.Arrays.toString(qk5));
+        String[] qk6 = CoachPolicy.kakaoReply("지금 채팅방 요약해서 답장해 줘", qal);
+        check("'지금 채팅방 …' = 지금 열린 방", qk6 != null && qk6[0].isEmpty() && qk6[1].equals("1"), java.util.Arrays.toString(qk6));
+        check("기존: '와이프 채팅방 내용 요약해서 답장 보내 줘'", java.util.Arrays.equals(CoachPolicy.kakaoReply("와이프 채팅방 내용 요약해서 답장 보내 줘", qal),
+                new String[]{"와이프", "1"}), "");
+        check("별명을 말하면 카톡 명령으로 읽기 ('카톡으로 ' 붙임)", CoachPolicy.kakaoText("와이프한테 곧 간다고 보내 줘", qal).equals("카톡으로 와이프한테 곧 간다고 보내 줘")
+                && CoachPolicy.kakaoText("카톡으로 와이프한테 보내 줘", qal).equals("카톡으로 와이프한테 보내 줘")
+                && CoachPolicy.kakaoText("와이프한테 문자 보내 줘", qal).equals("와이프한테 문자 보내 줘")
+                && CoachPolicy.kakaoText("쿠팡에서 휴지 찾아 줘", qal).equals("쿠팡에서 휴지 찾아 줘")
+                && CoachPolicy.kakaoText("엄마 생일 선물 쿠팡에서 찾아 줘", qal).equals("엄마 생일 선물 쿠팡에서 찾아 줘"), "");
+        String[] qks = CoachPolicy.kakaoSend(CoachPolicy.kakaoText("와이프한테 곧 간다고 보내 줘", qal));
+        check("별명 + 보내 줘 → 카톡 보내기로 읽힘", qks != null && qks[0].equals("와이프"), java.util.Arrays.toString(qks));
+        CoachPolicy.Command qkc = new CoachPolicy.Command();
+        qkc.explicit = true;
+        qkc.heard = CoachPolicy.kakaoText("와이프 대화 다 읽음 처리해 줘", qal);
+        check("별명을 말했으면 카톡 화면도 시킬 수 있음 (보내기·삭제는 여전히 승인)", !CoachPolicy.blockedForControl(CoachPolicy.KAKAO, "카카오톡", qkc), qkc.heard);
+        check("현재 방 이름: 두 칸 화면 오른쪽 방 제목", CoachPolicy.currentRoom(two, 1800).equals("세상에서 제일 좋은 여봉💕"), CoachPolicy.currentRoom(two, 1800));
+        org.json.JSONArray qgrp = new org.json.JSONArray()
+                .put(CoachPolicy.node("back", "뒤로", "", "TextView", true, false, false, 20, 100, 90, 160))
+                .put(CoachPolicy.node("t", "운영본부_센터장", "", "TextView", false, false, false, 120, 100, 600, 160))
+                .put(CoachPolicy.node("cnt", "34", "", "TextView", false, false, false, 610, 100, 660, 160))
+                .put(CoachPolicy.node("m", "내일 회의 10시", "", "TextView", false, false, false, 100, 900, 700, 960))
+                .put(CoachPolicy.node("in", "", "메시지 입력", "EditText", true, true, false, 100, 2200, 900, 2300));
+        check("현재 방 이름: 단톡방(인원 수·뒤로 빼고)", CoachPolicy.currentRoom(qgrp, 2400).equals("운영본부_센터장"), CoachPolicy.currentRoom(qgrp, 2400));
+        check("현재 방 이름: 방이 아니면 빈 글", CoachPolicy.currentRoom(new org.json.JSONArray().put(CoachPolicy.node("r", "엄마", "", "TextView", true, false, false, 200, 400, 800, 460)), 2400).isEmpty() && CoachPolicy.currentRoom(menu, 1800).isEmpty(), "");
+        check("이어서 대화 끝내는 말", CoachPolicy.stopTalk("그만") && CoachPolicy.stopTalk("됐어요") && CoachPolicy.stopTalk("고마워 자비스")
+                && CoachPolicy.stopTalk("그만해 줘") && CoachPolicy.stopTalk("수고했어"), "");
+        check("끝내는 말이 아닌 것 ('그만 보내', '고마워라고 보내 줘', 새 명령)", !CoachPolicy.stopTalk("그만 보내") && !CoachPolicy.stopTalk("와이프한테 고마워라고 보내 줘")
+                && !CoachPolicy.stopTalk("유튜브 열어 줘") && !CoachPolicy.stopTalk(""), "");
+        check("다시 듣기까지 1.2~4초 (결과 글 길이)", CoachPolicy.followDelayMs("") == 1200 && CoachPolicy.followDelayMs("가나다라마바사아자차") == 1450
+                && CoachPolicy.followDelayMs(new String(new char[500]).replace('\0', '가')) == 4000, "");
+
         System.out.println("대화 앱도 직접 시킨 일은 끝까지 (1.9)");
         CoachPolicy.Command mc = new CoachPolicy.Command();
         mc.explicit = true;
