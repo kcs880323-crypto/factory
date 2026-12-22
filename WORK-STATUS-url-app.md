@@ -241,3 +241,6 @@
   CoachLog(폰 안 600줄 — 길·화면·PC 계획·동작·파일 단계·배운 단계·보여주기·끝), 코치 화면 🧾 기록 보기(복사·지우기), 막힘 말풍선 [🧾 기록],
   고르기를 맨 아래에서 위로(+맨 위 60쪽), 파일 정리 + 배운 방법이면 삭제 버튼 이름만 씀. CoachTests 278. coach-v17.apk 전달. selftest 137/137, app-releases 게시 48a03a8(복호화 cmp SAME).
   찰스님이 다시 막히면 🧾 기록 캡처/복사를 받아 원인 확인.
+- [ ] **1.18** (찰스님 🧾 기록: '사진제외 중복파일'이 사진 정리 창으로 · 413개 훑고 지울 것 6개 정한 뒤 고르다 NullPointerException · 60쪽 한도):
+  kids()로 getChild null 건너뜀(ArrayDeque NPE), [오류] 줄에 코드 위치(errWhere), '사진 제외' → 파일 정리 + 사진 파일 빼기, 훑기 150쪽·쪽 기록 줄임. CoachTests 287.
+  coach-v18.apk 전달. selftest 진행 중($SP/selftestcoach18.log) → 통과하면 publish. 다음에 막히면 또 🧾 기록 [복사]를 받아 본다.

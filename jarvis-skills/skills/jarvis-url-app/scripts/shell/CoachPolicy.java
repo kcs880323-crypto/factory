@@ -342,7 +342,7 @@ final class CoachPolicy {
         String kind = "", pkg = "", appName = "", goal = "", say = "", confirmSummary = "", recipient = "", message = "";
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
-        boolean fileWanted, fileOld, fileCopies, fileTried; // 1.15 파일 정리 (구버전 APK·복사본)
+        boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
     }
@@ -926,10 +926,19 @@ final class CoachPolicy {
     private static final Pattern DUP_WORD = Pattern.compile("중복|똑같은|같은 ?사진|겹치는|두 ?번 ?찍|두 ?장|duplicate", Pattern.CASE_INSENSITIVE);
 
     /** 사진 정리 말이면 {캡처, 중복} (둘 다 false = 어떤 사진인지 말하지 않음 — 전부 지우기는 하지 않는다), 아니면 null. */
+    /** 1.18 '사진 제외·사진 빼고·사진 말고' (찰스님 기록: '내파일에서 사진제외 중복파일 삭제'가 사진 정리 창으로 갔다). */
+    private static final Pattern PHOTO_EXCLUDE = Pattern.compile("(사진|이미지|그림|photo)\\s*(은|는|을|를|이랑|하고)?\\s*(제외|빼고|빼 ?놓고|말고|외에|외의|빼서|빼)",
+            Pattern.CASE_INSENSITIVE);
+
+    static boolean photoExcluded(String text) {
+        return text != null && PHOTO_EXCLUDE.matcher(text).find();
+    }
+
     static boolean[] photoCleanup(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").trim();
         if (!PHOTO_WORD.matcher(s).find() || !DELETE_WORD.matcher(s).find()) return null;
+        if (photoExcluded(s)) return null; // 1.18 사진은 빼라는 말 → 파일 정리
         if (OTHER_APP_WORD.matcher(s).find()) return null; // "인스타에서 내 사진 삭제" 같은 다른 앱 일은 평소처럼 시킨다
         return new boolean[]{SHOT_WORD.matcher(s).find(), DUP_WORD.matcher(s).find()};
     }
@@ -1443,10 +1452,41 @@ final class CoachPolicy {
         return cleanupKinds(s);
     }
 
+    /** {옛 버전 APK, 복사본, 사진 파일은 빼기(1.18 '사진 제외')}. */
     private static boolean[] cleanupKinds(String s) {
         boolean old = OLD_WORD.matcher(s).find(), dup = DUPFILE_WORD.matcher(s).find(), needless = NEEDLESS_WORD.matcher(s).find();
         if (!old && !dup && !needless) return null;
-        return new boolean[]{true, dup || needless};
+        return new boolean[]{true, dup || needless, photoExcluded(s)};
+    }
+
+    private static final Pattern PHOTO_EXT = Pattern.compile("\\.(jpe?g|png|gif|heic|heif|webp|bmp|dng|raw)$", Pattern.CASE_INSENSITIVE);
+
+    static boolean photoFile(String name) {
+        return name != null && PHOTO_EXT.matcher(name).find();
+    }
+
+    /** 1.18 '사진 제외'면 사진 파일(jpg·png·heic…)은 지울 것·남길 것에서 뺀다. */
+    static List<List<String>> cleanupTargets(List<FileRow> rows, boolean apkOld, boolean copies, boolean noPhotos) {
+        if (!noPhotos || rows == null) return cleanupTargets(rows, apkOld, copies);
+        List<FileRow> keep = new ArrayList<>();
+        for (FileRow r : rows) if (r != null && !photoFile(r.name)) keep.add(r);
+        return cleanupTargets(keep, apkOld, copies);
+    }
+
+    /** 1.18 멈춘 곳: "NullPointerException @ CoachService.fileRows:2650 ← CoachService.namesSig:2700" (이 앱 코드 4곳까지). */
+    static String errWhere(Throwable e) {
+        if (e == null) return "";
+        StringBuilder b = new StringBuilder(e.getClass().getSimpleName());
+        if (e.getMessage() != null) b.append(": ").append(cut(e.getMessage(), 80));
+        int k = 0;
+        for (StackTraceElement f : e.getStackTrace()) {
+            if (!f.getClassName().startsWith("app.jarvis.urlapp")) continue;
+            String c = f.getClassName().substring(f.getClassName().lastIndexOf('.') + 1);
+            b.append(k == 0 ? " @ " : " ← ").append(c).append('.').append(f.getMethodName()).append(':').append(f.getLineNumber());
+            if (++k == 4) break;
+        }
+        if (k == 0 && e.getStackTrace().length > 0) b.append(" @ ").append(e.getStackTrace()[0]);
+        return b.toString();
     }
 
     /** 파일 앱인지 (삼성 내 파일·구글 Files·이름에 file manager). */

@@ -699,7 +699,7 @@ public class CoachTests {
         inv.add(new CoachPolicy.FileRow("\u2068jarvis-coach-1.1.apk\u2069", "514KB"));
         check("보이지 않는 글자가 붙어도 옛 버전 고르기", CoachPolicy.cleanupTargets(inv, true, false).get(0).equals(Arrays.asList("jarvis-coach-1.1.apk")),
                 CoachPolicy.cleanupTargets(inv, true, false));
-        check("파일 앱 화면에서는 '필요 없는 거 지워 줘'·'여기 정리해 줘'도 파일 정리", Arrays.equals(CoachPolicy.fileCleanupHere("필요 없는 거 지워 줘"), new boolean[]{true, true})
+        check("파일 앱 화면에서는 '필요 없는 거 지워 줘'·'여기 정리해 줘'도 파일 정리", Arrays.equals(CoachPolicy.fileCleanupHere("필요 없는 거 지워 줘"), new boolean[]{true, true, false})
                 && CoachPolicy.fileCleanupHere("여기 정리해 줘") != null && CoachPolicy.fileCleanupHere("중복 지워") != null, "");
         check("파일 앱이어도 '이거 지워 줘'(무엇인지 말 없음)·사진 말은 정리 아님", CoachPolicy.fileCleanupHere("이거 지워 줘") == null
                 && CoachPolicy.fileCleanupHere("중복 사진 지워 줘") == null && CoachPolicy.fileCleanupHere("구버전 앱 열어 줘") == null, "");
@@ -748,6 +748,39 @@ public class CoachTests {
                 && !dbt.contains("다운로드") && !dbt.contains("이동"), dbt);
         List<String> cbt = CoachPolicy.confirmButtons(Arrays.asList("삭제", "휴지통으로 이동"));
         check("확인 창 버튼: 휴지통 쪽 먼저, '이동'만은 없음", cbt.get(0).equals("휴지통으로 이동") && cbt.contains("삭제") && !cbt.contains("이동"), cbt);
+
+
+        System.out.println("1.18 기록으로 찾은 것 (찰스님 🧾 기록: '사진제외 중복파일'이 사진 정리 창으로 · 413개 훑고 고르다 NullPointerException · 60쪽 한도)");
+        check("'내파일에서 사진제외 중복파일 삭제' → 사진 정리 창 아님", CoachPolicy.photoCleanup("내파일에서 사진제외 중복파일 삭제") == null
+                && CoachPolicy.photoCleanup("사진 빼고 중복 파일 지워 줘") == null && CoachPolicy.photoCleanup("사진은 말고 중복 지워") == null, "");
+        check("사진 정리는 그대로: '중복 사진 지워 줘'·'캡처 사진 삭제'", CoachPolicy.photoCleanup("중복 사진 지워 줘") != null
+                && CoachPolicy.photoCleanup("캡처 사진 삭제해 줘") != null, "");
+        boolean[] np = CoachPolicy.fileCleanup("내파일에서 사진제외 중복파일 삭제");
+        check("'사진제외 중복파일 삭제' → 파일 정리 (옛 버전 + 복사본 + 사진 파일 제외)", np != null && np[0] && np[1] && np.length > 2 && np[2], Arrays.toString(np));
+        boolean[] nn = CoachPolicy.fileCleanup("내파일에서 중복파일 삭제");
+        check("'중복파일 삭제' → 사진 제외 아님", nn != null && nn.length > 2 && !nn[2], Arrays.toString(nn));
+        List<CoachPolicy.FileRow> mix = new java.util.ArrayList<>();
+        for (String fnm3 : new String[]{"kakeibo-1.23.apk", "kakeibo-v1.22.apk", "kakeibo-v1.21.apk", "kakeibo-v1.20.apk", "aj-ga-hub-1.14.apk",
+                "aj-ga-hub-1.13.apk", "jarvis-watch-1.29.apk", "jarvis-watch-1.29 (1).apk", "kakeibo-test2.apk", "kakeibo-test2 (1).apk",
+                "1796724449578.jpg", "1796724449578 (1).jpg", "IMG_0001.HEIC", "IMG_0001 (1).HEIC"}) mix.add(new CoachPolicy.FileRow(fnm3, "500KB"));
+        List<List<String>> tka = CoachPolicy.cleanupTargets(mix, true, true, false), tkn = CoachPolicy.cleanupTargets(mix, true, true, true);
+        check("찰스님 목록 그대로: kakeibo 1.20~1.22·aj-ga-hub 1.13·(1) 복사본 2개 지움, kakeibo 1.23(v 없는 이름도 같은 앱)·1.14·원본 남김",
+                tkn.get(0).containsAll(Arrays.asList("kakeibo-v1.22.apk", "kakeibo-v1.21.apk", "kakeibo-v1.20.apk", "aj-ga-hub-1.13.apk",
+                        "jarvis-watch-1.29 (1).apk", "kakeibo-test2 (1).apk")) && tkn.get(0).size() == 6
+                        && tkn.get(1).containsAll(Arrays.asList("kakeibo-1.23.apk", "aj-ga-hub-1.14.apk", "jarvis-watch-1.29.apk", "kakeibo-test2.apk")), tkn);
+        check("사진 제외면 jpg·HEIC 복사본은 그대로, 아니면 지울 것에 들어감", !tkn.get(0).contains("1796724449578 (1).jpg") && !tkn.get(0).contains("IMG_0001 (1).HEIC")
+                && tka.get(0).contains("1796724449578 (1).jpg") && tka.get(0).contains("IMG_0001 (1).HEIC"), tka);
+        check("사진 파일: jpg·jpeg·png·heic·webp 맞고 apk·pdf 아님", CoachPolicy.photoFile("a.JPG") && CoachPolicy.photoFile("b.jpeg") && CoachPolicy.photoFile("c.heic")
+                && CoachPolicy.photoFile("d.webp") && !CoachPolicy.photoFile("e.apk") && !CoachPolicy.photoFile("f.pdf"), "");
+        String ew;
+        try {
+            new java.util.ArrayDeque<String>().add(null);
+            ew = "";
+        } catch (NullPointerException e) {
+            ew = CoachPolicy.errWhere(e);
+        }
+        check("오류 위치 기록: 종류 + 이 앱 코드의 줄 (CoachTests.main:줄)", ew.startsWith("NullPointerException") && ew.contains("CoachTests.main:"), ew);
+        check("오류 위치 기록: 없으면 빈 글", CoachPolicy.errWhere(null).isEmpty(), "");
 
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");

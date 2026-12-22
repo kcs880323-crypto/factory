@@ -815,12 +815,13 @@ public class CoachService extends AccessibilityService {
             cmd.fileWanted = true;
             cmd.fileOld = fc[0];
             cmd.fileCopies = fc[1];
-            if (cmd.goal.isEmpty()) cmd.goal = text;
+            cmd.fileNoPhotos = fc.length > 2 && fc[2];
+            if (cmd.goal.isEmpty() || cmd.fileNoPhotos) cmd.goal = text;
             if (fileRecipe != null) {
                 cmd.fileButtons = CoachPolicy.recipeButtons(fileRecipe);
                 extraHint = fileRecipe.hint(); // 파일 목록까지 가는 길은 계획에 참고로 (runCommand 가 끝나면 지운다)
             }
-            log("길", "파일 정리 (옛 버전 " + fc[0] + " · 복사본 " + fc[1] + ") — 파일 목록이 보이면 폰 안에서 끝까지");
+            log("길", "파일 정리 (옛 버전 " + fc[0] + " · 복사본 " + fc[1] + (cmd.fileNoPhotos ? " · 사진 파일 제외" : "") + ") — 파일 목록이 보이면 폰 안에서 끝까지");
         }
         runCommand(cmd);
     }
@@ -1192,6 +1193,7 @@ public class CoachService extends AccessibilityService {
         try {
             result = loop(cmd);
         } catch (RuntimeException e) {
+            log("오류", CoachPolicy.errWhere(e));
             result = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
         } finally {
             planRunning = false;
@@ -1419,7 +1421,7 @@ public class CoachService extends AccessibilityService {
             if (x.getText() != null) b.append(' ').append(x.getText());
             if (x.getContentDescription() != null) b.append(' ').append(x.getContentDescription());
             if (x.getViewIdResourceName() != null) b.append(' ').append(CoachPolicy.shortId(x.getViewIdResourceName()));
-            for (int i = 0; i < x.getChildCount(); i++) q.add(x.getChild(i));
+            kids(q, x);
         }
         return b.toString();
     }
@@ -1478,7 +1480,7 @@ public class CoachService extends AccessibilityService {
             n.getBoundsInScreen(r);
             if (!r.contains(x, y)) continue;
             best = n;
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            kids(q, n);
         }
         return best;
     }
@@ -1575,7 +1577,7 @@ public class CoachService extends AccessibilityService {
                         bestArea = area;
                     }
                 }
-                for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+                kids(q, n);
             }
         }
         boolean forward = dir.equals("down") || dir.equals("right");
@@ -2482,6 +2484,7 @@ public class CoachService extends AccessibilityService {
             }
             if (end == null) end = "✅ 배운 방법('" + r.goal + "')대로 했어요 — 결과를 확인해 주세요.";
         } catch (RuntimeException e) {
+            log("오류", CoachPolicy.errWhere(e));
             end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
         } finally {
             planRunning = false;
@@ -2554,6 +2557,28 @@ public class CoachService extends AccessibilityService {
         return null;
     }
 
+    /**
+     * 1.18 자식 노드를 줄에 넣기 — 화면이 바뀌는 중엔 getChild 가 null 을 주는데 ArrayDeque 는 null 을 받지 않아 NullPointerException 으로 멈췄다
+     * (찰스님 기록: 413개 훑고 지울 것 6개를 정한 뒤 위로 올라가며 고르다 24초 만에 '⚠ 멈췄어요 (NullPointerException)').
+     */
+    private static void kids(ArrayDeque<AccessibilityNodeInfo> q, AccessibilityNodeInfo n) {
+        int c;
+        try {
+            c = n.getChildCount();
+        } catch (RuntimeException e) {
+            return;
+        }
+        for (int i = 0; i < c; i++) {
+            AccessibilityNodeInfo k;
+            try {
+                k = n.getChild(i);
+            } catch (RuntimeException e) {
+                k = null;
+            }
+            if (k != null) q.add(k);
+        }
+    }
+
     /** 1.16 기록 한 줄 (폰 안에만 — 🧾 기록 보기). */
     private void log(String tag, String msg) {
         CoachLog.add(this, tag, msg);
@@ -2620,7 +2645,7 @@ public class CoachService extends AccessibilityService {
             AccessibilityNodeInfo n = q.poll();
             if (n == null || !n.isVisibleToUser()) continue;
             if (n.getText() != null && n.getText().length() > 0 && !n.isPassword()) out.add(n.getText().toString());
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            kids(q, n);
         }
         return out;
     }
@@ -2642,7 +2667,7 @@ public class CoachService extends AccessibilityService {
                 while (row != null && !row.isClickable()) row = row.getParent();
                 out.add(new CoachPolicy.FileRow(t.toString(), row == null ? "" : CoachPolicy.sizeOf(texts(row))));
             }
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            kids(q, n);
         }
         return out;
     }
@@ -2673,7 +2698,7 @@ public class CoachService extends AccessibilityService {
             AccessibilityNodeInfo x = q.poll();
             if (x == null) continue;
             if (x.isCheckable()) return x.isChecked();
-            for (int i = 0; i < x.getChildCount(); i++) q.add(x.getChild(i));
+            kids(q, x);
         }
         return null;
     }
@@ -2690,7 +2715,7 @@ public class CoachService extends AccessibilityService {
             AccessibilityNodeInfo n = q.poll();
             if (n == null || !n.isVisibleToUser()) continue;
             if (n.isCheckable() && CoachPolicy.lowerCls(n.getClassName()).contains("checkbox")) return true;
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            kids(q, n);
         }
         return false;
     }
@@ -2721,7 +2746,7 @@ public class CoachService extends AccessibilityService {
         return b.toString();
     }
 
-    static final int SCAN_PAGES = 60;
+    static final int SCAN_PAGES = 150; // 1.18 찰스님 다운로드 목록은 60쪽(413개)으로도 끝에 닿지 않았다
     private String lastScroll = "";
 
     /** 맨 위까지 올린다 (움직이지 않을 때까지, 최대 60쪽). 올린 쪽 수. */
@@ -2746,7 +2771,7 @@ public class CoachService extends AccessibilityService {
                 for (AccessibilityNodeInfo p = n.getParent(); p != null; p = p.getParent()) if (p.isScrollable()) return p;
                 return null;
             }
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            kids(q, n);
         }
         return null;
     }
@@ -2811,15 +2836,17 @@ public class CoachService extends AccessibilityService {
             pages = page + 1;
             if (planStop) return "■ 멈췄어요.";
             boolean ok = scrollList(true);
-            log("파일", "쪽 " + pages + ": 보이는 파일 " + vis.size() + " · 새 " + (all.size() - before) + " (모두 " + all.size() + ") · 넘김 " + lastScroll);
+            int fresh = all.size() - before;
+            if (page < 2 || page % 10 == 9 || !ok || fresh == 0 || !"목록 넘기기".equals(lastScroll)) // 기록은 10쪽마다 + 이상할 때만
+                log("파일", "쪽 " + pages + ": 보이는 파일 " + vis.size() + " · 새 " + fresh + " (모두 " + all.size() + ") · 넘김 " + lastScroll);
             if (!ok) break; // 끝까지 왔거나 넘길 수 없음
             moved = true;
-            if (page % 4 == 3) progress("🔎 훑는 중… " + all.size() + "개");
+            if (page % 4 == 3) progress("🔎 훑는 중… " + all.size() + "개 (" + pages + "쪽)");
         }
         for (CoachPolicy.FileRow r : fileRows()) all.putIfAbsent(r.name, r);
-        List<List<String>> tk = CoachPolicy.cleanupTargets(new ArrayList<>(all.values()), cmd.fileOld, cmd.fileCopies);
+        List<List<String>> tk = CoachPolicy.cleanupTargets(new ArrayList<>(all.values()), cmd.fileOld, cmd.fileCopies, cmd.fileNoPhotos);
         List<String> del = tk.get(0), keep = tk.get(1);
-        log("파일", "다 훑음: " + pages + "쪽 · 파일 " + all.size() + "개 · 지울 것 " + del + " · 남길 것 " + keep);
+        log("파일", (pages >= SCAN_PAGES ? "훑기 한도(" + SCAN_PAGES + "쪽)에서 멈춤" : "다 훑음") + ": " + pages + "쪽 · 파일 " + all.size() + "개 · 지울 것 " + del + " · 남길 것 " + keep);
         if (del.isEmpty()) {
             localNote = CoachPolicy.cleanupSeen(new ArrayList<>(all.values()), moved);
             return "✅ 지울 옛 버전·복사본이 없어요 (파일 " + all.size() + "개 확인).";
@@ -2836,6 +2863,10 @@ public class CoachService extends AccessibilityService {
                 if (r != null) return r;
                 if (!picked.isEmpty()) wasSelect = true;
                 if (picked.size() >= del.size()) break;
+                if (page % 10 == 9) {
+                    log("파일", (upward ? "위로 " : "아래로 ") + (page + 1) + "쪽 · 고름 " + picked.size() + "/" + del.size());
+                    progress("🗂 고르는 중… " + picked.size() + "/" + del.size());
+                }
                 if (!scrollList(!upward)) break;
             }
             log("파일", (upward ? "위로" : "아래로") + " 훑으며 고름: " + picked.size() + "/" + del.size());
