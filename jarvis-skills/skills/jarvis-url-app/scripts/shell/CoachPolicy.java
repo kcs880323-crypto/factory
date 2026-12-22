@@ -1870,6 +1870,31 @@ final class CoachPolicy {
         return -1;
     }
 
+    /**
+     * 1.33 고르는 화면 맨 위에 숫자만 적힌 모양 (찰스님 폰: '3 · 취소'). 화면 글 차례에서 첫 파일 이름보다 앞에 있는 숫자 하나 (없거나 둘 이상이면 -1).
+     * 고르는 화면일 때만 부른다.
+     */
+    static int bareCount(List<String> texts) {
+        int n = -1;
+        if (texts != null) for (String t0 : texts) {
+            String t = normName(t0);
+            if (fileName(t)) break;
+            if (!t.matches("\\d{1,4}")) continue;
+            if (n >= 0) return -1;
+            n = (int) parseLong(t);
+        }
+        return n;
+    }
+
+    /** 1.33 여러 번에 나눠 지웠는데 다 못 했을 때의 말. why = 멈춘 까닭 (없으면 빈 글). */
+    static String trashPartly(int moved, int total, String why) {
+        String w = why == null ? "" : why.replaceAll("\\s*—?\\s*지운 것은 없어요\\.?", "").replaceFirst("^[⚠■]\\s*", "").trim();
+        boolean stop = why != null && why.startsWith("■");
+        String head = total + "개 중 " + moved + "개는 휴지통으로 옮겼어요. 내 파일 → 휴지통에서 30일 안에 되살릴 수 있어요.";
+        if (stop) return "■ 멈췄어요 — " + head;
+        return "⚠ " + head + " 나머지 " + (total - moved) + "개는 고르지 못했어요" + (w.isEmpty() ? "" : " (" + w + ")") + " — 한 번 더 시키시면 이어서 할게요.";
+    }
+
     /** 고르는 화면(선택 모드)인지: '항목 선택'·'N개 선택' 글자. (체크 칸은 화면에서 따로 본다) */
     static boolean selectTitle(List<String> texts) {
         if (texts != null) for (String t : texts) if (t != null && (t.contains("항목 선택") || SELECTED_N.matcher(t).find() || "Select items".equalsIgnoreCase(t.trim()))) return true;

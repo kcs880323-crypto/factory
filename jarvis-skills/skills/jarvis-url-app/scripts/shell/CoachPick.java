@@ -11,6 +11,8 @@ import java.util.Map;
  * 1.30 긴 파일 목록에서 허락받은 파일 고르기. 어디로 넘길지·언제 포기할지는 여기서 정하고, 화면을 읽고 누르는 일(Hands)만 서비스가 한다 (안드로이드 없이 시험).
  * 찰스님 기록(파일 542개): 고르기를 시작하자마자 위로 넘기기가 한 번 안 됐는데 '맨 위'로 알고 포기해 14개 중 1개만 골랐다
  * → 훑을 때 본 차례로 지금 어디인지 알고, 찾는 파일 쪽으로 넘어갈 때까지 여러 방법으로 다시 한다. 고르는 화면이 풀리면 처음부터 다시 고른다.
+ * 1.33 (기록 07:59, 파일 544개): 세 번째를 누르자 파일 메뉴가 목록을 덮었는데 '고르는 화면이 아님'으로 보고 다시 길게 누르려다 30개 중 2개로 끝냈다
+ * → 고르던 중에는 길게 누르지 않고 메뉴를 닫은 뒤 화면을 새로 읽는다.
  */
 final class CoachPick {
     private CoachPick() {
@@ -62,7 +64,8 @@ final class CoachPick {
         Result r = new Result();
         LinkedHashSet<String> left = new LinkedHashSet<>(del);
         Map<String, Integer> bad = new HashMap<>();
-        int stuck = 0, lost = 0, hunt = 0, blank = 0, flips = 0;
+        int stuck = 0, lost = 0, hunt = 0, blank = 0, flips = 0, hidden = 0;
+        boolean ever = false; // 한 번이라도 골라 봤음
         String hunted = "", aim = "";
         boolean lastDown = false;
         for (int moves = 0; !left.isEmpty() && moves < MOVES; moves++) {
@@ -77,7 +80,11 @@ final class CoachPick {
             if (!r.picked.isEmpty() && !h.selecting()) {
                 h.calm();
                 if (!h.selecting()) { // 누르면 파일이 열린다 → 절대 그냥 누르지 않고 처음부터 다시 고른다
-                    if (++lost > 2) return end(r, left, LOST, "");
+                    if (++lost > 2) { // 골랐던 것도 이제 골라져 있지 않다
+                        left.addAll(r.picked);
+                        r.picked.clear();
+                        return end(r, left, LOST, "");
+                    }
                     h.log("고르는 화면이 풀림 (" + r.picked.size() + "개 골랐던 것) → 다시 고름");
                     left.addAll(r.picked);
                     r.picked.clear();
@@ -90,15 +97,26 @@ final class CoachPick {
                 if (h.stopped()) return end(r, left, STOP, "");
                 did = true;
                 boolean ok = false, sel = h.selecting();
+                if (!sel && !r.picked.isEmpty()) { // 고르던 중인데 고르는 화면이 안 읽힘 = 대개 메뉴가 덮음
+                    if (++hidden > 60) return end(r, left, LOST, n);
+                    h.calm();
+                    break;
+                }
                 if (sel && Boolean.TRUE.equals(h.checked(n))) ok = true;
                 else if (!sel) {
                     int st = h.start(n);
+                    if (st == 0 && ever) { // 앞에서는 됐던 화면 → 메뉴를 닫고 한 번 더
+                        ever = false;
+                        h.calm();
+                        break;
+                    }
                     if (st == -1) return end(r, left, STOP, n);
                     if (st == -2) return end(r, left, OTHER, n);
                     if (st == 0) return end(r, left, NOSELECT, n);
                     ok = st == 2;
                 } else ok = h.tap(n);
                 if (ok) {
+                    ever = true;
                     left.remove(n);
                     r.picked.add(n);
                     h.progress(r.picked.size(), r.picked.size() + left.size() + r.missed.size());
@@ -107,7 +125,7 @@ final class CoachPick {
                     r.missed.add(n);
                     h.log("'" + n + "' 세 번 눌러도 체크가 안 켜짐 — 건너뜀");
                 }
-                if (!sel) break; // 고르는 화면이 막 떴다 → 화면을 새로 읽고
+                if (!sel || !ok) break; // 고르는 화면이 막 떴거나 눌렀는데 확인이 안 됨 → 화면을 새로 읽고
             }
             if (left.isEmpty()) break;
             if (did) continue; // 같은 화면을 한 번 더 보고 (줄이 다시 그려진다)

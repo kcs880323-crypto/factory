@@ -81,7 +81,8 @@ public class CoachTests {
         final java.util.Set<String> on = new java.util.LinkedHashSet<>(), hide = new java.util.HashSet<>(), dead = new java.util.HashSet<>();
         final java.util.List<String> logs = new java.util.ArrayList<>();
         int top, page = 8, opened, moves, refuse, refuseAfterStart, loseAt = -1, blank, stopAt = -1, startGives = 2;
-        boolean sel, upDead;
+        boolean sel, upDead, menu, menuCloses; // 1.33 menu = 파일 메뉴가 목록을 덮음
+        int menuEvery, taps, menus, starts;
 
         FakeFiles(java.util.List<String> all) {
             this.all = all;
@@ -89,7 +90,7 @@ public class CoachTests {
         }
 
         public java.util.List<String> visible() {
-            if (blank > 0) return new java.util.ArrayList<>();
+            if (blank > 0 || menu) return new java.util.ArrayList<>();
             java.util.List<String> v = new java.util.ArrayList<>();
             for (int i = top; i < Math.min(all.size(), top + page); i++) if (!hide.contains(all.get(i))) v.add(all.get(i));
             return v;
@@ -118,7 +119,9 @@ public class CoachTests {
         }
 
         public int start(String n) {
+            starts++;
             if (startGives <= 0) return startGives;
+            if (menu) return 0; // 줄이 안 보여 아무것도 못 보냄
             sel = true;
             if (startGives == 2) on.add(n);
             refuse = refuseAfterStart;
@@ -126,22 +129,32 @@ public class CoachTests {
         }
 
         public boolean selecting() {
-            return sel;
+            return sel && !menu;
         }
 
         public Boolean checked(String n) {
-            return sel ? on.contains(n) : null;
+            return sel && !menu ? on.contains(n) : null;
         }
 
         public boolean tap(String n) {
             if (!sel) opened++; // 고르는 화면이 아니면 파일이 열려 버린다
-            if (dead.contains(n)) return false;
+            if (menu || dead.contains(n)) return false;
             if (!on.remove(n)) on.add(n);
+            if (menuEvery > 0 && ++taps % menuEvery == 0) { // 눌러서 켜졌는데 메뉴가 떠서 확인을 못 함
+                menu = true;
+                menus++;
+                return false;
+            }
             return on.contains(n);
         }
 
         public void calm() {
             if (blank > 0) blank--;
+            if (menu && menuCloses) { // 뒤로로 닫으면 고르던 것까지 풀리는 화면
+                sel = false;
+                on.clear();
+            }
+            menu = false;
         }
 
         public boolean stopped() {
@@ -154,6 +167,45 @@ public class CoachTests {
 
         public void progress(int p, int t) {
         }
+    }
+
+    /** 찰스님 기록 2026-12-23 07:58: 544개 중 30개 — 두 개 고르고 세 번째를 누르자 파일 메뉴(즐겨찾기에 추가·이동·…)가 목록을 덮음 → '고르는 화면이 안 뜸'으로 끝내고 2개만 지움. */
+    private static void v133() {
+        System.out.println("1.33 파일 삭제 (찰스님 기록 07:58 — 544개를 훑고 30개 중 2개만)");
+        java.util.List<String> all = new java.util.ArrayList<>(), del = new java.util.ArrayList<>();
+        for (int i = 0; i < 544; i++) all.add("문서_" + i + ".pdf");
+        for (int i = 0; i < 30; i++) {
+            int at = i < 4 ? 543 - i : 12 + i * 17; // 맨 아래에 넷이 모여 있음
+            all.set(at, "앱-1." + i + ".apk");
+            del.add("앱-1." + i + ".apk");
+        }
+        for (int every : new int[]{2, 1, 5}) {
+            FakeFiles f = new FakeFiles(all);
+            f.menuEvery = every;
+            CoachPick.Result r = CoachPick.run(all, del, f);
+            check("누를 때 " + every + "번에 한 번 메뉴가 덮어도 30개 모두", r.end.isEmpty() && r.picked.size() == 30 && r.missed.isEmpty() && f.on.equals(new java.util.LinkedHashSet<>(r.picked)) && f.opened == 0 && f.menus > 0 && f.starts == 1,
+                    r.picked.size() + "/30 끝 '" + r.end + "' 메뉴 " + f.menus + " 시작 " + f.starts);
+        }
+        FakeFiles f = new FakeFiles(all);
+        f.menuEvery = 7;
+        f.menuCloses = true;
+        CoachPick.Result r = CoachPick.run(all, del, f);
+        check("메뉴를 닫을 때 고른 것까지 풀리면 골랐다고 하지 않음 · 파일을 열지 않음", CoachPick.LOST.equals(r.end) && r.picked.isEmpty() && r.missed.size() == 30 && f.opened == 0, r.end + r.picked);
+        f = new FakeFiles(all);
+        f.loseAt = 40;
+        f.menuEvery = 6;
+        r = CoachPick.run(all, del, f);
+        check("고르는 화면이 한 번 풀리고 메뉴도 뜨면 다시 골라 30개", r.picked.size() == 30 && f.on.equals(new java.util.LinkedHashSet<>(r.picked)) && f.opened == 0, r.picked.size() + r.end);
+        // 화면 맨 위 숫자 (기록의 글 차례 그대로)
+        check("'3 · 취소 · 파일 이름…'에서 고른 개수 3", CoachPolicy.bareCount(java.util.Arrays.asList("3", "취소", "앱-1.2.apk", "알 수 없음", "11월 17일 ‎오전 11:39", "268 KB")) == 3, "");
+        check("파일 이름 뒤의 숫자·숫자 둘·없음은 모름", CoachPolicy.bareCount(java.util.Arrays.asList("취소", "앱-1.2.apk", "3")) == -1 && CoachPolicy.bareCount(java.util.Arrays.asList("3", "12", "앱-1.2.apk")) == -1
+                && CoachPolicy.bareCount(java.util.Arrays.asList("항목 선택")) == -1 && CoachPolicy.bareCount(null) == -1, "");
+        String part = CoachPolicy.trashPartly(27, 30, "");
+        check("다 못 옮겼으면 옮긴 수와 남은 수", part.startsWith("⚠ 30개 중 27개는 휴지통으로 옮겼어요.") && part.contains("나머지 3개는 고르지 못했어요 — 한 번 더") && CoachPolicy.stuck(part), part);
+        part = CoachPolicy.trashPartly(27, 30, "■ 멈췄어요 — 지운 것은 없어요.");
+        check("옮긴 뒤 멈추면 '지운 것은 없어요'라고 하지 않음", part.startsWith("■ 멈췄어요 — 30개 중 27개는") && !part.contains("없어요"), part);
+        part = CoachPolicy.trashPartly(2, 30, "⚠ 고른 개수가 맞지 않아(예상 5개, 화면 6개) 지우지 않았어요 — 화면을 확인해 주세요.");
+        check("까닭도 함께", part.contains("나머지 28개는 고르지 못했어요 (고른 개수가 맞지 않아"), part);
     }
 
     private static void v130() {
@@ -2159,6 +2211,7 @@ public class CoachTests {
         v128();
         v129();
         v132();
+        v133();
         v130();
         v130book();
         v130think();
