@@ -244,3 +244,5 @@
 - [x] **1.18** (찰스님 🧾 기록: '사진제외 중복파일'이 사진 정리 창으로 · 413개 훑고 지울 것 6개 정한 뒤 고르다 NullPointerException · 60쪽 한도):
   kids()로 getChild null 건너뜀(ArrayDeque NPE), [오류] 줄에 코드 위치(errWhere), '사진 제외' → 파일 정리 + 사진 파일 빼기, 훑기 150쪽·쪽 기록 줄임. CoachTests 287.
   coach-v18.apk 전달. selftest 137/137, app-releases 게시 331878d(복호화 cmp SAME). 다음에 막히면 또 🧾 기록 [복사]를 받아 본다.
+- [ ] **1.19** (찰스님 캡처: 타자 칠 때 키보드가 글 쓰는 칸을 가림): 글 창을 위쪽 + ScrollView + WindowInsets(ime) 만큼 비우기,
+  창이 열린 동안 얼굴 숨김(faceAside). coach-v19.apk 전달. selftest 진행 중($SP/selftestcoach19.log) → 통과하면 publish.

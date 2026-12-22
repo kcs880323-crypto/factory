@@ -346,6 +346,31 @@ public class CoachService extends AccessibilityService {
         return face != null && face.getParent() != null;
     }
 
+    /**
+     * 1.19 글로 시키는 창이 열려 있는 동안 얼굴을 잠깐 숨긴다 (찰스님 캡처: 얼굴이 창의 안내 글을 가림).
+     * 보이지 않게 + 손가락도 통과(FLAG_NOT_TOUCHABLE) — 창이 닫히거나 3분이 지나면 다시.
+     */
+    static void faceAside(boolean aside) {
+        CoachService s = instance;
+        if (s != null) s.main.post(() -> s.setFaceAside(aside));
+    }
+
+    private final Runnable faceBack = () -> setFaceAside(false);
+
+    private void setFaceAside(boolean aside) {
+        main.removeCallbacks(faceBack);
+        if (face == null || faceLp == null || wm == null) return;
+        face.setVisibility(aside ? View.INVISIBLE : View.VISIBLE);
+        if (aside) faceLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else faceLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        try {
+            if (face.getParent() != null) wm.updateViewLayout(face, faceLp);
+        } catch (RuntimeException ignored) {
+            // 얼굴 창이 막 떨어짐
+        }
+        if (aside) main.postDelayed(faceBack, 180_000);
+    }
+
     /** 코치 화면의 [얼굴 다시 띄우기]: 떼었다가 다시 붙인다. */
     void reshowFace() {
         removeOverlay();

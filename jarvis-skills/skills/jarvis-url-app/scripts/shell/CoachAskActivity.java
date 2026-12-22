@@ -26,6 +26,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -33,6 +34,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -93,6 +95,10 @@ public class CoachAskActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         hideKeyboard();
+        textOpen = false;
+        CoachService.faceAside(false);
+        root.setOnApplyWindowInsetsListener(null);
+        root.setPadding(0, 0, 0, 0);
         root.removeAllViews();
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
@@ -355,11 +361,15 @@ public class CoachAskActivity extends Activity {
 
     // ---------- 글로 쓰는 창 ----------
 
+    private boolean textOpen;
+
     private void showText() {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         getWindow().setDimAmount(0.45f);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        textOpen = true;
+        CoachService.faceAside(true); // 1.19 얼굴이 창의 글을 가리지 않게 잠깐 숨김
         root.removeAllViews();
         barText = null;
         barMic = null;
@@ -416,10 +426,35 @@ public class CoachAskActivity extends Activity {
         row.addView(go);
         panel.addView(row);
 
+        // 1.19 (찰스님 캡처: 타자 칠 때 키보드가 글 쓰는 칸을 가림) — 안드로이드 15+ 는 앱이 화면 끝까지 그려서(edge-to-edge)
+        // ADJUST_RESIZE 로 창이 줄지 않는다 → 키보드·상태 줄 높이만큼 직접 비워 두고, 창은 위쪽에 두고, 넘치면 스크롤
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.addView(panel);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        lp.setMargins(dp(18), dp(40), dp(18), dp(40));
-        root.addView(panel, lp);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(dp(14), dp(16), dp(14), dp(12));
+        root.addView(sv, lp);
+        root.setOnApplyWindowInsetsListener((v, in) -> {
+            int top, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = in.getInsets(WindowInsets.Type.ime() | WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                top = i.top;
+                bottom = i.bottom;
+            } else {
+                top = in.getSystemWindowInsetTop();
+                bottom = in.getSystemWindowInsetBottom();
+            }
+            if (v.getPaddingTop() != top || v.getPaddingBottom() != bottom) {
+                v.setPadding(0, top, 0, bottom);
+                sv.post(() -> { // 키보드가 올라오면 글 칸과 버튼이 보이게
+                    View f = input;
+                    if (f != null) sv.smoothScrollTo(0, Math.max(0, f.getBottom() + dp(70) - sv.getHeight()));
+                });
+            }
+            return in;
+        });
+        root.requestApplyInsets();
         input.requestFocus();
     }
 
@@ -460,6 +495,18 @@ public class CoachAskActivity extends Activity {
         stopListening();
         finish();
         overridePendingTransition(0, 0);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (textOpen) CoachService.faceAside(true);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CoachService.faceAside(false); // 창을 떠나면 얼굴은 다시
     }
 
     @Override
