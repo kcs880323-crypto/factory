@@ -171,6 +171,40 @@ public class CoachService extends AccessibilityService {
         prefs(c).edit().putString("kakao_alias", o.toString()).apply();
     }
 
+    // ---------- 1.21 앱 → 폴더 (찰스님이 정한 것, 폰에만) ----------
+
+    static java.util.Map<String, String> folderLearned(Context c) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        try {
+            JSONObject o = new JSONObject(prefs(c).getString("folder_learned", "{}"));
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String v = o.optString(k, "").trim();
+                if (!k.isEmpty() && !v.isEmpty()) m.put(k, v);
+            }
+        } catch (Exception ignored) {
+            // 깨진 값이면 빈 목록
+        }
+        return m;
+    }
+
+    static void putFolderLearned(Context c, String app, String folder) {
+        java.util.Map<String, String> m = folderLearned(c);
+        String k = CoachPolicy.norm(app);
+        if (k.isEmpty() || folder == null || folder.trim().isEmpty()) return;
+        m.remove(k);
+        m.put(k, folder.trim());
+        JSONObject o = new JSONObject();
+        try {
+            int skip = Math.max(0, m.size() - 200), i = 0;
+            for (java.util.Map.Entry<String, String> e : m.entrySet()) if (i++ >= skip) o.put(e.getKey(), e.getValue());
+        } catch (Exception ignored) {
+            // 넣을 수 없는 값 없음
+        }
+        prefs(c).edit().putString("folder_learned", o.toString()).apply();
+    }
+
     // ---------- 1.14 배운 것 (폰에만 저장) ----------
 
     static List<CoachPolicy.Tip2> tips(Context c) {
@@ -755,6 +789,26 @@ public class CoachService extends AccessibilityService {
             log("길", "배우기 말로 처리 (보여 주기·기억·목록)");
             return;
         }
+        // 1.21 홈 화면 앱 폴더 정리 (찰스님 "앱정리 요청은 못하네 알아서 폴더 정리등") — 앱 이름은 서버에 보내지 않고 폰 안에서
+        if (folderAskApp != null && System.currentTimeMillis() - folderAskAt < 180_000) {
+            String ans = CoachPolicy.answerFolder(text, folderAskList);
+            if (ans != null && (text.trim().length() <= 25 || text.contains("폴더") || text.contains("넣"))) {
+                CoachPolicy.FolderCmd fa = new CoachPolicy.FolderCmd();
+                fa.app = folderAskApp;
+                fa.folder = ans;
+                folderAskApp = null;
+                log("길", "앱 폴더 — 물어본 답 '" + ans + "'");
+                runFolder(text, fa);
+                return;
+            }
+        }
+        CoachPolicy.FolderCmd fcmd = CoachPolicy.folderCommand(text);
+        if (fcmd != null) {
+            log("길", "앱 폴더 정리 (" + (fcmd.all ? "홈 화면 전체" : "앱 '" + fcmd.app + "'") + (fcmd.folder.isEmpty() ? "" : " · 폴더 '" + fcmd.folder + "'")
+                    + (fcmd.auto ? " · 알아서" : "") + ") — 폰 안에서");
+            runFolder(text, fcmd);
+            return;
+        }
         // 1.7: 사진 정리(캡처·중복)는 서버에 묻지 않고 폰 안에서 — 사진 정리 창이 개수를 보여 주고, 안드로이드 확인 창에서 허용해야 휴지통으로
         boolean[] photos = CoachPolicy.photoCleanup(text);
         if (photos != null) {
@@ -1266,7 +1320,10 @@ public class CoachService extends AccessibilityService {
             if (r != null) return r;
         }
         if (cmd.goal.isEmpty()) return "✅ " + (cmd.say.isEmpty() ? "했어요." : cmd.say);
+        tapOnce = false;
         boolean nudge = false, nudged = false;
+        String repSig = "", repGoal = null; // 1.21 같은 화면에서 같은 동작 되풀이 (찰스님 기록: '네이버 메일 홈페이지' 6번)
+        int rep = 0;
         for (int step = 1; step <= CoachPolicy.MAX_STEPS; step++) {
             if (planStop) return "■ 멈췄어요.";
             waitSettle();
@@ -1297,7 +1354,7 @@ public class CoachService extends AccessibilityService {
                     for (int k = 0; k < learned.length() && l2.length() < 8; k++) l2.put(learned.optString(k));
                     learned = l2;
                 }
-                body.put("goal", nudge ? CoachPolicy.needActions(cmd.goal) : cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
+                body.put("goal", nudge ? CoachPolicy.needActions(cmd.goal) : repGoal != null ? repGoal : cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
                         .put("nodes", s.nodes).put("step", step).put("explicit_command", true).put("history", historyJson())
                         .put("learned", learned);
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
@@ -1313,12 +1370,25 @@ public class CoachService extends AccessibilityService {
                 return "코치 서버에 닿지 못했어요 (" + r.why + ").";
             }
             JSONObject o = r.body;
-            {
-                StringBuilder la = new StringBuilder();
-                for (CoachPolicy.Action a : CoachPolicy.actions(o.optJSONArray("actions"))) la.append(la.length() == 0 ? "" : ", ").append(CoachPolicy.logAction(a));
-                log("PC", "계획" + (nudge ? "(동작으로 다시)" : "") + ": " + (la.length() == 0 ? "동작 없음" : la) + (o.optBoolean("done", false) ? " · done" : "")
-                        + (o.optString("say", "").isEmpty() ? "" : " · 말 '" + CoachPolicy.cut(o.optString("say", ""), 60) + "'"));
+            StringBuilder la = new StringBuilder();
+            for (CoachPolicy.Action a : CoachPolicy.actions(o.optJSONArray("actions"))) la.append(la.length() == 0 ? "" : ", ").append(CoachPolicy.logAction(a));
+            log("PC", "계획" + (nudge ? "(동작으로 다시)" : "") + (repGoal != null ? "(다른 방법으로)" : "") + ": " + (la.length() == 0 ? "동작 없음" : la)
+                    + (o.optBoolean("done", false) ? " · done" : "") + (o.optString("say", "").isEmpty() ? "" : " · 말 '" + CoachPolicy.cut(o.optString("say", ""), 60) + "'"));
+            String sigNow = s.sig + "|" + la;
+            if (la.length() > 0 && !o.optBoolean("done", false) && sigNow.equals(repSig)) rep++;
+            else {
+                rep = 1;
+                repSig = sigNow;
+                if (la.length() > 0) repGoal = null;
             }
+            if (rep >= 4) return "같은 화면에서 같은 동작('" + CoachPolicy.cut(la.toString(), 40) + "')을 되풀이해도 바뀌지 않아 멈췄어요 — "
+                    + "📘 학습시키기로 한 번 보여 주시면 다음엔 그대로 해요.";
+            if (rep == 3) { // 세 번째는 하지 않고 다른 방법을 부탁
+                repGoal = CoachPolicy.repeatHint(cmd.goal, la.toString(), 2);
+                log("길", "같은 동작 되풀이 → 다른 방법을 부탁");
+                continue;
+            }
+            tapOnce = rep == 2; // 두 번째는 진짜 손가락으로 (웹 화면 링크는 접근성 누르기가 '됨'이어도 안 넘어갈 때가 있다)
             if (o.optBoolean("private", false) || o.optBoolean("blocked", false)) {
                 return CoachPolicy.messenger(s.pkg, s.label) ? "🔒 PC 자비스가 이 대화 앱 화면을 아직 막고 있어요 — 풀어 달라고 부탁해 뒀어요."
                         : "🔒 보호하는 화면이라 멈췄어요.";
@@ -1335,6 +1405,7 @@ public class CoachService extends AccessibilityService {
                     return res;
                 }
             }
+            tapOnce = false;
             if (o.optBoolean("done", false)) return "✅ " + (say.isEmpty() ? "다 했어요." : say);
             if (acts.isEmpty()) {
                 // 1.15 (찰스님 "방법을 알려 주고 멈추면 어떡해 — 진행까지"): 말만 오면 한 번 더 '동작으로' 부탁
@@ -1539,8 +1610,15 @@ public class CoachService extends AccessibilityService {
         if (CoachPolicy.needsConfirm(a, nodeText, "")) {
             if (!confirm(CoachPolicy.confirmText(cmd, a), CoachPolicy.KIND_KAKAO.equals(cmd.kind))) return "취소했어요 — 누르지 않았어요.";
         }
+        if (tapOnce && !longPress && x >= 0 && y >= 0) {
+            tapOnce = false;
+            log("동작", "같은 누르기 두 번째 — 손가락으로 톡");
+            return tap(x, y) ? (sleep(900) ? null : "■ 멈췄어요.") : "버튼을 누르지 못했어요.";
+        }
         return press(n, x, y, longPress) ? (sleep(700) ? null : "■ 멈췄어요.") : "버튼을 누르지 못했어요.";
     }
+
+    private volatile boolean tapOnce;
 
     /** 누르기 / 1.14 길게 누르기: 누를 수 있는(길게 누를 수 있는) 바깥 노드에 동작을 보내고, 안 되면 그 자리를 손가락으로. */
     private boolean press(AccessibilityNodeInfo n, int x, int y, boolean longPress) {
@@ -3135,6 +3213,540 @@ public class CoachService extends AccessibilityService {
             kids(q, n);
         }
         return "글 " + t + " · 체크 칸 " + boxes;
+    }
+
+    // ---------- 1.21 홈 화면 앱 폴더 정리 ----------
+
+    private volatile String folderAskApp;
+    private volatile List<String> folderAskList;
+    private volatile long folderAskAt;
+
+    /** 홈 화면에서 보이는 아이콘 (앱 또는 폴더). */
+    static final class HomeIcon {
+        String label = "";
+        boolean folder, dock;
+        int page;
+        final Rect r = new Rect();
+    }
+
+    private void runFolder(String heard, CoachPolicy.FolderCmd fc) {
+        if (planRunning) {
+            ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
+            return;
+        }
+        planRunning = true;
+        planStop = false;
+        localNote = null;
+        String end;
+        try {
+            end = folderLoop(fc);
+        } catch (RuntimeException e) {
+            log("오류", CoachPolicy.errWhere(e));
+            end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
+        } finally {
+            planRunning = false;
+        }
+        log("끝", end);
+        final String fin = end, note = localNote;
+        localNote = null;
+        final String shown = note == null || note.isEmpty() ? fin : fin + "\n" + note;
+        ui(() -> {
+            refreshRing();
+            showMessage(fin.startsWith("✅") ? "🗂 앱 폴더" : fin.startsWith("❓") ? "🗂 어느 폴더에?" : "시키기", shown, false);
+        });
+        afterTask(heard, fin);
+    }
+
+    private String folderLoop(CoachPolicy.FolderCmd fc) {
+        ui(() -> {
+            setRing("run");
+            showRunning("▶ 🗂 홈 화면 보는 중…");
+        });
+        List<List<HomeIcon>> pages = homePages();
+        if (pages == null) return "■ 멈췄어요.";
+        if (pages.isEmpty()) return "홈 화면을 읽지 못했어요.";
+        List<HomeIcon> folders = new ArrayList<>(), apps = new ArrayList<>();
+        java.util.Set<String> seenApp = new java.util.HashSet<>();
+        for (List<HomeIcon> pg : pages)
+            for (HomeIcon h : pg) {
+                if (h.folder) folders.add(h);
+                else if (seenApp.add(CoachPolicy.norm(h.label))) apps.add(h);
+            }
+        List<String> names = new ArrayList<>();
+        for (HomeIcon f : folders) names.add(f.label);
+        log("폴더", "홈 화면 " + pages.size() + "쪽 · 폴더 " + names + " · 앱 " + apps.size() + "개");
+        if (folders.isEmpty()) {
+            log("폴더", "폴더를 못 찾음 — 화면: " + screenDiag());
+            return "홈 화면에서 폴더를 찾지 못했어요 — 먼저 폴더를 하나 만들어 주세요 (앱 아이콘을 다른 앱 위로 끌어다 놓으면 폴더가 생겨요). "
+                    + "🧾 기록 보기에 홈 화면에서 읽은 것을 적어 뒀어요.";
+        }
+        java.util.Map<String, String> learned = folderLearned(this);
+        if (fc.all) return tidyHome(pages, folders, apps, learned);
+
+        String app = fc.app, want = fc.folder;
+        if (want.isEmpty()) {
+            String[] sp = CoachPolicy.splitAppFolder(app, names); // '카카오뱅크 금융 폴더에'
+            if (sp != null) {
+                app = sp[0];
+                want = sp[1];
+            }
+        }
+        HomeIcon appIcon = null;
+        int best = 0;
+        for (HomeIcon h : apps) {
+            int sc = CoachPolicy.appScore(h.label, app);
+            if (sc > best) {
+                best = sc;
+                appIcon = h;
+            }
+        }
+        String appLabel = appIcon != null ? appIcon.label : app;
+        log("폴더", "앱 '" + app + "' → 홈 화면에서 " + (appIcon == null ? "못 찾음 (앱 추가 목록에서 찾음)" : "'" + appIcon.label + "' " + (appIcon.page + 1) + "쪽"));
+        HomeIcon target = null;
+        String why = "";
+        if (!want.isEmpty()) {
+            for (HomeIcon f : folders) if (CoachPolicy.norm(f.label).equals(CoachPolicy.norm(want))) target = f;
+            if (target == null) for (HomeIcon f : folders) if (CoachPolicy.norm(f.label).contains(CoachPolicy.norm(want)) && !CoachPolicy.norm(want).isEmpty()) target = f;
+            if (target == null) return "'" + want + "' 폴더를 홈 화면에서 찾지 못했어요. 있는 폴더: " + String.join(", ", shownNames(folders)) + ".";
+        } else {
+            String pick = CoachPolicy.pickFolder(appLabel, names, null, learned);
+            List<List<String>> contents = null;
+            if (pick == null) {
+                contents = folderContents(folders);
+                if (contents == null) return "■ 멈췄어요.";
+                pick = CoachPolicy.pickFolder(appLabel, names, contents, learned);
+            }
+            if (pick == null) {
+                folderAskApp = appLabel;
+                folderAskList = new ArrayList<>(names);
+                folderAskAt = System.currentTimeMillis();
+                return "❓ '" + appLabel + "'은(는) 어느 폴더에 넣을까요? 홈 화면 폴더: " + String.join(", ", shownNames(folders, contents))
+                        + "\n폴더 이름만 말해 주세요 — 다음부터는 기억해서 알아서 넣어요.";
+            }
+            for (HomeIcon f : folders) if (f.label.equals(pick)) target = f;
+            why = learned.containsKey(CoachPolicy.norm(appLabel)) ? "전에 정해 주신 곳" : "비슷한 앱이 있는 폴더";
+            log("폴더", "알아서 고름: '" + pick + "' (" + why + ")");
+        }
+        if (target == null) return "폴더를 고르지 못했어요.";
+        List<String> fails = new ArrayList<>();
+        List<String> moved = moveIntoFolder(java.util.Collections.singletonList(appLabel), target, fails);
+        if (moved == null) return "■ 멈췄어요.";
+        if (moved.isEmpty()) return "'" + appLabel + "'을(를) '" + target.label + "' 폴더에 넣지 못했어요" + (fails.isEmpty() ? "" : " — " + fails.get(0))
+                + ". 🧾 기록 보기에서 어디서 막혔는지 볼 수 있어요.";
+        putFolderLearned(this, appLabel, target.label);
+        return "✅ '" + moved.get(0) + "'을(를) '" + target.label + "' 폴더에 넣었어요" + (why.isEmpty() ? "." : " (" + why + ").");
+    }
+
+    private static List<String> shownNames(List<HomeIcon> folders) {
+        return shownNames(folders, null);
+    }
+
+    private static List<String> shownNames(List<HomeIcon> folders, List<List<String>> contents) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < folders.size(); i++)
+            out.add(CoachPolicy.folderShown(folders.get(i).label, contents != null && i < contents.size() ? contents.get(i) : null));
+        return out;
+    }
+
+    /** 홈 화면 전체: 폴더 밖 앱(아래 고정 줄 빼고)을 맞는 폴더에. 확인 카드를 보여 준 뒤 폴더마다 한 번에 넣는다. */
+    private String tidyHome(List<List<HomeIcon>> pages, List<HomeIcon> folders, List<HomeIcon> apps, java.util.Map<String, String> learned) {
+        List<String> names = new ArrayList<>();
+        for (HomeIcon f : folders) names.add(f.label);
+        List<List<String>> contents = folderContents(folders);
+        if (contents == null) return "■ 멈췄어요.";
+        List<String[]> moves = new ArrayList<>();
+        List<String> unknown = new ArrayList<>();
+        for (HomeIcon a : apps) {
+            if (a.dock) continue; // 아래 고정 줄은 그대로
+            String f = CoachPolicy.pickFolder(a.label, names, contents, learned);
+            if (f == null) unknown.add(a.label);
+            else moves.add(new String[]{a.label, f});
+        }
+        log("폴더", "정리 계획: " + moves.size() + "개 넣기 · 못 정함 " + unknown);
+        if (moves.isEmpty()) {
+            localNote = unknown.isEmpty() ? null : "정하지 못한 앱: " + String.join(", ", unknown.subList(0, Math.min(10, unknown.size())));
+            return "폴더에 넣을 앱을 정하지 못했어요 — 'BluegateV 업무 폴더에 넣어 줘'처럼 한 번 말해 주시면 기억해서 다음부터 알아서 넣어요.";
+        }
+        if (!confirm(CoachPolicy.folderPlanText(moves, unknown), false)) return "취소했어요 — 옮기지 않았어요.";
+        java.util.LinkedHashMap<String, List<String>> byFolder = new java.util.LinkedHashMap<>();
+        for (String[] m : moves) {
+            List<String> l = byFolder.get(m[1]);
+            if (l == null) byFolder.put(m[1], l = new ArrayList<>());
+            l.add(m[0]);
+        }
+        int done = 0;
+        List<String> fails = new ArrayList<>();
+        for (java.util.Map.Entry<String, List<String>> e : byFolder.entrySet()) {
+            HomeIcon target = null;
+            for (HomeIcon f : folders) if (f.label.equals(e.getKey())) target = f;
+            if (target == null) continue;
+            progress("🗂 '" + e.getKey() + "' 폴더에 " + e.getValue().size() + "개 넣는 중… (" + done + "/" + moves.size() + ")");
+            List<String> moved = moveIntoFolder(e.getValue(), target, fails);
+            if (moved == null) return "■ 멈췄어요." + (done > 0 ? " (" + done + "개는 넣었어요)" : "");
+            done += moved.size();
+        }
+        if (!fails.isEmpty()) localNote = "못 넣은 앱: " + String.join(", ", fails.subList(0, Math.min(8, fails.size())));
+        return (done > 0 ? "✅ 앱 " + done + "개를 폴더 " + byFolder.size() + "곳에 넣었어요." : "앱을 폴더에 넣지 못했어요 — 🧾 기록 보기에서 어디서 막혔는지 볼 수 있어요.")
+                + (unknown.isEmpty() ? "" : " 정하지 못한 앱 " + unknown.size() + "개는 그대로 뒀어요.");
+    }
+
+    /** 홈 키로 첫 쪽에 간 뒤 오른쪽으로 넘기며 쪽마다 아이콘을 읽는다 (최대 8쪽). 멈추면 null. */
+    private List<List<HomeIcon>> homePages() {
+        List<List<HomeIcon>> out = new ArrayList<>();
+        if (!goHome()) return null;
+        homePkg = rootPkg();
+        log("폴더", "홈 화면 앱: " + homePkg);
+        if (homePkg.isEmpty() || getPackageName().equals(homePkg)) return out;
+        String lastSig = null;
+        for (int pg = 0; pg < 8; pg++) {
+            if (planStop) return null;
+            List<HomeIcon> icons = homeIcons(pg);
+            String sig = iconsSig(icons);
+            if (sig.equals(lastSig) || !homePkg.equals(rootPkg())) break; // 더 넘어가지 않음 (끝) 또는 다른 화면
+            out.add(icons);
+            lastSig = sig;
+            scroll("right");
+            if (!sleep(700)) return null;
+            waitSettle();
+        }
+        return out;
+    }
+
+    private String homePkg = "";
+
+    private boolean goHome() {
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        if (!sleep(900)) return false;
+        waitSettle();
+        return !planStop;
+    }
+
+    /** 첫 쪽에서 page 번 넘긴 쪽으로. */
+    private boolean goPage(int page) {
+        if (!goHome()) return false;
+        for (int i = 0; i < page; i++) {
+            scroll("right");
+            if (!sleep(700)) return false;
+            waitSettle();
+        }
+        return true;
+    }
+
+    private static String iconsSig(List<HomeIcon> icons) {
+        StringBuilder b = new StringBuilder();
+        for (HomeIcon h : icons) b.append(h.folder ? 'F' : 'A').append(h.label).append('@').append(h.r.centerX() / 20).append(',').append(h.r.centerY() / 20).append('|');
+        return b.toString();
+    }
+
+    /** 지금 홈 화면의 앱·폴더 아이콘 (위젯 안은 보지 않음). */
+    private List<HomeIcon> homeIcons(int page) {
+        List<HomeIcon> out = new ArrayList<>();
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return out;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        java.util.Set<String> dup = new java.util.HashSet<>();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (CoachPolicy.lowerCls(n.getClassName()).contains("appwidget")) continue;
+            String t = str(n.getText()).trim(), d = str(n.getContentDescription()).trim();
+            if ((n.isClickable() || n.isLongClickable()) && !n.isEditable() && (!t.isEmpty() || !d.isEmpty())) {
+                String fn = CoachPolicy.folderName(t, d);
+                String label = fn != null ? fn : CoachPolicy.iconLabel(t, d);
+                if (fn != null || CoachPolicy.homeLabel(label)) {
+                    HomeIcon ic = new HomeIcon();
+                    ic.label = label;
+                    ic.folder = fn != null;
+                    ic.page = page;
+                    n.getBoundsInScreen(ic.r);
+                    ic.dock = ic.r.top > h * 0.80;
+                    if (!ic.r.isEmpty() && dup.add((ic.folder ? "F" : "A") + label + "@" + ic.r.centerX() + "," + ic.r.centerY())) out.add(ic);
+                    continue; // 아이콘 안쪽은 더 보지 않음
+                }
+            }
+            kids(q, n);
+        }
+        return out;
+    }
+
+    private java.util.Set<String> labelSet() {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        for (HomeIcon h : homeIcons(0)) s.add(h.label);
+        return s;
+    }
+
+    /** 폴더를 하나씩 열어 안의 앱 이름을 읽는다 (최대 15개, 연 김에 닫음). 멈추면 null. */
+    private List<List<String>> folderContents(List<HomeIcon> folders) {
+        List<List<String>> out = new ArrayList<>();
+        int cur = -1;
+        for (int i = 0; i < folders.size(); i++) {
+            if (planStop) return null;
+            if (i >= 15) {
+                out.add(new ArrayList<>());
+                continue;
+            }
+            HomeIcon f = folders.get(i);
+            progress("🗂 폴더 살펴보는 중… " + (i + 1) + "/" + folders.size());
+            if (f.page != cur) {
+                if (!goPage(f.page)) return null;
+                cur = f.page;
+            }
+            java.util.Set<String> before = labelSet();
+            if (!openFolder(f)) {
+                out.add(new ArrayList<>());
+                continue;
+            }
+            List<String> in = new ArrayList<>();
+            for (HomeIcon h : homeIcons(f.page)) if (!h.folder && !before.contains(h.label) && CoachPolicy.homeLabel(h.label)) in.add(h.label);
+            out.add(in);
+            log("폴더", "'" + CoachPolicy.folderShown(f.label, in) + "' 안: " + in);
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            if (!sleep(600)) return null;
+        }
+        return out;
+    }
+
+    /** 폴더 아이콘을 눌러 연다 (이름으로 다시 찾고, 이름이 없으면 그 자리). */
+    private boolean openFolder(HomeIcon f) {
+        HomeIcon now = null;
+        for (HomeIcon h : homeIcons(f.page))
+            if (h.folder && (f.label.isEmpty() ? Math.abs(h.r.centerX() - f.r.centerX()) < 40 && Math.abs(h.r.centerY() - f.r.centerY()) < 40
+                    : h.label.equals(f.label))) now = h;
+        if (now == null) {
+            log("폴더", "'" + f.label + "' 폴더가 그 자리에 없음");
+            return false; // 엉뚱한 앱을 열지 않게
+        }
+        Rect rc = now.r;
+        AccessibilityNodeInfo n = nodeAt(rc.centerX(), rc.centerY());
+        boolean ok = n != null && n.getPackageName() != null && !getPackageName().contentEquals(n.getPackageName())
+                ? press(n, rc.centerX(), rc.centerY(), false) : tap(rc.centerX(), rc.centerY());
+        if (!ok || !sleep(900)) return false;
+        waitSettle();
+        return true;
+    }
+
+    /**
+     * 폴더를 열고 [+ 앱 추가] → 앱을 골라(안 보이면 검색 칸에 이름) → [완료]. + 단추가 없으면 같은 쪽에 보이는 앱을 폴더 위로 끌어다 놓는다.
+     * 넣은 앱 이름 목록, 멈추면 null.
+     */
+    private List<String> moveIntoFolder(List<String> apps, HomeIcon folder, List<String> fails) {
+        List<String> moved = new ArrayList<>();
+        if (!goPage(folder.page)) return null;
+        java.util.Set<String> before = labelSet();
+        if (!openFolder(folder)) {
+            log("폴더", "'" + folder.label + "' 폴더를 열지 못함");
+            fails.addAll(apps);
+            return moved;
+        }
+        AccessibilityNodeInfo add = findButton("앱 추가", "Add apps", "Add app", "추가", "Add", "+");
+        if (add == null) add = findDescLike("추가", "add");
+        log("폴더", "'" + folder.label + "' 열림 · 앱 추가 단추 " + (add == null ? "없음 — 화면: " + screenDiag() : "찾음 '" + CoachPolicy.cut(texts(add), 20) + "'"));
+        if (add == null) { // 끌어다 놓기로
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            if (!sleep(600)) return null;
+            for (String a : apps) {
+                String r = dragIntoFolder(a, folder);
+                if (r == null) moved.add(a);
+                else {
+                    fails.add(a);
+                    log("폴더", "'" + a + "' 끌어다 놓기: " + r);
+                }
+                if (planStop) return null;
+            }
+            return moved;
+        }
+        Rect rc = new Rect();
+        add.getBoundsInScreen(rc);
+        if (!press(add, rc.centerX(), rc.centerY(), false) || !sleep(1200)) return planStop ? null : moved;
+        waitSettle();
+        int picked = 0;
+        List<String> pickedNames = new ArrayList<>();
+        for (String a : apps) {
+            if (planStop) return null;
+            AccessibilityNodeInfo row = pickerApp(a);
+            boolean searched = false;
+            if (row == null) {
+                AccessibilityNodeInfo box = editBox();
+                if (box != null && setText(box, a)) {
+                    searched = true;
+                    if (!sleep(1000)) return null;
+                    row = pickerApp(a);
+                }
+            }
+            if (row == null) {
+                log("폴더", "앱 고르는 화면에서 '" + a + "' 못 찾음" + (searched ? " (검색해도)" : "") + " — 화면: " + screenDiag());
+                fails.add(a);
+                continue;
+            }
+            Boolean was = checkedOf(row);
+            if (Boolean.TRUE.equals(was)) { // 이미 이 폴더에 있음
+                pickedNames.add(a);
+                continue;
+            }
+            row.getBoundsInScreen(rc);
+            press(row, rc.centerX(), rc.centerY(), false);
+            if (!sleep(400)) return null;
+            AccessibilityNodeInfo again = pickerApp(a);
+            Boolean ck = again == null ? null : checkedOf(again);
+            log("폴더", "고르기 '" + a + "': 체크 " + ck);
+            if (Boolean.FALSE.equals(ck)) {
+                fails.add(a);
+                continue;
+            }
+            picked++;
+            pickedNames.add(a);
+        }
+        AccessibilityNodeInfo ok = findButton("완료", "Done", "추가", "Add", "확인", "OK");
+        if (ok != null && CoachPolicy.danger(texts(ok))) ok = null;
+        log("폴더", "고름 " + picked + "개 · 완료 단추 " + (ok == null ? "없음 — 화면: " + screenDiag() : "'" + CoachPolicy.cut(texts(ok), 20) + "'"));
+        if (ok == null) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            sleep(500);
+            fails.addAll(pickedNames);
+            return moved;
+        }
+        ok.getBoundsInScreen(rc);
+        press(ok, rc.centerX(), rc.centerY(), false);
+        if (!sleep(1000)) return null;
+        waitSettle();
+        // 확인: 폴더가 열린 채(폴더 안 + 뒤 홈 화면)와 닫은 뒤(홈 화면만)의 같은 이름 수를 비교 — 열렸을 때 더 많으면 폴더 안에 있다
+        java.util.Map<String, Integer> open = new HashMap<>();
+        for (String a : pickedNames) open.put(a, countIcons(a, folder.page));
+        performGlobalAction(GLOBAL_ACTION_BACK); // 폴더 닫기
+        if (!sleep(700)) return null;
+        for (String a : pickedNames) {
+            int o = open.get(a), c = countIcons(a, folder.page);
+            boolean wasHere = false;
+            for (String l : before) if (CoachPolicy.appScore(l, a) > 0) wasHere = true;
+            boolean in = o > c || (wasHere && c == 0) || (!wasHere && o == 0 && c == 0);
+            log("폴더", "'" + a + "' 확인: 폴더 열림 " + o + "개 · 닫힘 " + c + "개" + (wasHere ? " · 이 쪽에 있던 앱" : "")
+                    + (in ? (o == 0 && c == 0 ? " → 넣음(화면으로 확인은 못 함)" : " → 넣음") : " → 안 들어감"));
+            if (in) moved.add(a);
+            else fails.add(a);
+        }
+        return moved;
+    }
+
+    /** 지금 화면에서 그 앱 이름 아이콘 수 (같은 이름 먼저, 없으면 비슷한 이름). */
+    private int countIcons(String app, int page) {
+        int exact = 0, near = 0;
+        for (HomeIcon h : homeIcons(page)) {
+            if (h.folder) continue;
+            int sc = CoachPolicy.appScore(h.label, app);
+            if (sc >= 2) exact++;
+            else if (sc > 0) near++;
+        }
+        return exact > 0 ? exact : near;
+    }
+
+    /** 앱 고르는 화면에서 그 앱 줄 (가장 잘 맞는 이름, 같으면 짧은 이름). */
+    private AccessibilityNodeInfo pickerApp(String want) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        AccessibilityNodeInfo best = null;
+        int bestSc = 0, bestLen = Integer.MAX_VALUE;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (!n.isEditable()) {
+                String l = CoachPolicy.iconLabel(str(n.getText()), str(n.getContentDescription()));
+                int sc = CoachPolicy.appScore(l, want);
+                if (sc > bestSc || (sc == bestSc && sc > 0 && l.length() < bestLen)) {
+                    AccessibilityNodeInfo row = n;
+                    while (row != null && !row.isClickable() && !row.isCheckable()) row = row.getParent();
+                    if (row != null) {
+                        best = row;
+                        bestSc = sc;
+                        bestLen = l.length();
+                    }
+                }
+            }
+            kids(q, n);
+        }
+        return best;
+    }
+
+    private AccessibilityNodeInfo editBox() {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 800) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.isEditable() && !n.isPassword()) return n;
+            kids(q, n);
+        }
+        return null;
+    }
+
+    private boolean setText(AccessibilityNodeInfo n, String text) {
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        try {
+            if (!n.isFocused()) n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** 글·설명에 그 말이 든 누를 수 있는 것 (예: 설명 '앱 추가'인 + 단추). */
+    private AccessibilityNodeInfo findDescLike(String... words) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1200) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.isClickable() && !n.isEditable()) {
+                String x = (str(n.getText()) + " " + str(n.getContentDescription())).toLowerCase(Locale.ROOT);
+                for (String w : words) if (x.contains(w.toLowerCase(Locale.ROOT)) && x.trim().length() <= 20 && !CoachPolicy.danger(x)) return n;
+            }
+            kids(q, n);
+        }
+        return null;
+    }
+
+    /** + 단추가 없을 때: 같은 쪽에 보이는 앱 아이콘을 길게 눌러 폴더 위로 끌어다 놓는다 (안드로이드 8 이상). 되면 null. */
+    private String dragIntoFolder(String app, HomeIcon folder) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return "안드로이드 8 이상에서만 끌어다 놓을 수 있어요";
+        if (!goPage(folder.page)) return "멈춤";
+        HomeIcon a = null, f = null;
+        for (HomeIcon h : homeIcons(folder.page)) {
+            if (!h.folder && CoachPolicy.appScore(h.label, app) > 0 && (a == null || CoachPolicy.appScore(h.label, app) > CoachPolicy.appScore(a.label, app))) a = h;
+            if (h.folder && (folder.label.isEmpty() ? h.r.equals(folder.r) : h.label.equals(folder.label))) f = h;
+        }
+        if (a == null) return "앱이 폴더와 같은 쪽에 없음";
+        if (f == null) f = folder;
+        int x1 = a.r.centerX(), y1 = a.r.centerY(), x2 = f.r.centerX(), y2 = f.r.centerY();
+        Path p1 = new Path();
+        p1.moveTo(x1, y1);
+        GestureDescription.StrokeDescription hold = new GestureDescription.StrokeDescription(p1, 0, 900, true);
+        Path p2 = new Path();
+        p2.moveTo(x1, y1);
+        p2.lineTo(x2, y2);
+        GestureDescription.StrokeDescription move = hold.continueStroke(p2, 0, 900, true);
+        Path p3 = new Path();
+        p3.moveTo(x2, y2);
+        GestureDescription.StrokeDescription stay = move.continueStroke(p3, 0, 900, false);
+        boolean ok = gesture(new GestureDescription.Builder().addStroke(hold).build())
+                && gesture(new GestureDescription.Builder().addStroke(move).build())
+                && gesture(new GestureDescription.Builder().addStroke(stay).build());
+        if (!ok || !sleep(900)) return "끌기 실패";
+        waitSettle();
+        for (HomeIcon h : homeIcons(folder.page)) if (!h.folder && h.label.equals(a.label)) return "놓은 뒤에도 앱이 홈 화면에 그대로";
+        log("폴더", "'" + a.label + "' 끌어다 놓기 됨");
+        return null;
     }
 
     // ---------- 1.12 이어서 대화 ----------

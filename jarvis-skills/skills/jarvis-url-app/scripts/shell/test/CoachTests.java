@@ -793,6 +793,56 @@ public class CoachTests {
                 && CoachPolicy.selectTitle(Arrays.asList("항목 선택")) && CoachPolicy.selectTitle(Arrays.asList("3 selected"))
                 && !CoachPolicy.selectTitle(Arrays.asList("다운로드", "kakeibo-v1.20.apk")), "");
 
+
+        System.out.println("1.21 홈 화면 앱 폴더 정리 (찰스님: '앱정리 요청은 못하네 알아서 폴더 정리등', 기록 'bluegate v 앱폴더에 알아서 넣어줘')");
+        CoachPolicy.FolderCmd fd1 = CoachPolicy.folderCommand("bluegate v 앱폴더에 알아서 넣어줘");
+        check("'bluegate v 앱폴더에 알아서 넣어줘' → 앱 'bluegate v' · 폴더는 알아서", fd1 != null && !fd1.all && fd1.auto && "bluegate v".equals(fd1.app) && fd1.folder.isEmpty(),
+                fd1 == null ? "null" : fd1.app + "|" + fd1.folder + "|" + fd1.auto);
+        CoachPolicy.FolderCmd fd2 = CoachPolicy.folderCommand("BluegateV를 업무 폴더에 넣어줘");
+        check("'BluegateV를 업무 폴더에 넣어줘' → 앱 BluegateV · 폴더 업무", fd2 != null && "BluegateV".equals(fd2.app) && "업무".equals(fd2.folder) && !fd2.auto,
+                fd2 == null ? "null" : fd2.app + "|" + fd2.folder);
+        CoachPolicy.FolderCmd fd3 = CoachPolicy.folderCommand("쿠팡 앱을 쇼핑 폴더로 옮겨 줘");
+        check("'쿠팡 앱을 쇼핑 폴더로 옮겨 줘' → 쿠팡 · 쇼핑", fd3 != null && "쿠팡".equals(fd3.app) && "쇼핑".equals(fd3.folder), fd3 == null ? "null" : fd3.app + "|" + fd3.folder);
+        CoachPolicy.FolderCmd fd4 = CoachPolicy.folderCommand("홈 화면 앱들 폴더별로 정리해줘"), fd5 = CoachPolicy.folderCommand("알아서 폴더 정리해줘"),
+                fd6 = CoachPolicy.folderCommand("홈 화면 정리해 줘"), fd7 = CoachPolicy.folderCommand("앱 정리해줘");
+        check("'홈 화면 앱들 폴더별로 정리'·'알아서 폴더 정리'·'홈 화면 정리'·'앱 정리' → 홈 화면 전체", fd4 != null && fd4.all && fd5 != null && fd5.all
+                && fd6 != null && fd6.all && fd7 != null && fd7.all, "");
+        check("파일·사진·삭제·안 쓰는 앱·보안 폴더는 앱 폴더 정리 아님", CoachPolicy.folderCommand("다운로드 폴더 정리해줘") == null
+                && CoachPolicy.folderCommand("사진 폴더 정리해줘") == null && CoachPolicy.folderCommand("안 쓰는 앱 정리해줘") == null
+                && CoachPolicy.folderCommand("내파일에서 중복파일 삭제") == null && CoachPolicy.folderCommand("보안 폴더에 넣어줘") == null
+                && CoachPolicy.folderCommand("네이버 메일 열어줘") == null && CoachPolicy.folderCommand("폴더 만들어줘") == null, "");
+        String[] sp1 = CoachPolicy.splitAppFolder("카카오뱅크 금융", Arrays.asList("업무", "금융", "Google"));
+        check("'카카오뱅크 금융 폴더에' → 앱 카카오뱅크 · 폴더 금융 (있는 폴더 이름으로 나눔)", sp1 != null && "카카오뱅크".equals(sp1[0]) && "금융".equals(sp1[1]),
+                sp1 == null ? "null" : sp1[0] + "|" + sp1[1]);
+        check("'bluegate v' 는 나누지 않음 (폴더 이름으로 끝나지 않음)", CoachPolicy.splitAppFolder("bluegate v", Arrays.asList("업무", "금융")) == null, "");
+        check("앱 이름 비교: 'bluegate v' = 'BluegateV', '카톡' = '카카오톡', '쿠팡' ⊂ '쿠팡이츠'", CoachPolicy.appScore("BluegateV", "bluegate v") == 3
+                && CoachPolicy.appScore("카카오톡", "카톡") == 2 && CoachPolicy.appScore("쿠팡이츠", "쿠팡") == 1 && CoachPolicy.appScore("멜론", "쿠팡") == 0, "");
+        java.util.Map<String, String> lrn = new java.util.HashMap<>();
+        List<String> fnames = Arrays.asList("업무", "금융", "쇼핑", "Google");
+        check("알아서: 카카오뱅크→금융, 쿠팡→쇼핑, Microsoft Teams→업무, Google 드라이브→Google", "금융".equals(CoachPolicy.pickFolder("카카오뱅크", fnames, null, lrn))
+                && "쇼핑".equals(CoachPolicy.pickFolder("쿠팡", fnames, null, lrn)) && "업무".equals(CoachPolicy.pickFolder("Microsoft Teams", fnames, null, lrn))
+                && "Google".equals(CoachPolicy.pickFolder("Google 드라이브", fnames, null, lrn)), "");
+        check("알아서: 모르는 앱(BluegateV)은 고르지 않음 → 물어봄", CoachPolicy.pickFolder("BluegateV", fnames, null, lrn) == null, "");
+        lrn.put(CoachPolicy.norm("BluegateV"), "업무");
+        check("한 번 정해 주면 기억: BluegateV → 업무", "업무".equals(CoachPolicy.pickFolder("BluegateV", fnames, null, lrn)), "");
+        List<String> unnamed = Arrays.asList("", "모음");
+        List<List<String>> inside = Arrays.asList(Arrays.asList("멜론", "유튜브", "넷플릭스"), Arrays.asList("계산기"));
+        check("이름 없는 폴더도 안의 앱으로 짐작: 티빙 → (멜론·유튜브·넷플릭스가 든 폴더)", "".equals(CoachPolicy.pickFolder("티빙", unnamed, inside, new java.util.HashMap<>())), "");
+        check("폴더 이름 읽기: '폴더: 업무, 항목 5개'·('금융', '폴더')·'Folder: Work, 5 items', 앱은 null, 보안 폴더는 앱",
+                "업무".equals(CoachPolicy.folderName("", "폴더: 업무, 항목 5개")) && "금융".equals(CoachPolicy.folderName("금융", "폴더"))
+                        && "Work".equals(CoachPolicy.folderName("", "Folder: Work, 5 items")) && CoachPolicy.folderName("카카오톡", "카카오톡") == null
+                        && CoachPolicy.folderName("보안 폴더", "보안 폴더") == null, "");
+        check("아이콘 이름: '카카오톡, 새 알림 3개' → 카카오톡 · 쪽 표시·검색창은 아이콘 아님", "카카오톡".equals(CoachPolicy.iconLabel("", "카카오톡, 새 알림 3개"))
+                && !CoachPolicy.homeLabel("페이지 2/3") && !CoachPolicy.homeLabel("검색") && CoachPolicy.homeLabel("BluegateV"), "");
+        check("물어본 뒤 답: '업무' · '업무 폴더에 넣어' → 업무", "업무".equals(CoachPolicy.answerFolder("업무", fnames)) && "업무".equals(CoachPolicy.answerFolder("업무 폴더에 넣어", fnames))
+                && CoachPolicy.answerFolder("날씨 알려줘", fnames) == null, "");
+        String plan = CoachPolicy.folderPlanText(Arrays.asList(new String[]{"쿠팡", "쇼핑"}, new String[]{"카카오뱅크", "금융"}), Arrays.asList("BluegateV"));
+        check("정리 확인 카드: 앱 → 폴더 목록 · 정하지 못한 앱 · 지우지 않음", plan.contains("쿠팡 → 쇼핑") && plan.contains("BluegateV") && plan.contains("지우지 않고"), plan);
+        boolean fsafe = !CoachPolicy.danger("앱 추가") && !CoachPolicy.danger("완료") && !CoachPolicy.danger("추가");
+        check("폴더 넣기에 누르는 단추(앱 추가·추가·완료)는 위험 단추가 아님", fsafe, "");
+        String rh = CoachPolicy.repeatHint("네이버에서 내 메일 접속해 줘", "click '네이버 메일 홈페이지'", 2);
+        check("같은 동작 되풀이 → 다른 방법 부탁 (open_app 등)", rh.startsWith("네이버에서 내 메일 접속해 줘") && rh.contains("open_app") && rh.contains("네이버 메일 홈페이지"), rh);
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

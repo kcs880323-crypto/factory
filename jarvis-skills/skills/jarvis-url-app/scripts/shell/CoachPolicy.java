@@ -1600,6 +1600,285 @@ final class CoachPolicy {
         return false;
     }
 
+    // ---------- 1.21 홈 화면 앱 폴더 정리 (찰스님 "앱정리 요청은 못하네 알아서 폴더 정리등") ----------
+
+    /** 'BluegateV 업무 폴더에 넣어 줘' → app·folder, '홈 화면 앱 정리해 줘' → all. 알아서 = 폴더를 코치가 고름. */
+    static final class FolderCmd {
+        String app = "", folder = "";
+        boolean all, auto;
+    }
+
+    private static final Pattern FOLDER_WORD = Pattern.compile("폴더|folder", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FOLDER_ACT = Pattern.compile("넣|옮|이동|정리|묶|모아|모으|분류|담아|담기|move|organi[sz]e", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HOME_TIDY = Pattern.compile("(홈\\s*화면|바탕\\s*화면|앱|어플|아이콘)(들)?\\s*(을|를|도|좀)?\\s*(다|전부|모두|싹|싹다|깔끔하게|알아서)?\\s*(폴더\\s*(별로|로|에)?\\s*)?(정리|분류|묶)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern NOT_APP_FOLDER = Pattern.compile("파일|다운로드|문서|apk|사진|이미지|동영상|중복|삭제|지워|지우|메일함|편지함|받은 ?편지|메일 ?폴더|채팅|내 ?파일|갤러리"
+            + "|안 ?쓰는|필요 ?없는|용량|캐시|메모리|최적화|제거|업데이트|권한|알림|보안 ?폴더|secure ?folder", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SECURE_FOLDER = Pattern.compile("보안 ?폴더|secure ?folder", Pattern.CASE_INSENSITIVE);
+    private static final Pattern AUTO_WORD = Pattern.compile("알아서|적당한|맞는|어울리는|알맞은|비슷한|자동");
+
+    static FolderCmd folderCommand(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (NOT_APP_FOLDER.matcher(s).find()) return null;
+        boolean tidy = HOME_TIDY.matcher(s).find();
+        if (!(FOLDER_WORD.matcher(s).find() && FOLDER_ACT.matcher(s).find()) && !tidy) return null;
+        FolderCmd c = new FolderCmd();
+        c.auto = AUTO_WORD.matcher(s).find();
+        Matcher fm = FOLDER_WORD.matcher(s);
+        String before = fm.find() ? s.substring(0, fm.start()) : "";
+        if (!FOLDER_WORD.matcher(s).find()) { // '홈 화면 앱 정리해 줘'
+            c.all = true;
+            c.auto = true;
+            return c;
+        }
+        before = AUTO_WORD.matcher(before).replaceAll(" ");
+        before = before.replaceAll("^(홈\\s*화면|바탕\\s*화면)(에서|에 있는|의)?\\s*", "").replaceAll("^(내|그|저|이)\\s+", "");
+        String folder = "";
+        Matcher om = Pattern.compile("^(.*\\S)\\s*(을|를)\\s+(.*)$").matcher(before.trim());
+        String app;
+        if (om.find()) { // 'BluegateV를 업무 폴더에'
+            app = om.group(1);
+            folder = om.group(3);
+        } else {
+            app = before;
+        }
+        app = cleanAppName(app);
+        folder = folder.replaceAll("\\s*(앱|어플)\\s*$", "").trim();
+        if (folder.matches("(앱|어플|아이콘|새|다른)?")) folder = "";
+        if (app.isEmpty() || app.matches("(앱|어플|아이콘|홈|홈 ?화면|바탕 ?화면|모든 ?앱|앱들|전부|다|모두)(들)?")) {
+            c.all = true;
+            c.auto = c.auto || folder.isEmpty();
+        }
+        c.app = c.all ? "" : app;
+        c.folder = folder;
+        if (folder.isEmpty()) c.auto = true;
+        return c;
+    }
+
+    private static String cleanAppName(String a) {
+        String x = a.trim();
+        for (int i = 0; i < 3; i++) {
+            x = x.replaceAll("\\s*(을|를|은|는|도|의)$", "").trim();
+            x = x.replaceAll("\\s*(앱|어플|아이콘|어플리케이션)(들)?$", "").trim();
+        }
+        return x;
+    }
+
+    /** '카카오뱅크 금융' 처럼 앱 이름 끝이 있는 폴더 이름이면 {앱, 폴더}. 아니면 null. */
+    static String[] splitAppFolder(String app, List<String> folders) {
+        if (app == null || folders == null) return null;
+        String a = app.trim();
+        String best = null;
+        for (String f : folders) {
+            String fn = f == null ? "" : f.trim();
+            if (fn.isEmpty() || a.length() <= fn.length()) continue;
+            if (norm(a).endsWith(norm(fn)) && (best == null || fn.length() > best.length())) best = fn;
+        }
+        if (best == null) return null;
+        String rest = cleanAppName(a.substring(0, a.length() - best.length()));
+        int cut = norm(a).length() - norm(best).length(); // 띄어쓰기가 달라도
+        if (rest.isEmpty() || norm(rest).length() != cut) {
+            StringBuilder b = new StringBuilder();
+            int k = 0;
+            for (char ch : a.toCharArray()) {
+                if (k >= cut) break;
+                b.append(ch);
+                if (!norm(String.valueOf(ch)).isEmpty()) k++;
+            }
+            rest = cleanAppName(b.toString());
+        }
+        return rest.isEmpty() ? null : new String[]{rest, best};
+    }
+
+    private static final String[][] APP_ALIAS = {
+            {"카톡", "카카오톡"}, {"인스타", "instagram"}, {"인스타그램", "instagram"}, {"유튜브", "youtube"}, {"페북", "facebook"},
+            {"크롬", "chrome"}, {"지메일", "gmail"}, {"넷플", "netflix"}, {"배민", "배달의민족"}, {"구글", "google"}};
+
+    /** 화면의 앱 이름이 찾는 앱인지 (띄어쓰기·대소문자 무시, 줄임말, 한쪽이 다른 쪽을 품음). */
+    static boolean appMatch(String label, String want) {
+        String l = norm(label), w = norm(want);
+        if (l.isEmpty() || w.isEmpty()) return false;
+        if (l.equals(w)) return true;
+        for (String[] al : APP_ALIAS) if (w.equals(norm(al[0])) && l.contains(norm(al[1]))) return true;
+        if (w.length() >= 2 && l.contains(w)) return true;
+        return l.length() >= 3 && w.contains(l);
+    }
+
+    /** 분류: {이름, 폴더 이름에 쓰는 말, 앱 이름에 든 말}. */
+    static final String[][][] APP_KINDS = {
+            {{"금융"}, {"금융", "은행", "돈", "재테크", "finance", "bank", "money", "증권", "주식", "자산", "결제", "페이", "가계"},
+                    {"뱅크", "bank", "은행", "페이", "pay", "카드", "card", "증권", "토스", "toss", "신한", "우리은행", "하나", "농협", "국민", "kb",
+                            "케이뱅크", "키움", "미래에셋", "주식", "보험", "업비트", "빗썸", "가계부", "kakeibo", "자산", "연금", "새마을", "우체국뱅킹", "삼성카드", "현대카드"}},
+            {{"쇼핑"}, {"쇼핑", "shopping", "shop", "구매", "마켓", "장보기"},
+                    {"쿠팡", "coupang", "11번가", "g마켓", "gmarket", "옥션", "auction", "ssg", "무신사", "musinsa", "지그재그", "에이블리", "올리브영",
+                            "컬리", "kurly", "알리", "aliexpress", "테무", "temu", "다이소", "이마트", "롯데온", "오늘의집", "29cm", "w컨셉", "쇼핑", "번개장터", "중고나라", "당근"}},
+            {{"음식"}, {"음식", "배달", "food", "맛집", "카페"},
+                    {"배달의민족", "요기요", "쿠팡이츠", "땡겨요", "맥도날드", "스타벅스", "starbucks", "버거킹", "배스킨", "투썸", "이디야", "도미노", "맛집", "캐치테이블"}},
+            {{"SNS"}, {"sns", "소셜", "social", "메신저", "채팅", "대화", "커뮤니티"},
+                    {"카카오톡", "kakaotalk", "instagram", "인스타", "facebook", "페이스북", "밴드", "band", "라인", "twitter", "트위터", "threads", "스레드",
+                            "텔레그램", "telegram", "discord", "디스코드", "whatsapp", "왓츠앱", "tiktok", "틱톡", "카카오스토리", "블라인드", "리멤버"}},
+            {{"미디어"}, {"미디어", "영상", "동영상", "음악", "엔터", "media", "video", "music", "ott", "tv"},
+                    {"youtube", "유튜브", "netflix", "넷플릭스", "티빙", "tving", "웨이브", "wavve", "쿠팡플레이", "디즈니", "disney", "멜론", "melon",
+                            "지니", "genie", "spotify", "스포티파이", "벅스", "플로", "flo", "왓챠", "watcha", "치지직", "soop", "아프리카", "twitch", "웹툰", "webtoon", "시리즈"}},
+            {{"업무"}, {"업무", "일", "회사", "work", "직장", "오피스", "office", "생산성", "비즈니스", "business", "productivity"},
+                    {"teams", "팀즈", "slack", "슬랙", "zoom", "줌", "outlook", "아웃룩", "office", "오피스", "word", "excel", "엑셀", "powerpoint",
+                            "파워포인트", "한컴", "hwp", "notion", "노션", "잔디", "jandi", "플로우", "두레이", "dooray", "네이버웍스", "works", "그룹웨어",
+                            "캘린더", "calendar", "메일", "mail", "gmail", "docs", "문서", "sheets", "드라이브", "drive", "pdf", "스캔", "명함", "리멤버"}},
+            {{"교통"}, {"교통", "지도", "여행", "이동", "travel", "map", "내비", "navigation", "차"},
+                    {"지도", "map", "카카오맵", "티맵", "tmap", "카카오t", "kakaot", "택시", "버스", "지하철", "코레일", "korail", "srt", "항공", "대한항공",
+                            "아시아나", "야놀자", "여기어때", "airbnb", "에어비앤비", "아고다", "agoda", "expedia", "쏘카", "socar", "내비", "하이패스", "주차"}},
+            {{"사진"}, {"사진", "카메라", "photo", "camera", "갤러리", "편집"},
+                    {"카메라", "camera", "갤러리", "gallery", "사진", "photo", "snow", "스노우", "b612", "foodie", "캡컷", "capcut", "vllo", "블로",
+                            "picsart", "lightroom", "라이트룸", "snapseed", "스냅시드", "포토"}},
+            {{"게임"}, {"게임", "game", "games", "오락", "놀이"},
+                    {"게임", "game", "리니지", "배그", "pubg", "roblox", "로블록스", "쿠키런", "포켓몬", "pokemon", "브롤", "brawl", "clash", "클래시",
+                            "minecraft", "마인크래프트", "원신", "genshin", "애니팡", "맞고", "포커"}},
+            {{"건강"}, {"건강", "운동", "헬스", "health", "fitness", "의료", "병원"},
+                    {"health", "헬스", "캐시워크", "wearable", "웨어러블", "런데이", "nike", "나이키", "strava", "만보", "굿닥", "똑닥", "병원", "약국", "다이어트", "필라테스"}},
+            {{"도구"}, {"도구", "유틸", "유틸리티", "tool", "tools", "utility", "utilities", "시스템", "설정", "기타"},
+                    {"계산기", "calculator", "시계", "clock", "메모", "notes", "녹음", "recorder", "파일", "files", "설정", "settings", "손전등", "번역",
+                            "translate", "파파고", "papago", "qr", "스캐너", "scanner", "v3", "알약", "vpn", "키보드", "keyboard", "백업", "클리너", "날씨", "weather"}},
+            {{"교육"}, {"교육", "공부", "학습", "education", "study", "자기계발"},
+                    {"duolingo", "듀오링고", "클래스", "class", "강의", "사전", "dictionary", "말해보카", "산타", "에듀", "edu", "학습", "밀리의서재", "리디", "ridi", "윌라"}},
+            {{"생활"}, {"생활", "life", "라이프", "홈", "집", "공공", "정부", "민원"},
+                    {"smartthings", "스마트싱스", "아파트", "apt", "관리비", "택배", "대한통운", "우체국", "정부24", "민원", "홈택스", "손택스", "건강보험",
+                            "국민비서", "신분증", "위택스", "날씨", "도어", "출입", "공동현관", "스마트홈", "iot", "알람"}},
+            {{"AI"}, {"ai", "인공지능", "자비스", "jarvis", "챗봇", "gpt"},
+                    {"jarvis", "자비스", "claude", "클로드", "chatgpt", "gpt", "gemini", "제미나이", "copilot", "perplexity", "뤼튼", "wrtn", "에이닷", "코치"}},
+            {{"구글"}, {"구글", "google"}, {"google", "구글", "gmail", "chrome", "크롬", "youtube", "drive", "포토", "photos", "keep", "meet", "duo"}},
+            {{"삼성"}, {"삼성", "samsung", "갤럭시", "galaxy"}, {"samsung", "삼성", "galaxy", "갤럭시", "bixby", "빅스비", "smartthings", "wearable", "notes"}}};
+
+    private static boolean hasWord(String hay, String w) {
+        String h = norm(hay), x = norm(w);
+        if (x.isEmpty()) return false;
+        if (x.length() <= 2 && x.matches("[a-z0-9]+")) { // 'kb'·'qr' 같은 짧은 영어는 따로 떨어진 낱말일 때만
+            for (String tok : lower(hay).split("[^a-z0-9]+")) if (tok.equals(x)) return true;
+            return false;
+        }
+        return h.contains(x);
+    }
+
+    /** 앱 이름으로 짐작한 분류 번호 (없으면 -1). */
+    static int appKind(String app) {
+        for (int i = 0; i < APP_KINDS.length; i++) for (String w : APP_KINDS[i][2]) if (hasWord(app, w)) return i;
+        return -1;
+    }
+
+    /** 폴더 이름으로 짐작한 분류 번호 (없으면 -1). */
+    static int folderKind(String folder) {
+        String f = norm(folder);
+        if (f.isEmpty()) return -1;
+        for (int i = 0; i < APP_KINDS.length; i++)
+            for (String w : APP_KINDS[i][1]) {
+                String x = norm(w);
+                if (f.equals(x) || (x.length() >= 2 && f.contains(x))) return i;
+            }
+        return -1;
+    }
+
+    /**
+     * '알아서' 폴더 고르기. folders = 폴더 이름, contents = 폴더마다 들어 있는 앱 이름(모르면 빈 목록), learned = 전에 찰스님이 정한 앱→폴더.
+     * 점수: 전에 정함 > 폴더 이름이 앱 이름 안에 있음('Google 드라이브'→'Google') > 같은 분류(폴더 이름 또는 폴더 안 앱들의 분류) > 없음(null).
+     */
+    static String pickFolder(String app, List<String> folders, List<List<String>> contents, java.util.Map<String, String> learned) {
+        if (app == null || folders == null || folders.isEmpty()) return null;
+        if (learned != null) {
+            String l = learned.get(norm(app));
+            if (l != null) for (String f : folders) if (norm(f).equals(norm(l))) return f;
+        }
+        for (String f : folders) if (norm(f).length() >= 2 && norm(app).contains(norm(f))) return f;
+        int ak = appKind(app);
+        if (ak < 0) return null;
+        for (String f : folders) if (folderKind(f) == ak) return f;
+        if (contents != null) for (int i = 0; i < folders.size() && i < contents.size(); i++) {
+            List<String> in = contents.get(i);
+            if (in == null || in.isEmpty()) continue;
+            int same = 0;
+            for (String x : in) if (appKind(x) == ak) same++;
+            if (same * 2 >= in.size() && same > 0) return folders.get(i); // 폴더 안 앱 절반 이상이 같은 분류
+        }
+        return null;
+    }
+
+    /** 이름 없는 폴더가 많아 이름을 보여 줄 때: 이름이 비면 '이름 없는 폴더(안: 앱1·앱2)'. */
+    static String folderShown(String name, List<String> in) {
+        if (name != null && !name.trim().isEmpty()) return name.trim();
+        if (in == null || in.isEmpty()) return "이름 없는 폴더";
+        return "이름 없는 폴더(" + String.join("·", in.subList(0, Math.min(2, in.size()))) + ")";
+    }
+
+    /** 폴더 아이콘 설명에서 이름: '폴더: 업무, 항목 5개' · '업무, 폴더' · 'Folder: Work, 5 items' → '업무'/'Work'. 폴더가 아니면 null. */
+    static String folderName(String text, String desc) {
+        String t = text == null ? "" : text.trim(), d = desc == null ? "" : desc.trim();
+        if (SECURE_FOLDER.matcher(t).find() || SECURE_FOLDER.matcher(d).find()) return null; // '보안 폴더'는 앱 (열면 잠금 앱이 뜸)
+        boolean isFolder = FOLDER_WORD.matcher(d).find() || FOLDER_WORD.matcher(t).find();
+        if (!isFolder) return null;
+        if (!t.isEmpty() && !FOLDER_WORD.matcher(t).find()) return t;
+        String x = (d.isEmpty() ? t : d).replaceAll("(?i)폴더|folder", " ")
+                .replaceAll("(?i)(항목|앱|apps?|items?)\\s*\\d+\\s*개?|\\d+\\s*개?\\s*(항목|앱|apps?|items?)", " ")
+                .replaceAll("(?i)(열기|열림|닫힘|두\\s*번\\s*눌러.*|double.?tap.*)", " ")
+                .replaceAll("[,:;·\\-]+", " ").replaceAll("\\s+", " ").trim();
+        return x;
+    }
+
+    private static final Pattern NOT_HOME_ICON = Pattern.compile("페이지|page \\d|홈 ?화면|^검색$|^search$|google 검색|위젯|widget|^알림|편집 모드|^앱스$|^apps$|^앱 추가$|^add apps?$",
+            Pattern.CASE_INSENSITIVE);
+
+    /** 홈 화면 아이콘 이름으로 볼 만한 글 (쪽 표시·검색창·위젯 글 빼기). */
+    static boolean homeLabel(String l) {
+        String x = l == null ? "" : l.trim();
+        return !x.isEmpty() && x.length() <= 40 && !NOT_HOME_ICON.matcher(x).find();
+    }
+
+    /** 앱 아이콘 설명 '카카오톡, 새 알림 3개' → '카카오톡'. */
+    static String iconLabel(String text, String desc) {
+        String t = text == null ? "" : text.trim();
+        if (!t.isEmpty()) return t;
+        String d = desc == null ? "" : desc.trim();
+        int c = d.indexOf(',');
+        return (c > 0 ? d.substring(0, c) : d).trim();
+    }
+
+    /** '어느 폴더에?' 물은 뒤 답: 말 안에 든 폴더 이름 (긴 이름 먼저). */
+    static String answerFolder(String text, List<String> folders) {
+        if (text == null || folders == null) return null;
+        String t = norm(text), best = null;
+        for (String f : folders) {
+            String n = norm(f);
+            if (n.isEmpty() || !t.contains(n)) continue;
+            if (best == null || n.length() > norm(best).length()) best = f;
+        }
+        return best;
+    }
+
+    /** 고르는 화면에서 찾는 앱과 얼마나 맞는지: 3 같음, 2 줄임말, 1 품음, 0 아님. */
+    static int appScore(String label, String want) {
+        String l = norm(label), w = norm(want);
+        if (l.isEmpty() || w.isEmpty()) return 0;
+        if (l.equals(w)) return 3;
+        for (String[] al : APP_ALIAS) if (w.equals(norm(al[0])) && l.contains(norm(al[1]))) return 2;
+        return appMatch(label, want) ? 1 : 0;
+    }
+
+    /** 홈 화면 정리 확인 카드. moves = {앱, 폴더}. */
+    static String folderPlanText(List<String[]> moves, List<String> unknown) {
+        StringBuilder b = new StringBuilder("🗂 홈 화면 앱 " + moves.size() + "개를 폴더에 넣을게요:");
+        for (int i = 0; i < moves.size() && i < 12; i++) b.append("\n• ").append(moves.get(i)[0]).append(" → ").append(moves.get(i)[1]);
+        if (moves.size() > 12) b.append("\n… 외 ").append(moves.size() - 12).append("개");
+        if (unknown != null && !unknown.isEmpty())
+            b.append("\n\n정하지 못한 앱: ").append(String.join(", ", unknown.subList(0, Math.min(8, unknown.size()))))
+                    .append(unknown.size() > 8 ? " 외 " + (unknown.size() - 8) + "개" : "").append(" — 그대로 둬요");
+        b.append("\n\n앱은 지우지 않고 자리만 옮겨요 (폴더에서 다시 꺼낼 수 있어요).");
+        return b.toString();
+    }
+
+    /** 1.21 같은 화면에서 같은 동작을 되풀이할 때 서버에 덧붙이는 말 (찰스님 기록: '네이버 메일 홈페이지'를 6번 눌러도 그대로). */
+    static String repeatHint(String goal, String acts, int times) {
+        return goal + " — (코치: 같은 화면에서 '" + cut(acts, 60) + "'을 " + times
+                + "번 했는데 화면이 바뀌지 않았어요. 같은 동작은 다시 하지 말고 다른 방법으로: 앱 바로 열기(open_app), 다른 버튼, 뒤로, 아니면 done/ask_user)";
+    }
+
     /** 1.20 고르는 화면을 여는 메뉴 글 (⋮ 안의 '편집'), ⋮ 단추 이름. */
     static final String[] SELECT_MENU = {"편집", "Edit", "선택", "Select"};
     static final String[] MORE_MENU = {"옵션 더보기", "기타 옵션", "More options", "더보기"};

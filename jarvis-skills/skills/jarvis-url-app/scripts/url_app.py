@@ -4496,7 +4496,7 @@ def cmd_selftest(args):
                                                                                    "CoachAskActivity", "CoachSettingsActivity",
                                                                                    "PhotoCleanActivity", "CoachLog"))
                   and b"urlappMobileControl" in dexco and b"/api/mobile_coach/plan" in dexco and b"/api/mobile_coach/analyze" in dexco
-                  and b"long_click" in dexco and b"learn_recipes" in dexco and b"need_actions" in dexco and "넘어가지 않아".encode() in dexco and b"coach_log.txt" in dexco and "훑기 한도".encode() in dexco and b"faceAside" in dexco and "손가락 길게 1.2초".encode() in dexco,
+                  and b"long_click" in dexco and b"learn_recipes" in dexco and b"need_actions" in dexco and "넘어가지 않아".encode() in dexco and b"coach_log.txt" in dexco and "훑기 한도".encode() in dexco and b"faceAside" in dexco and "손가락 길게 1.2초".encode() in dexco and b"folder_learned" in dexco,
                   (svc_co[:300], cfgco.get("coach")))
             check("코치: 화면 글자 읽기·손짓·창/내용 바뀜만, 권한은 인터넷·마이크(🎙 시키기 막대, 1.6)·사진 보기(사진 정리, 1.7 — "
                   "옛 저장소 권한은 안드로이드 12까지만)뿐 (다른 앱 위 표시·모든 앱 보기·모든 파일·쓰기·위치·SMS 없음)·음성 인식 서비스 queries",
