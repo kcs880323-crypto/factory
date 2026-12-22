@@ -402,6 +402,15 @@ final class CoachBook {
     static final class Branch {
         final String name, suffix, region;
 
+        /** 1.29 이름이 비슷할 뿐 다른 가게 — 하나뿐이어도 저절로 고르지 않는다. */
+        static Branch alike(String name) {
+            Branch b = new Branch(name, name, "");
+            b.other = true;
+            return b;
+        }
+
+        boolean other;
+
         Branch(String name, String suffix, String region) {
             this.name = name;
             this.suffix = suffix;
@@ -522,12 +531,12 @@ final class CoachBook {
         auto[0] = false;
         String[] as = areas(r);
         List<Branch> hit = new ArrayList<>();
-        for (Branch b : l) if (near(as, b)) hit.add(b);
+        for (Branch b : l) if (!b.other && near(as, b)) hit.add(b);
         if (as.length > 0 && !hit.isEmpty()) {
             auto[0] = hit.size() == 1;
             return hit;
         }
-        if (as.length == 0 && l.size() == 1 && l.get(0).suffix.isEmpty()) auto[0] = true; // 그 이름의 가게가 한 곳뿐
+        if (as.length == 0 && l.size() == 1 && !l.get(0).other && l.get(0).suffix.isEmpty()) auto[0] = true; // 그 이름의 가게가 한 곳뿐
         return new ArrayList<>(l);
     }
 
@@ -546,9 +555,19 @@ final class CoachBook {
         List<Branch> l = r.asked;
         String brand = brand(r), w = when(r);
         String[] as = areas(r);
-        boolean hit = false;
-        for (Branch b : l) hit |= near(as, b);
+        boolean hit = false, other = !l.isEmpty();
+        for (Branch b : l) {
+            hit |= near(as, b);
+            other &= b.other;
+        }
         StringBuilder t = new StringBuilder();
+        if (other) { // 1.29
+            t.append(app).append("에는 '").append(brand).append("'이(가) 안 보이고, ");
+            if (l.size() == 1) t.append("이름이 비슷한 '").append(l.get(0).name).append("'이(가) 있어요. 여기로 예약할까요?");
+            else t.append("이름이 비슷한 곳이 ").append(l.size()).append("곳 있어요. 어디로 예약할까요?");
+            if (!w.isEmpty()) t.append("\n부탁하신 것: ").append(w);
+            return t.toString();
+        }
         if (as.length > 0 && !hit) t.append(String.join(" ", as)).append("에서는 '").append(brand).append("'을(를) 못 찾았어요.\n");
         if (l.size() == 1) t.append("'").append(brand).append("'은(는) ").append(app).append("에 ").append(l.get(0).label()).append(" 한 곳만 보여요. 여기로 예약할까요?");
         else t.append("'").append(brand).append("'이(가) 여러 곳이에요 (").append(app).append(" ").append(l.size()).append("곳). 어느 지점으로 예약할까요?");
@@ -568,7 +587,8 @@ final class CoachBook {
         for (int i = 0; i < l.size(); i++) {
             Branch b = l.get(i);
             int sc = 0;
-            String sf = b.suffix.replace(" ", "");
+            String last = b.name.substring(b.name.lastIndexOf(' ') + 1);
+            String sf = b.other && !last.equals(b.name) && HAS_BRANCH.matcher(last).find() ? last : b.suffix.replace(" ", ""); // '송도갈비 송파가락점' ← '송파가락점'
             if (!sf.isEmpty() && n.contains(sf)) sc = 100;
             else if (sf.length() >= 3 && n.contains(sf.replaceAll("(직영점|지점|점)$", ""))) sc = 90;
             else {
@@ -644,6 +664,13 @@ final class CoachBook {
     }
 
     /** 누른 정도: 예약 창을 열기만 할 수도 있는 말이면 1, 마지막 신청·취소면 2. */
+    static int pressLevel(String label, String screen) {
+        return VISIT_OK.matcher(screen == null ? "" : screen).find() && label != null && OK_BTN.matcher(label.trim()).matches() ? 1 : pressLevel(label); // 일정 확인 창 다음에 예약자 화면이 있을 수 있다
+    }
+
+    /** '내일 방문이 맞으신가요?' 창 (캐치테이블). 그 다음이 어디까지 가는지 확인하지 못해 확인 카드를 거친다. */
+    private static final Pattern VISIT_OK = Pattern.compile("(방문|예약|일정).{0,14}(맞으신가요|맞나요|맞으세요|맞습니까)|(방문|예약) ?일정을 ?(다시|한 ?번 ?더)");
+
     static int pressLevel(String label) {
         String b = label == null ? "" : label.replace(" ", "");
         return b.matches("(바로|지금)?예약(하기)?|다음|계속") ? 1 : 2;
@@ -668,7 +695,7 @@ final class CoachBook {
             boolean open = b.replace(" ", "").matches("(바로|지금)?예약(하기)?");
             return !open || FORM.matcher(s).find() || slots(s);
         }
-        return OK_BTN.matcher(b).matches() && (Pattern.compile("예약\\s?(을\\s?)?(하시겠|신청하|진행하|확정하)").matcher(s).find()
+        return OK_BTN.matcher(b).matches() && (VISIT_OK.matcher(s).find() || Pattern.compile("예약\\s?(을\\s?)?(하시겠|신청하|진행하|확정하)").matcher(s).find()
                 || !b.equals("다음") && Pattern.compile("예약자|약관|환불\\s?규정").matcher(s).find());
     }
 

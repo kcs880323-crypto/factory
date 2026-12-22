@@ -65,7 +65,7 @@ final class CoachStep {
         final Set<String> tried = new HashSet<>();
         final TreeSet<String> times = new TreeSet<>();
         boolean shop, reserve, people, date, time; // 가게 화면에 왔는지 · 예약 단추를 봤는지 · 고른 것
-        int swipes, months, looks;
+        int swipes, months, looks, redo, again, under;
         String tel = "";
 
         /** 같은 화면에서 같은 일은 한 번만 (처음이면 true). */
@@ -92,6 +92,43 @@ final class CoachStep {
     /** 로그인·본인 인증·결제 화면은 안내 창이 아니다 — 닫지 않고 찰스님께 넘긴다. */
     private static final Pattern GATE = Pattern.compile("로그인|본인 ?인증|인증 ?번호|시작하기|비밀번호|결제|예약금");
 
+    /** 1.29 걸러 보기 줄의 작은 단추인지 — 캐치테이블 지도 화면의 '예약금 0원 결제'·'자동결제' 단추를 결제 화면으로 잘못 봐서 안내 창을 못 닫던 것. */
+    private static boolean chip(List<Cell> c, int i) {
+        Cell x = c.get(i);
+        int n = 0;
+        for (Cell y : c) if (y != x && y.click && !y.s().isEmpty() && y.s().length() <= 12 && Math.abs(y.cy() - x.cy()) <= Math.max(6, x.h() / 2) && !y.s().equals(x.s())) n++;
+        return n >= 3;
+    }
+
+    /** 누를 수 있는 상태인지 — 글자 칸은 켜져 있어도 감싼 단추가 꺼져 있으면(마감 시간) 아님. */
+    static boolean live(List<Cell> c, int i) {
+        Cell x = c.get(i);
+        if (!x.enabled) return false;
+        for (int a = x.up, n = 0; a >= 0 && n < 3; a = c.get(a).up, n++) if (!c.get(a).enabled && c.get(a).s().contains(x.s())) return false;
+        return true;
+    }
+
+    /** 뒤에 나온(위에 얹힌) 다른 누를 것이 이 칸의 한가운데를 덮고 있는지 — 네이버 예약 창은 시간 단추가 '닫기·다음' 줄 밑에 깔린다. */
+    static boolean covered(List<Cell> c, int i) {
+        Cell x = c.get(i);
+        int low = 0, wide = 0;
+        for (Cell y : c) {
+            low = Math.max(low, y.b);
+            wide = Math.max(wide, y.r);
+        }
+        for (int k = i + 1; k < c.size(); k++) {
+            Cell y = c.get(k);
+            if (!y.click || y.s().isEmpty() || y.cx() == x.cx() && y.cy() == x.cy()) continue;
+            if (y.t > low * 0.85 && y.w() > wide * 0.3 && x.cy() >= y.t - 4 && x.cy() - y.cy() > y.h() / 3 && !y.s().contains(x.s())) return true; // 맨 아래 단추 줄의 바탕에 깔림
+            if (x.cx() < y.l || x.cx() >= y.r || x.cy() < y.t || x.cy() >= y.b) continue;
+            if (!x.s().isEmpty() && y.s().contains(x.s())) continue; // 줄 전체를 덮는 투명 단추 (같은 곳)
+            int a = y.up;
+            while (a > i) a = c.get(a).up;
+            if (a != i) return true; // 제 안의 칸이 아니면 덮은 것
+        }
+        return false;
+    }
+
     private static boolean formish(List<Cell> c) {
         return !times(c, null).isEmpty() || peopleChips(c).size() >= 2 || days(c).size() >= 14;
     }
@@ -113,14 +150,15 @@ final class CoachStep {
     static Move popup(List<Cell> c, int W, int H, boolean hard) {
         for (int i = c.size() - 1; i >= 0; i--) if (c.get(i).enabled && NEVER.matcher(c.get(i).s()).matches()) return new Move(CLOSE, i, "안내 창 '" + c.get(i).s() + "'");
         if (formish(c)) return null;
-        for (Cell x : c) if (GATE.matcher(x.s()).find() && x.s().length() < 40) return null;
+        for (int i = 0; i < c.size(); i++) if (GATE.matcher(c.get(i).s()).find() && c.get(i).s().length() < 40 && !chip(c, i)) return null;
         boolean thin = sparse(c);
         for (int i = c.size() - 1; i >= 0; i--) {
             Cell x = c.get(i);
             boolean named = SHUT.matcher(x.s()).matches() || x.s().isEmpty() && x.click && SHUT_ID.matcher(x.id).find();
             if (!named || x.w() > W * 0.95 && x.h() > H * 0.3) continue;
             boolean bar = x.cy() < H * 0.12; // 맨 위 막대의 '닫기'는 인터넷 창 자체를 닫는다
-            if (thin && !bar || hard && !bar || over(c, i)) return new Move(CLOSE, i, "창 닫기" + (x.s().isEmpty() ? "" : " '" + x.s() + "'"));
+            boolean mid = icon(x, W) && Math.abs(x.cx() - W / 2) < W * 0.05 && x.cy() > H * 0.45 && x.cy() < H * 0.95; // 1.29 실제 이름은 '닫기'인 가운데 아래 동그라미
+            if (mid || thin && !bar || hard && !bar || over(c, i)) return new Move(CLOSE, i, "창 닫기" + (x.s().isEmpty() ? "" : " '" + x.s() + "'"));
         }
         for (int i = c.size() - 1; i >= 0; i--) { // 글자 없는 ✕ (캐치테이블 안내 창: 가운데 아래 동그라미)
             Cell x = c.get(i);
@@ -152,6 +190,17 @@ final class CoachStep {
     }
 
     /** 고르는 칸(4명·23·오후 1시)이면 두 번 누르지 않는다 — 다시 누르면 풀릴 수 있다. */
+    static boolean choosing(List<Cell> c) {
+        return formish(c);
+    }
+
+    /** 칸의 자리까지 넣은 화면 표시 — 창이 아직 올라오는 중인지 보려고 (움직이는 동안 누르면 안 먹는다). */
+    static String spots(List<Cell> c) {
+        StringBuilder b = new StringBuilder();
+        for (Cell x : c) b.append(x.s()).append(x.l / 6).append(',').append(x.t / 6).append('\n');
+        return Integer.toHexString(b.toString().hashCode());
+    }
+
     static boolean choice(String label) {
         String s = label == null ? "" : label.trim();
         return PEOPLE.matcher(s).matches() || CLOCK.matcher(s).matches() || DAYNUM.matcher(s).matches();
@@ -197,7 +246,7 @@ final class CoachStep {
     private static final Pattern OFF = Pattern.compile("마감|불가|매진|휴무|만석|선택할 수 없|비활성|sold ?out|closed", Pattern.CASE_INSENSITIVE);
     private static final Pattern MONTH = Pattern.compile("^(?:(20\\d{2}) ?[년.\\-/] ?)?(\\d{1,2}) ?월?$"), DAYNUM = Pattern.compile("^(\\d{1,2})일?(?:$|[ ,].{0,14}$)"),
             FULL = Pattern.compile("(?:(20\\d{2}) ?[년.\\-/] ?)?(\\d{1,2}) ?[월.\\-/] ?(\\d{1,2}) ?일?");
-    private static final Pattern NEXT_MONTH = Pattern.compile("다음 ?달|다음 ?월|next ?month|^다음$|^next$|^>$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NEXT_MONTH = Pattern.compile("다음 ?달|다음 ?월|next ?(month|page)|다음 ?페이지|^다음$|^next$|^>$", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern HOURS = Pattern.compile("영업|라스트|주문|브레이크|오픈|종료|시작|까지|부터|이후|작성|방문|전$");
 
@@ -213,16 +262,10 @@ final class CoachStep {
         List<String> hm = new ArrayList<>();
         for (int i = 0; i < c.size(); i++) {
             String s = c.get(i).s();
-            Matcher m = CLOCK.matcher(s);
-            if (!m.matches()) continue;
-            int h = Integer.parseInt(m.group(2)), mi = m.group(3) != null ? Integer.parseInt(m.group(3)) : m.group(4) != null ? Integer.parseInt(m.group(4)) : 0;
-            if (h > 24 || mi > 59 || HOURS.matcher(s).find()) continue;
-            String mer = m.group(1) != null ? m.group(1) : m.group(5) != null ? m.group(5) : h >= 13 || h == 0 ? "" : header(c, i);
-            boolean pm = mer.matches("(?i)오후|점심|저녁|PM") || mer.isEmpty() && h >= 1 && h <= 9; // 식당 '1:00'은 오후
-            if (pm && h < 12 && !(mer.equals("점심") && h >= 10)) h += 12;
-            else if (mer.matches("(?i)오전|AM") && h == 12) h = 0;
+            String v = clockOf(s, c, i);
+            if (v == null) continue;
             out.add(i);
-            hm.add((h < 10 ? "0" : "") + h + ":" + (mi < 10 ? "0" : "") + mi);
+            hm.add(v);
         }
         if (out.size() < 3) { // 시간이 하나둘이면 영업시간·요약 글이다
             boolean chip = !out.isEmpty();
@@ -234,6 +277,19 @@ final class CoachStep {
         }
         if (at != null) at.addAll(hm);
         return out;
+    }
+
+    /** 시간 글 → 'HH:mm' (시간이 아니면 null). */
+    private static String clockOf(String s, List<Cell> c, int i) {
+        Matcher m = CLOCK.matcher(s);
+        if (!m.matches()) return null;
+        int h = Integer.parseInt(m.group(2)), mi = m.group(3) != null ? Integer.parseInt(m.group(3)) : m.group(4) != null ? Integer.parseInt(m.group(4)) : 0;
+        if (h > 24 || mi > 59 || HOURS.matcher(s).find()) return null;
+        String mer = m.group(1) != null ? m.group(1) : m.group(5) != null ? m.group(5) : h >= 13 || h == 0 ? "" : header(c, i);
+        boolean pm = mer.matches("(?i)오후|점심|저녁|PM") || mer.isEmpty() && h >= 1 && h <= 9; // 식당 '1:00'은 오후
+        if (pm && h < 12 && !(mer.equals("점심") && h >= 10)) h += 12;
+        else if (mer.matches("(?i)오전|AM") && h == 12) h = 0;
+        return (h < 10 ? "0" : "") + h + ":" + (mi < 10 ? "0" : "") + mi;
     }
 
     /** 위쪽에서 가장 가까운 '오전'·'오후' 제목. */
@@ -266,11 +322,14 @@ final class CoachStep {
 
     /** 날짜 칸 고르기: {칸} 또는 {-1}=못 찾음, {-2, 칸}=다음 달로. */
     static int[] dateCell(List<Cell> c, LocalDate want, LocalDate today) {
-        for (int i = 0; i < c.size(); i++) { // '2026년 12월 23일 수요일' 처럼 다 적힌 칸
+        int full = -1;
+        for (int i = 0; i < c.size(); i++) { // '2026년 12월 23일 수요일', 캐치테이블 '수요일, 12월 23, 2026' 처럼 다 적힌 칸
             Cell x = c.get(i);
             String d = x.desc.isEmpty() ? x.s() : x.desc;
-            if (x.click && d.length() <= 40 && Pattern.compile("\\d{1,2} ?월 ?\\d{1,2} ?일").matcher(d).find() && sameDate(d, want, today) && !d.contains("명") && !CLOCKISH.matcher(d).find()) return new int[]{i};
+            if (!x.click || d.length() > 40 || !DATED.matcher(d).find() || !sameDate(d, want, today) || d.contains("명") || CLOCKISH.matcher(d).find()) continue;
+            if (full < 0 || x.enabled && !c.get(full).enabled) full = i; // 앞뒤 달 칸으로 두 번 나오면 누를 수 있는 쪽
         }
+        if (full >= 0) return new int[]{full};
         List<Integer> ds = days(c);
         if (ds.size() < 14) { // 날짜가 옆으로 늘어선 줄: '12.23(수)' · '23 수' · '내일'
             for (int i = 0; i < c.size(); i++) {
@@ -320,6 +379,7 @@ final class CoachStep {
         return new int[]{-1};
     }
 
+    private static final Pattern DATED = Pattern.compile("\\d{1,2} ?월 ?\\d{1,2}( ?일|, ?20\\d{2})");
     private static final Pattern CLOCKISH = Pattern.compile("\\d{1,2}:\\d{2}|\\d{1,2}시");
 
     private static boolean hasNoFirst(List<Cell> c, List<Integer> ds, int top, int bot) {
@@ -329,7 +389,7 @@ final class CoachStep {
 
     /** '다음 달' 단추 (글자가 없으면 달 제목과 같은 줄 오른쪽의 작은 단추). 없으면 -1. */
     private static int nextMonth(List<Cell> c, int head) {
-        for (int i = 0; i < c.size(); i++) if (c.get(i).click && NEXT_MONTH.matcher(c.get(i).s()).find() && (head < 0 || Math.abs(c.get(i).cy() - c.get(head).cy()) < 160)) return i;
+        for (int i = 0; i < c.size(); i++) if (c.get(i).click && c.get(i).enabled && NEXT_MONTH.matcher(c.get(i).s()).find() && (head < 0 || Math.abs(c.get(i).cy() - c.get(head).cy()) < 160)) return i;
         if (head < 0) return -1;
         int best = -1;
         for (int i = 0; i < c.size(); i++) {
@@ -376,28 +436,77 @@ final class CoachStep {
 
     /** 검색칸 말고 화면 글에 그 가게 이름이 있는지. */
     private static boolean titled(List<Cell> c, String name) {
-        for (Cell x : c) if (!x.edit && flat(x.s()).contains(flat(name))) return true;
+        Pattern p = named(name);
+        for (Cell x : c) if (!x.edit && p.matcher(x.s()).find()) return true;
         return false;
+    }
+
+    /** 그 이름이 다른 이름의 뒷부분이 아닐 때만 ('송도갈비' 부탁에 '문정송도갈비' 화면을 같은 가게로 보지 않게). */
+    private static Pattern named(String name) {
+        StringBuilder b = new StringBuilder("(?<![가-힣A-Za-z0-9])");
+        for (char ch : flat(name).toCharArray()) b.append(Pattern.quote(String.valueOf(ch))).append("[\\s·,()\\[\\]]*");
+        return Pattern.compile(b.toString(), Pattern.CASE_INSENSITIVE);
     }
 
     private static String flat(String s) {
         return s.replaceAll("[\\s·,()\\[\\]]+", "").toLowerCase();
     }
 
-    /** 검색 결과에서 그 가게 줄. 이름이 똑같은 글을 먼저, 없으면 이름으로 시작하는 짧은 글. */
+    /** 검색 결과에서 그 가게 줄 (없으면 -1). */
     static int shopCell(List<Cell> c, String name, int H) {
+        List<Integer> l = shopCells(c, name, H);
+        return l.isEmpty() ? -1 : l.get(0);
+    }
+
+    /** 그 가게로 보이는 칸들, 그럴듯한 순서로. 이름이 똑같은 글 먼저, 그중 바로 아래에 별점·영업시간·'예약 가능'이 붙은 것 먼저 (지도 핀의 이름은 눌러도 안 열린다). */
+    static List<Integer> shopCells(List<Cell> c, String name, int H) {
         String want = flat(name);
-        if (want.length() < 2) return -1;
-        int loose = -1;
+        List<Integer> out = new ArrayList<>();
+        if (want.length() < 2) return out;
+        int[] score = new int[c.size()];
         for (int i = 0; i < c.size(); i++) {
             Cell x = c.get(i);
             if (x.edit || x.cy() < H * 0.13) continue; // 검색칸·제목 막대
             String s = flat(x.s());
-            if (s.equals(want)) return i;
-            if (loose < 0 && s.startsWith(want) && s.length() <= want.length() + 60 && !(s.length() > want.length() && HANGUL_NEXT.matcher(s.substring(want.length())).find())) loose = i;
+            boolean same = s.equals(want);
+            if (!same && !(s.startsWith(want) && s.length() <= want.length() + 60 && !(s.length() > want.length() && HANGUL_NEXT.matcher(s.substring(want.length())).find()))) continue;
+            score[i] = same ? 10 : 0;
+            Set<String> info = new HashSet<>();
+            for (Cell y : c) if (y != x && y.t >= x.t && y.t < x.t + H * 0.18 && y.l < x.r + H * 0.1 && y.r > x.l) {
+                Matcher m = INFO.matcher(y.s());
+                if (m.find()) info.add(m.group());
+            }
+            if (!same && x.s().matches(".*(사진|이미지|프로필|지도|검색).*") && s.length() < want.length() + 12) continue;
+            score[i] += Math.min(4, info.size()) + (x.click ? 1 : 0) - (covered(c, i) ? 3 : 0);
+            out.add(i);
         }
-        return loose;
+        out.sort((a, b) -> score[a] != score[b] ? score[b] - score[a] : a - b);
+        return out;
     }
+
+    private static final Pattern INFO = Pattern.compile("예약 ?가능|전화 ?문의|영업|점심|저녁|리뷰|길 ?찾기|육류|고기|음식|[\\d.]+ ?(km|m)$");
+
+    /** 1.29 그 이름의 가게는 없는데 이름이 비슷한 가게들 ('송도갈비 문정역점'을 찾는데 '문정송도갈비'·'송도갈비 송파가락점') — 마음대로 고르지 않고 묻는다. */
+    static List<String> alike(String name, List<Cell> c, int H) {
+        List<String> out = new ArrayList<>();
+        String base = name.replaceAll("\\s+\\S*(점|본관|신관|별관|직영)$", "").trim(), b = flat(base), want = flat(name);
+        if (b.length() < 3 || formish(c) || detail(c, H)) return out;
+        Set<String> have = new HashSet<>();
+        for (Cell x : c) {
+            if (x.edit || x.cy() < H * 0.13) continue;
+            String s = x.s().replaceAll("\\s*\\d\\.\\d.*$", "").trim();
+            int half = s.length() / 2;
+            if (s.length() > 5 && s.length() % 2 == 1 && s.charAt(half) == ' ' && s.substring(0, half).equals(s.substring(half + 1))) s = s.substring(0, half); // 핀은 이름이 두 번 적힌다
+            String f = flat(s);
+            if (!f.contains(b) || f.startsWith(want) || !want.equals(b) && f.contains(want) || s.length() > 24 || !s.matches("[가-힣A-Za-z0-9 ()&·]+") || SHOPLESS.matcher(s).find()) continue;
+            String rest = f.substring(f.indexOf(b) + b.length());
+            if (!rest.isEmpty() && !rest.matches(".*(점|본관|신관|별관|직영)\\)?")) continue;
+            if (have.add(f)) out.add(s);
+        }
+        return out;
+    }
+
+    private static final Pattern SHOPLESS = Pattern.compile("검색|결과|예약|메뉴|리뷰|맛집|추천|후기|주문|대표|지도|블로그|사진");
 
     private static final Pattern HANGUL_NEXT = Pattern.compile("^(탕|집|찜|살|구이|전골|정식|본가|촌|네|옥|관)(?!점)");
 
@@ -416,22 +525,87 @@ final class CoachStep {
             String tel = CoachBook.phone(all);
             if (!tel.isEmpty()) m.tel = tel;
         }
+        Move v = visit(r, c, m, key, today);
+        if (v != null) return v == PC ? null : v;
         Move f = form(r, c, m, key, all, today);
         if (f != null) return f;
-        if (FINAL_PAGE.matcher(all).find()) return null;
+        if (FINAL_PAGE.matcher(all.replaceAll("이용 ?약관|개인 ?정보 ?처리 ?방침", "")).find()) return null; // 가게 화면 맨 아래의 '이용약관'은 예약자 화면이 아니다
         if (formish(c)) return detail(c, H) ? open(c, H, m, key) : null; // (가게 화면에 시간표가 같이 있는 앱) 예약자·약관 화면이나 알 수 없는 예약 창은 PC 가 보고, 누르기는 확인 카드로
         if (detail(c, H)) return shop(r, c, H, m, key);
         String name = CoachBook.brand(r);
-        int s = name.isEmpty() ? -1 : shopCell(c, name, H);
-        boolean here = r.searched || !CoachBook.needBranch(r) && s >= 0 && flat(c.get(s).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
-        if (s >= 0 && here && m.first("가게" + key)) return new Move(TAP, s, "가게 '" + c.get(s).s() + "'");
+        if (name.isEmpty()) return null;
+        int go = -1, many = 0;
+        for (int i = 0; i < c.size(); i++) if (c.get(i).click && c.get(i).enabled && c.get(i).s().matches("예약 ?하기") && !covered(c, i)) {
+            go = i;
+            many++;
+        }
+        if (many == 1 && c.get(go).cy() > H * 0.8 && exact(c, name, 0, H)) { // 네이버 예약의 상품 화면 (맨 아래 '예약하기' 하나)
+            m.shop = m.reserve = true;
+            return m.first("예약" + key) ? new Move(PRESS, go, "'" + c.get(go).s() + "'") : null;
+        }
+        if (exact(c, name, 0, H * 0.1)) { // 제목 막대에 그 가게 이름 = 이미 그 가게의 예약 화면 → 아래의 예약 상품을 찾아 내린다
+            for (Cell x : c) if (!x.click && x.s().equals("예약") && x.cy() > H * 0.4 && m.looks++ < 3) return new Move(DOWN, -1, "예약 상품 찾아 내려 보기");
+        }
+        for (int i : shopCells(c, name, H)) {
+            boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
+            if (here && m.first("가게" + key + i)) return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");
+        }
         return null;
+    }
+
+    private static boolean exact(List<Cell> c, String name, double top, double bottom) {
+        for (Cell x : c) if (!x.edit && x.cy() >= top && x.cy() < bottom && flat(x.s()).equals(flat(name))) return true;
+        return false;
+    }
+
+    /** 이 화면은 폰이 정하지 않고 PC 에 묻는다. */
+    private static final Move PC = new Move("pc", -1, "");
+
+    private static final Pattern VISIT = Pattern.compile("(방문|예약|일정).{0,14}(맞으신가요|맞나요|맞으세요|맞습니까)|(방문|예약) ?일정을 ?(다시|한 ?번 ?더)");
+
+    /**
+     * 1.29 '내일 방문이 맞으신가요? 12.23(수) 오후 1:00 2명 [취소][확인]' 창: 적힌 것이 부탁한 것과 다 같을 때만 확인(확인 카드를 거침), 다르면 취소하고 다시 고른다.
+     * (실제로 창이 막 뜰 때 누르면 인원이 처음 값 2명에 머문다.)
+     */
+    private static Move visit(CoachBook.Req r, List<Cell> c, Mem m, String key, LocalDate today) {
+        int at = -1, ok = -1, no = -1;
+        for (int i = 0; i < c.size(); i++) if (VISIT.matcher(c.get(i).s()).find()) {
+            at = i;
+            break;
+        }
+        if (at < 0 || r.date.isEmpty() || r.time.isEmpty() || r.people <= 0) return null;
+        LocalDate want = LocalDate.parse(r.date);
+        String day = "", time = "", ppl = "";
+        boolean dayOk = false;
+        List<Cell> own = c.subList(at, c.size());
+        for (int i = at; i < c.size(); i++) {
+            String s = c.get(i).s();
+            if (c.get(i).click && s.matches("확인|네|예|맞아요|예약 ?진행(하기)?")) ok = i;
+            else if (c.get(i).click && s.matches("취소|아니요|아니오|다시 ?선택(하기)?|수정(하기)?")) no = i;
+            Matcher p = PEOPLE.matcher(s);
+            if (p.matches()) ppl = p.group(1);
+            if (time.isEmpty() && clockOf(s, own, i - at) != null) time = clockOf(s, own, i - at);
+            if (day.isEmpty() && s.length() <= 24 && !s.contains("명") && Pattern.compile("\\d{1,2} ?[월./] ?\\d{1,2}").matcher(s).find()) {
+                day = s;
+                dayOk = sameDate(s, want, today);
+            }
+        }
+        if (day.isEmpty() || time.isEmpty() || ppl.isEmpty() || ok < 0) return null;
+        boolean pOk = Integer.parseInt(ppl) == r.people, tOk = time.equals(r.time);
+        if (dayOk && pOk && tOk) return titled(own, CoachBook.brand(r)) && m.first("방문확인" + key) ? new Move(PRESS, ok, "'" + c.get(ok).s() + "' (날짜·시간·인원이 맞음)") : PC;
+        String what = !pOk ? "인원이 " + r.people + "명이 아니라 " + ppl + "명" : !tOk ? "시간이 " + CoachBook.clock(r.time) + "가 아니라 " + CoachBook.clock(time) : "날짜가 '" + day + "'";
+        if (no < 0 || m.redo++ >= 2) return new Move(END, at, "확인 창에 " + what + "으로 나와서 멈춤 (누르지 않음)");
+        m.people = m.date = m.time = false;
+        m.swipes = 0;
+        m.tried.clear();
+        return new Move(TAP, no, "확인 창에 " + what + "으로 나옴 → 취소하고 다시 고름");
     }
 
     /** 가게 화면에 시간표가 같이 있는데 날짜·인원이 다른 때: '12.22(화) · 2명' 같은 요약 칸을 눌러 고르는 창을 연다. */
     private static final Pattern SUM = Pattern.compile("^(날짜.{0,4}인원.*|인원.{0,4}날짜.*|(.*\\d{1,2} ?[./월] ?\\d{1,2}.*|(오늘|내일|모레).*)\\d{1,2} ?(명|인).*)$");
 
     private static Move open(List<Cell> c, int H, Mem m, String key) {
+        if (days(c).size() >= 14 || peopleChips(c).size() >= 4) return null; // 고르는 창이 이미 떠 있다 (뒤에 깔린 가게 화면을 누르지 않게)
         for (int i = 0; i < c.size(); i++) {
             Cell x = c.get(i);
             if (x.click && x.s().length() <= 40 && SUM.matcher(x.s()).matches() && m.first("요약" + key)) return new Move(TAP, i, "날짜·인원 고르는 칸 '" + x.s() + "'");
@@ -449,6 +623,17 @@ final class CoachStep {
         boolean cal = days(c).size() >= 14;
         if (pc.size() < 2 && ts.isEmpty() && !cal) return null;
         m.reserve = true;
+        if (m.people && pc.size() >= 2 && m.again < 2) { // 1.29 눌렀는데 다른 인원이 골라져 있으면 다시
+            int on = 0;
+            for (int i : pc) {
+                Matcher x = PEOPLE.matcher(c.get(i).s());
+                if (c.get(i).on && x.matches()) on = Integer.parseInt(x.group(1));
+            }
+            if (on > 0 && on != r.people) {
+                m.people = m.time = false;
+                m.again++;
+            }
+        }
         // 인원
         if (!m.people && pc.size() >= 2) {
             int lo = 99, hi = 0, last = pc.get(0);
@@ -456,10 +641,10 @@ final class CoachStep {
                 Matcher x = PEOPLE.matcher(c.get(i).s());
                 if (!x.matches()) continue;
                 int n = Integer.parseInt(x.group(1));
-                if (n == r.people) {
+                if (n == r.people && !covered(c, i)) {
                     m.people = true;
                     m.swipes = 0;
-                    if (!c.get(i).enabled || OFF.matcher(c.get(i).s()).find()) return new Move(END, i, r.people + "명은 온라인으로 고를 수 없음");
+                    if (!live(c, i) || OFF.matcher(c.get(i).s()).find()) return new Move(END, i, r.people + "명은 온라인으로 고를 수 없음");
                     if (c.get(i).on) break;
                     return new Move(CHOOSE, i, "인원 " + r.people + "명");
                 }
@@ -470,8 +655,8 @@ final class CoachStep {
                 }
             }
             if (!m.people) {
-                if (r.people > hi && m.swipes++ < 4) return new Move(SWIPE, last, "인원 줄 넘기기 (" + hi + "명까지 보임)");
-                return null;
+                if (r.people > hi && m.swipes++ < 4 && m.first("인원줄" + key)) return new Move(SWIPE, last, "인원 줄 넘기기 (" + hi + "명까지 보임)");
+                return r.people > hi && m.swipes > 0 ? new Move(END, last, r.people + "명은 온라인으로 고를 수 없음 (" + hi + "명까지 보임)") : null;
             }
         }
         if (!m.people && pc.size() == 1 && c.get(pc.get(0)).s().matches(".*(?<!\\d)" + r.people + " ?(명|인).*")) m.people = true; // 이미 맞게 골라져 있음
@@ -482,7 +667,7 @@ final class CoachStep {
                 Cell x = c.get(d[0]);
                 m.date = true;
                 m.swipes = 0;
-                if (!x.enabled || OFF.matcher(x.s() + " " + x.desc).find()) return new Move(END, d[0], want.getMonthValue() + "월 " + want.getDayOfMonth() + "일은 고를 수 없음 (휴무이거나 마감)");
+                if (!live(c, d[0]) || OFF.matcher(x.s() + " " + x.desc).find()) return new Move(END, d[0], want.getMonthValue() + "월 " + want.getDayOfMonth() + "일은 고를 수 없음 (휴무이거나 마감)");
                 if (!x.on) return new Move(CHOOSE, d[0], "날짜 " + want.getMonthValue() + "월 " + want.getDayOfMonth() + "일");
             } else if (d[0] == -2 && d[1] >= 0 && m.months++ < 4) return new Move(TAP, d[1], "다음 달로");
             else if (cal) return null;
@@ -493,17 +678,27 @@ final class CoachStep {
             for (String line : all.split("\n")) dateOk |= line.length() <= 40 && sameDate(line, want, today);
             if (!dateOk || !peopleOk) return null;
             boolean row = true;
+            int under = -1;
+            for (int k = ts.size() - 1; k >= 0; k--) if (hm.lastIndexOf(hm.get(k)) != k) { // 1.29 뒤에 깔린 가게 화면에도 같은 시간표가 있다 → 위에 뜬 창의 것만
+                ts.remove(k);
+                hm.remove(k);
+            }
             for (int k = 0; k < ts.size(); k++) {
                 Cell x = c.get(ts.get(k));
-                boolean off = !x.enabled || OFF.matcher(x.s() + " " + x.desc).find();
+                boolean off = !live(c, ts.get(k)) || OFF.matcher(x.s() + " " + x.desc).find();
                 if (!off) m.times.add(hm.get(k));
                 row &= Math.abs(x.cy() - c.get(ts.get(0)).cy()) < 40;
                 if (!hm.get(k).equals(r.time)) continue;
+                if (covered(c, ts.get(k))) { // 뒤에 깔린 가게 화면의 같은 시간이거나, '닫기·다음' 줄 밑
+                    under = ts.get(k);
+                    continue;
+                }
                 if (off) return new Move(END, ts.get(k), CoachBook.clock(r.time) + " 마감" + left(m, r.time));
                 m.time = true;
                 m.swipes = 0;
                 if (!x.on) return new Move(CHOOSE, ts.get(k), "시간 " + CoachBook.clock(r.time));
             }
+            if (!m.time && under >= 0) return m.under++ < 3 ? new Move(DOWN, under, CoachBook.clock(r.time) + "가 아래 단추에 가려짐 → 내림") : null;
             if (!m.time) {
                 if (m.swipes++ < 4 && m.first("시간" + key)) return new Move(row ? SWIPE : DOWN, ts.get(ts.size() - 1), "시간 더 보기 (" + m.times.size() + "개 봄)");
                 return new Move(END, ts.get(0), CoachBook.clock(r.time) + " 자리가 화면에 없음" + left(m, r.time));
@@ -515,9 +710,10 @@ final class CoachStep {
             int go = -1;
             for (int i = 0; i < c.size(); i++) {
                 Cell x = c.get(i);
-                if (x.enabled && !x.edit && GO.matcher(x.s()).matches() && (go < 0 || x.t >= c.get(go).t)) go = i;
+                if (x.click && live(c, i) && !x.edit && GO.matcher(x.s()).matches() && !covered(c, i) && (go < 0 || x.t >= c.get(go).t)) go = i;
             }
             if (go >= 0 && m.first("다음" + key + m.people + m.date + m.time)) return new Move(PRESS, go, "'" + c.get(go).s() + "'");
+            if (go < 0 && m.time && m.first("고른 뒤" + key)) return new Move(WAIT, -1, "다음 창이 뜨길 기다림");
         }
         return null;
     }
@@ -543,11 +739,14 @@ final class CoachStep {
         for (int i = 0; i < c.size(); i++) {
             Cell x = c.get(i);
             if (!RES.matcher(x.s()).matches() || !x.enabled || navBar(c, i, H)) continue;
+            if (!x.click && !x.s().contains("하기")) continue; // 편의시설 설명의 '예약' 글자는 단추가 아니다 (네이버 가게 화면)
             boolean full = x.s().contains("하기"), was = best >= 0 && c.get(best).s().contains("하기");
             if (best < 0 || full && !was || full == was && (full ? x.t > c.get(best).t : x.click && !c.get(best).click)) best = i;
         }
         return best;
     }
+
+    private static final Pattern ASKED = Pattern.compile("예약 ?(이 ?)?(마감|안내|불가|오픈|전용|중지|문의|접수)|(당일|사전) ?예약");
 
     private static Move shop(CoachBook.Req r, List<Cell> c, int H, Mem m, String key) {
         int best = reserve(c, H);
@@ -557,7 +756,12 @@ final class CoachStep {
         }
         if (!m.shop || r.now.isEmpty()) return null;
         boolean any = false;
-        for (int i = 0; i < c.size(); i++) any |= c.get(i).s().contains("예약") && !navBar(c, i, H) && !c.get(i).s().matches("예약 ?\\d*");
+        for (int i = 0; i < c.size(); i++) {
+            String s = c.get(i).s();
+            if (c.get(i).click && s.matches("전화 ?(로 ?)?예약(하기)?|전화로 ?예약하기")) return new Move(END, i, "온라인 예약은 안 받고 전화 예약만" + (m.tel.isEmpty() ? "" : " " + m.tel)); // 캐치테이블에 이름만 있는 가게
+            any |= s.length() <= 30 && ASKED.matcher(s).find() && !navBar(c, i, H);
+            any |= c.get(i).click && s.length() <= 20 && s.contains("예약") && !navBar(c, i, H) && !s.matches("예약 ?\\d*|.*(찜|최대 ?\\d+ ?명).*"); // 이름을 모르는 예약 단추가 있으면 '없다'고 하지 않는다
+        }
         if (any) return null; // '예약 마감'·'예약 안내' 같은 글은 PC 가 읽는다
         if (m.looks++ < 2) return new Move(DOWN, -1, "예약 단추 찾아 내려 보기");
         return new Move(END, -1, "가게 화면에 온라인 예약 단추가 없음, 전화 예약" + (m.tel.isEmpty() ? "" : " " + m.tel));

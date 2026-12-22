@@ -1937,7 +1937,7 @@ public class CoachService extends AccessibilityService {
                 if (!yes) return CoachBook.NO_END;
                 sure = true;
                 cmd.book.before = screen;
-                cmd.book.pressed = Math.max(cmd.book.pressed, CoachBook.pressLevel(label));
+                cmd.book.pressed = Math.max(cmd.book.pressed, CoachBook.pressLevel(label, screen));
                 log("동작", "찰스님 승인 → 누름 (" + cmd.book.pressed + ")");
             }
         } else if (CoachPolicy.needsConfirm(a, nodeText, "") || !longPress && CoachBook.bookingPress(
@@ -2035,7 +2035,7 @@ public class CoachService extends AccessibilityService {
         q.push(root);
         ups.push(new int[]{-1});
         Rect r = new Rect();
-        int tall = (int) (getResources().getDisplayMetrics().heightPixels * 0.35);
+        int tall = (int) (getResources().getDisplayMetrics().heightPixels * 0.35), wide = getResources().getDisplayMetrics().widthPixels;
         for (int seen = 0; !q.isEmpty() && seen < 1800; seen++) {
             AccessibilityNodeInfo n = q.pop();
             int[] mine = {ups.pop()[0]}; // 이 칸을 담으면 아래에서 제 차례로 바뀐다 (자식들과 같이 쓰는 배열)
@@ -2056,7 +2056,7 @@ public class CoachService extends AccessibilityService {
             c.click = n.isClickable();
             if (c.text.isEmpty() && c.desc.isEmpty() && !c.click && !c.edit) continue;
             n.getBoundsInScreen(r);
-            if (r.isEmpty()) continue;
+            if (r.isEmpty() || r.centerX() < 0 || r.centerX() >= wide) continue; // 옆으로 넘기는 달력의 앞뒤 달
             c.l = r.left;
             c.t = r.top;
             c.r = r.right;
@@ -2068,6 +2068,7 @@ public class CoachService extends AccessibilityService {
             for (int up = 0; up < 3 && !(c.text.isEmpty() && c.desc.isEmpty()) && (p = p.getParent()) != null; up++) { // 글자를 감싼 작은 칸
                 p.getBoundsInScreen(r);
                 if (r.height() > tall) break;
+                if (!p.isEnabled()) c.enabled = false; // 꺼진 단추 안의 글자
                 if (!p.isClickable()) continue;
                 c.click = true;
                 c.enabled &= p.isEnabled();
@@ -2127,14 +2128,49 @@ public class CoachService extends AccessibilityService {
         return false;
     }
 
+    /** 전화 예약만 되는 곳: 번호만 넣어 전화 화면을 연다 (거는 건 찰스님). */
+    private void telPill(LinearLayout b, String text, int ink, int soft) {
+        final String tel = CoachBook.phone(text);
+        if (tel.isEmpty()) return;
+        b.addView(pill("📞 " + tel, ink, soft, v -> {
+            hideBalloon();
+            try {
+                startActivity(new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + tel)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (RuntimeException e) {
+                showMessage("🍽 식당 예약", tel, true);
+            }
+        }));
+    }
+
     /** 뻔한 단계 하나. null = 모르는 화면(PC 에 묻기), "" = 했음, 글 = 끝. */
     private String phoneStep(CoachPolicy.Command cmd, Screen s) {
         if (phoneMoves > CoachBook.PHONE_MOVES) return null;
         CoachBook.Req r = cmd.book;
         List<AccessibilityNodeInfo> refs = new ArrayList<>();
         List<CoachStep.Cell> c = cells(appRoot(), refs);
+        for (int i = 0; i < 6 && CoachStep.choosing(c); i++) { // 1.29 고르는 창이 다 올라오고 멈춘 뒤에 누른다 (움직이는 동안 누르면 인원이 처음 값 2명에 머문다)
+            String at = CoachStep.spots(c);
+            if (!sleep(400)) return "■ 멈췄어요.";
+            refs = new ArrayList<>();
+            c = cells(appRoot(), refs);
+            if (CoachStep.spots(c).equals(at)) break;
+        }
         int[] z = screenSize();
         CoachStep.Move mv = CoachStep.next(r, c, z[0], z[1], r.mem, java.time.LocalDate.now());
+        if (mv == null && r.searched && !r.cancel && !r.reco && r.pressed == 0 && !r.mem.shop && !r.now.isEmpty()) { // 1.29 그 가게는 없고 이름이 비슷한 가게만 → 고르지 않고 묻는다
+            List<String> al = CoachStep.alike(r.now, c, z[1]);
+            if (!al.isEmpty() && CoachStep.shopCell(c, r.now, z[1]) < 0) {
+                phoneMoves++;
+                if (!sleep(1500)) return "■ 멈췄어요.";
+                c = cells(appRoot(), new ArrayList<>()); // 목록이 아직 뜨는 중일 수 있다
+                if (CoachStep.shopCell(c, r.now, z[1]) >= 0) return "";
+                for (String x : CoachStep.alike(r.now, c, z[1])) if (!al.contains(x)) al.add(x);
+                r.asked.clear();
+                for (String x : al) if (!r.skip.contains(x) && r.asked.size() < CoachBook.ASK_MAX) r.asked.add(CoachBook.Branch.alike(x));
+                log("길", "'" + r.now + "' 없음, 비슷한 이름 " + al + (r.asked.isEmpty() ? " (이미 물어본 곳)" : " → 물어봄"));
+                return r.asked.isEmpty() ? "❓ 예약불가: 그 가게가 검색에 안 나옴" : CoachBook.BRANCH_END;
+            }
+        }
         if (mv == null) {
             log("화면", "폰이 모르는 화면 → PC: " + CoachStep.digest(c));
             return null;
@@ -2154,8 +2190,13 @@ public class CoachService extends AccessibilityService {
                 res = sleep(1300) ? null : "■ 멈췄어요.";
                 break;
             case CoachStep.DOWN:
-                scroll("down");
-                res = sleep(800) ? null : "■ 멈췄어요.";
+                if (mv.cell >= 0) { // 위에 뜬 창 안을 손가락으로 밀어 올린다
+                    Path u = new Path();
+                    u.moveTo(z[0] * 0.5f, z[1] * 0.70f);
+                    u.lineTo(z[0] * 0.5f, z[1] * 0.45f);
+                    gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(u, 0, 450)).build());
+                } else scroll("down");
+                res = sleep(900) ? null : "■ 멈췄어요.";
                 break;
             case CoachStep.SWIPE:
                 Path p = new Path();
@@ -2949,9 +2990,11 @@ public class CoachService extends AccessibilityService {
         CoachBook.Req r = cmd.book;
         if (!r.searched) return null; // 앱 첫 화면의 '최근 본 가게'·광고만 보고 정하지 않는다
         List<CoachBook.Branch> l = CoachBook.branches(CoachBook.brand(r), screenLines());
-        if (l.isEmpty()) return null;
+        if (l.isEmpty() && CoachStep.alike(CoachBook.brand(r), cells(appRoot(), new ArrayList<>()), screenSize()[1]).isEmpty()) return null;
         if (!sleep(1000)) return "■ 멈췄어요."; // 목록이 아직 뜨는 중일 수 있다
         for (CoachBook.Branch b : CoachBook.branches(CoachBook.brand(r), screenLines())) CoachBook.add(l, b);
+        for (String x : CoachStep.alike(CoachBook.brand(r), cells(appRoot(), new ArrayList<>()), screenSize()[1])) CoachBook.add(l, CoachBook.Branch.alike(x)); // 1.29 '문정동 송도갈비' ↔ '문정송도갈비'
+        if (l.isEmpty()) return null;
         l.removeIf(b -> r.skip.contains(b.key()));
         boolean[] auto = {false};
         List<CoachBook.Branch> c = CoachBook.choose(r, l, auto);
@@ -3170,7 +3213,11 @@ public class CoachService extends AccessibilityService {
                         if (r.asked.isEmpty()) r.asked.addAll(CoachBook.branchesIn(CoachBook.brand(r), end));
                         if ("catch".equals(app[2])) r.app = "catch"; // 여기서 찾은 지점은 이 앱부터
                         if (r.asked.isEmpty()) return new String[]{"talk", "🍽 어느 지점으로 예약할까요?", "'" + CoachBook.brand(r) + "' 지점이 여러 곳이에요 (" + app[1] + "). 지점 이름을 말해 주세요 — 예: '" + CoachBook.brand(r) + " 문정점'"};
-                        return new String[]{"branch", r.asked.size() == 1 ? "🍽 이 지점이 맞나요?" : "🍽 어느 지점으로 예약할까요?", CoachBook.askBranch(r, app[1])};
+                        boolean oth = false;
+                        for (CoachBook.Branch x : r.asked) oth |= x.other;
+                        log("길", "묻기 — " + r.asked.size() + "곳" + (oth ? " (이름이 비슷한 가게 포함)" : ""));
+                        return new String[]{"branch", oth ? r.asked.size() == 1 ? "🍽 이 가게가 맞나요?" : "🍽 어느 가게로 예약할까요?" : r.asked.size() == 1 ? "🍽 이 지점이 맞나요?" : "🍽 어느 지점으로 예약할까요?",
+                                CoachBook.askBranch(r, app[1]) + (tried.length() == 0 ? "" : "\n앞에서 본 것:" + tried)};
                     case CoachBook.DECLINED:
                         return new String[]{"talk", title, "누르지 않았어요 — " + (r.cancel ? "예약은 그대로예요." : "예약하지 않았어요. 시간이나 가게를 바꿔 말하면 다시 해 볼게요.")};
                     case CoachBook.STOP:
@@ -3685,6 +3732,7 @@ public class CoachService extends AccessibilityService {
                     }));
                     rowPc.addView(r);
                 }
+                telPill(b, c[2], ink, soft);
                 a.addView(pill("🎙 말로 답하기", ink, soft, v -> openAsk()));
                 a.addView(pill("✕ 그만", ink, soft, v -> {
                     bookReq = null;
@@ -3711,15 +3759,7 @@ public class CoachService extends AccessibilityService {
             case "bookfail": // 폰에서 못 함 → 바꿔 말하거나 PC 로도 (누를 때만)
                 a.addView(pill("🎙 바꿔 말하기", Color.WHITE, blue, v -> openAsk()));
                 a.addView(pill("✕", ink, soft, v -> hideBalloon()));
-                final String tel = CoachBook.phone(c[2]);
-                if (!tel.isEmpty()) b.addView(pill("📞 " + tel, ink, soft, v -> { // 전화 예약만 되는 곳: 번호만 넣어 전화 화면을 연다 (거는 건 찰스님)
-                    hideBalloon();
-                    try {
-                        startActivity(new Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + tel)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                    } catch (RuntimeException e) {
-                        showMessage("🍽 식당 예약", tel, true);
-                    }
-                }));
+                telPill(b, c[2], ink, soft);
                 b.addView(pill("🖥 PC 자비스로도 찾아보기", ink, soft, v -> bookOnPc()));
                 rowPc.addView(pill("🧾 왜 막혔는지 기록 보기", ink, soft, v -> {
                     hideBalloon();
