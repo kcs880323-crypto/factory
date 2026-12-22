@@ -1600,6 +1600,10 @@ final class CoachPolicy {
         return false;
     }
 
+    /** 1.20 고르는 화면을 여는 메뉴 글 (⋮ 안의 '편집'), ⋮ 단추 이름. */
+    static final String[] SELECT_MENU = {"편집", "Edit", "선택", "Select"};
+    static final String[] MORE_MENU = {"옵션 더보기", "기타 옵션", "More options", "더보기"};
+
     /** 지우기 확인 카드 글. */
     static String cleanupConfirm(List<String> del, List<String> keep) {
         StringBuilder b = new StringBuilder("🗑 휴지통으로 옮길 파일 " + del.size() + "개:\n");

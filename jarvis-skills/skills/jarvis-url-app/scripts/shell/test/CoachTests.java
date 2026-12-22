@@ -782,6 +782,17 @@ public class CoachTests {
         check("오류 위치 기록: 종류 + 이 앱 코드의 줄 (CoachTests.main:줄)", ew.startsWith("NullPointerException") && ew.contains("CoachTests.main:"), ew);
         check("오류 위치 기록: 없으면 빈 글", CoachPolicy.errWhere(null).isEmpty(), "");
 
+
+        System.out.println("1.20 고르는 화면 시작 (찰스님 기록: 544개 훑고 7개 정한 뒤 '길게 누름 됨 · 체크 null · 고르는 화면 false')");
+        boolean menuSafe = true;
+        for (String w : CoachPolicy.SELECT_MENU) menuSafe &= !CoachPolicy.danger(w);
+        for (String w : CoachPolicy.MORE_MENU) menuSafe &= !CoachPolicy.danger(w);
+        check("⋮ → 편집 길의 단추는 위험 단추가 아님 (삭제·보내기 등은 이 길로 누르지 않음)", menuSafe, "");
+        check("위험 단추는 여전히 위험: 삭제·휴지통으로 이동·보내기", CoachPolicy.danger("삭제") && CoachPolicy.danger("보내기"), "");
+        check("'1개 선택됨'·'항목 선택'·'3 selected' 는 고르는 화면", CoachPolicy.selectTitle(Arrays.asList("1개 선택됨"))
+                && CoachPolicy.selectTitle(Arrays.asList("항목 선택")) && CoachPolicy.selectTitle(Arrays.asList("3 selected"))
+                && !CoachPolicy.selectTitle(Arrays.asList("다운로드", "kakeibo-v1.20.apk")), "");
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

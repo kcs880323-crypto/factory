@@ -1644,10 +1644,14 @@ public class CoachService extends AccessibilityService {
     }
 
     private boolean longTap(int x, int y) {
+        return longTap(x, y, 900);
+    }
+
+    private boolean longTap(int x, int y, long ms) {
         if (x < 0 || y < 0) return false;
         Path p = new Path();
         p.moveTo(x, y);
-        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 900)).build());
+        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build());
     }
 
     /** 손짓을 보내고 끝날 때까지 기다린다. 그동안 얼굴·말풍선은 손짓이 지나가게 (우리 단추를 누르지 않게). */
@@ -2965,25 +2969,172 @@ public class CoachService extends AccessibilityService {
                 continue;
             }
             boolean sel = wasSelect || !picked.isEmpty() || selectMode();
-            Rect rc = new Rect();
-            row.getBoundsInScreen(rc);
-            boolean pressed = press(row, rc.centerX(), rc.centerY(), !sel); // 고르는 화면이 아니면 길게 눌러 시작
-            if (!sleep(sel ? 400 : 1000)) return "■ 멈췄어요.";
-            Boolean ck = checkedOf(row);
-            boolean selNow = sel || selectMode();
-            log("파일", "고르기 '" + name + "': " + (sel ? "누름" : "길게 누름") + " " + (pressed ? "됨" : "실패") + " · 체크 " + ck + " · 고르는 화면 " + selNow);
-            if (!pressed) continue;
-            if (!sel && !selNow) return "파일을 길게 눌렀는데 고르는 화면이 뜨지 않아 멈췄어요 — 🧾 기록 보기에서 자세히 볼 수 있어요.";
-            if (Boolean.FALSE.equals(ck)) { // 눌렀는데 체크가 안 켜졌으면 (줄이 다시 그려짐) 한 번 더 본다
-                AccessibilityNodeInfo again = rowOf(name);
-                if (again != null && Boolean.FALSE.equals(checkedOf(again))) {
-                    log("파일", "'" + name + "' 체크가 안 켜짐 — 건너뜀");
+            if (!sel) { // 1.20 고르는 화면 시작 (찰스님 기록: '길게 누름 됨 · 체크 null · 고르는 화면 false')
+                int st = startSelect(name);
+                if (st == -1) return "■ 멈췄어요.";
+                if (st == -2) return "파일을 누르다 다른 화면이 열려서 멈췄어요 — 지운 것은 없어요. 🧾 기록 보기에서 자세히 볼 수 있어요.";
+                if (st == 0) {
+                    localNote = "고르는 화면을 못 연 파일: " + name;
+                    return "파일을 길게 눌러도(손가락·접근성·⋮ 편집 모두) 고르는 화면이 뜨지 않아 멈췄어요 — 지운 것은 없어요. 🧾 기록 보기에서 자세히 볼 수 있어요.";
+                }
+                if (st == 2) {
+                    picked.add(name);
                     continue;
                 }
+                row = rowOf(name); // 고르는 화면은 떴고 이 파일은 아직 → 눌러서 체크
+                if (row == null) continue;
+            }
+            Rect rc = new Rect();
+            row.getBoundsInScreen(rc);
+            int c0 = CoachPolicy.selectedCount(screenTexts());
+            boolean pressed = press(row, rc.centerX(), rc.centerY(), false);
+            Boolean ck = null;
+            int c1 = c0;
+            for (int w = 0; w < 5 && !Boolean.TRUE.equals(ck) && c1 == c0; w++) { // 줄이 다시 그려지므로 매번 새로 찾아 본다
+                if (!sleep(w == 0 ? 350 : 250)) return "■ 멈췄어요.";
+                AccessibilityNodeInfo again = rowOf(name);
+                ck = again == null ? null : checkedOf(again);
+                c1 = CoachPolicy.selectedCount(screenTexts());
+            }
+            log("파일", "고르기 '" + name + "': 누름 " + (pressed ? "됨" : "실패") + " · 체크 " + ck + " · 선택 수 " + c0 + "→" + c1);
+            if (!pressed) continue;
+            boolean on = Boolean.TRUE.equals(ck) || (ck == null && c0 >= 0 && c1 > c0);
+            if (!on && ck == null && c0 >= 0 && c1 >= 0 && c1 < c0) { // 이미 골라져 있던 것을 풀었다 → 다시 눌러 되돌림
+                AccessibilityNodeInfo again = rowOf(name);
+                if (again != null) {
+                    again.getBoundsInScreen(rc);
+                    press(again, rc.centerX(), rc.centerY(), false);
+                    if (!sleep(500)) return "■ 멈췄어요.";
+                }
+                on = CoachPolicy.selectedCount(screenTexts()) == c0;
+                log("파일", "'" + name + "' 이미 골라져 있던 것 — 다시 켬 " + on);
+            }
+            if (!on) {
+                log("파일", "'" + name + "' 체크가 켜졌는지 모름 — 건너뜀");
+                continue;
             }
             picked.add(name);
         }
         return null;
+    }
+
+    /**
+     * 1.20 고르는 화면 시작. 예전엔 줄이 '길게 누르기'를 받지 않으면 위쪽 틀(목록 전체 등)을 길게 눌러 '됨'으로 적었다
+     * → ① 진짜 손가락 1.2초 ② 그 줄에만 접근성 길게 ③ 손가락 2초 ④ ⋮(옵션 더보기) → 편집. 매번 새 화면으로 확인하고,
+     * 다른 앱(설치 창 등)이 열리면 바로 멈춘다. 2 = 고르는 화면 + 이 파일 체크, 1 = 고르는 화면만, 0 = 못 함, -1 멈춤, -2 다른 화면.
+     */
+    private int startSelect(String name) {
+        String pkg0 = rootPkg();
+        AccessibilityNodeInfo r0 = rowOf(name);
+        if (r0 != null) log("파일", "고르는 화면 시작 '" + name + "' — 줄 " + CoachPolicy.lowerCls(r0.getClassName())
+                + " · 누름 " + r0.isClickable() + " · 길게 " + r0.isLongClickable());
+        String[] hows = {"손가락 길게 1.2초", "접근성 길게(그 줄만)", "손가락 길게 2초", "⋮ 메뉴 → 편집"};
+        for (int k = 0; k < hows.length; k++) {
+            if (planStop) return -1;
+            AccessibilityNodeInfo row = rowOf(name);
+            AccessibilityNodeInfo tn = nameNode(name);
+            Rect rc = new Rect();
+            if (tn != null) tn.getBoundsInScreen(rc);
+            else if (row != null) row.getBoundsInScreen(rc);
+            boolean sent;
+            if (k == 3) sent = menuSelect();
+            else if (row == null || rc.isEmpty()) sent = false;
+            else if (k == 1) {
+                try {
+                    sent = row.isLongClickable() && row.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK);
+                } catch (RuntimeException e) {
+                    sent = false;
+                }
+            } else sent = longTap(rc.centerX(), rc.centerY(), k == 0 ? 1200 : 2000);
+            int st = sent ? waitSelect(name, 2500) : 0;
+            if (st == -1) return -1;
+            String pkg = rootPkg();
+            log("파일", "  " + (k + 1) + ") " + hows[k] + ": " + (sent ? "보냄" : "못 보냄") + " → "
+                    + (st == 2 ? "고르는 화면 + 체크됨" : st == 1 ? "고르는 화면" : "그대로") + (pkg.equals(pkg0) ? "" : " · 다른 앱 " + pkg));
+            if (!pkg.isEmpty() && !pkg0.isEmpty() && !pkg.equals(pkg0)) return -2;
+            if (st > 0) return st;
+        }
+        log("파일", "고르는 화면이 안 뜸 — 화면: " + screenDiag());
+        return 0;
+    }
+
+    /** 고르는 화면이 뜰 때까지 (최대 ms). 2 = 이 파일 체크됨, 1 = 고르는 화면, 0 = 그대로, -1 멈춤. */
+    private int waitSelect(String name, long ms) {
+        long end = System.currentTimeMillis() + ms;
+        boolean seen = false;
+        while (System.currentTimeMillis() < end) {
+            if (!sleep(300)) return -1;
+            AccessibilityNodeInfo row = rowOf(name);
+            if (row != null && Boolean.TRUE.equals(checkedOf(row))) return 2;
+            if (CoachPolicy.selectedCount(screenTexts()) >= 1) return 2; // 아무것도 안 골랐던 상태에서 이 파일만 길게 눌렀다
+            if (selectMode()) {
+                if (seen) return 1; // 한 번 더 봐도 체크가 없으면 고르는 화면만
+                seen = true;
+            }
+        }
+        return seen ? 1 : 0;
+    }
+
+    /** ⋮(옵션 더보기) → 편집 (삼성 내 파일·구글 Files 의 '고르기' 시작). 메뉴가 열렸는데 편집이 없으면 닫는다. */
+    private boolean menuSelect() {
+        AccessibilityNodeInfo b = findButton(CoachPolicy.SELECT_MENU);
+        if (b == null) {
+            AccessibilityNodeInfo more = findButton(CoachPolicy.MORE_MENU);
+            if (more == null) return false;
+            Rect rc = new Rect();
+            more.getBoundsInScreen(rc);
+            if (!press(more, rc.centerX(), rc.centerY(), false) || !sleep(800)) return false;
+            b = findButton(CoachPolicy.SELECT_MENU);
+            if (b == null) {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                sleep(400);
+                return false;
+            }
+        }
+        if (CoachPolicy.danger(texts(b))) return false; // 편집·선택만 (위험 버튼은 절대)
+        Rect rc = new Rect();
+        b.getBoundsInScreen(rc);
+        return press(b, rc.centerX(), rc.centerY(), false);
+    }
+
+    /** 이름이 꼭 같은 파일 이름 글자 칸. */
+    private AccessibilityNodeInfo nameNode(String name) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        try {
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(name))
+                if (n.isVisibleToUser() && name.equals(CoachPolicy.normName(str(n.getText())))) return n;
+        } catch (RuntimeException ignored) {
+            // 화면이 바뀌는 중
+        }
+        return null;
+    }
+
+    private String rootPkg() {
+        AccessibilityNodeInfo r = appRoot();
+        return r == null || r.getPackageName() == null ? "" : r.getPackageName().toString();
+    }
+
+    /** 기록용: 화면의 짧은 글 10개(입력 칸·비밀번호 제외) + 체크 칸 수. */
+    private String screenDiag() {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return "화면 없음";
+        List<String> t = new ArrayList<>();
+        int boxes = 0, seen = 0;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty() && seen++ < 800) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.isCheckable()) boxes++;
+            if (!n.isEditable() && !n.isPassword() && t.size() < 10) {
+                String x = str(n.getText()).trim();
+                if (x.isEmpty()) x = str(n.getContentDescription()).trim();
+                if (!x.isEmpty() && x.length() <= 24) t.add(x);
+            }
+            kids(q, n);
+        }
+        return "글 " + t + " · 체크 칸 " + boxes;
     }
 
     // ---------- 1.12 이어서 대화 ----------
