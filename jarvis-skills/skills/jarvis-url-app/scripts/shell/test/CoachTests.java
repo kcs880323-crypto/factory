@@ -170,6 +170,70 @@ public class CoachTests {
     }
 
     /** 찰스님 기록 2026-12-23 07:58: 544개 중 30개 — 두 개 고르고 세 번째를 누르자 파일 메뉴(즐겨찾기에 추가·이동·…)가 목록을 덮음 → '고르는 화면이 안 뜸'으로 끝내고 2개만 지움. */
+    /** 네이버 지도 목록 (2026-12-23 실제 글: 이름과 업종이 붙어 읽힌다). */
+    private static final String NV_A = "송도갈비 문정역점육류,고기요리@42,360,700,422*;;15km@42,430,160,480;;서울 송파구 문정동 상세주소 열기@172,430,700,480*;;영업 전리뷰1,415@42,493,500,550*;;전화@42,580,222,660*;;길찾기@242,580,422,660*;;저장@442,580,622,660*;;공유@642,580,822,660*",
+            NV_B = "송도갈비 송파가락점육류,고기요리@42,760,700,822*;;15km@42,830,160,880;;서울 송파구 가락동 상세주소 열기@172,830,700,880*;;영업 전리뷰2,557@42,893,500,950*;;전화@42,980,222,1060*;;길찾기@242,980,422,1060*;;저장@442,980,622,1060*;;공유@642,980,822,1060*",
+            NV_TOP = "문정역 송도갈비@150,60,1000,160*;;",
+            NV_SHOP = "송도갈비 문정역점@0,0,1248,120;;송도갈비 문정역점@42,134,460,220;;육류,고기요리@42,228,300,280;;리뷰 1,415@318,228,520,280*;;길찾기@42,969,232,1050*;;공유@257,969,447,1050*;;전화@472,969,662,1050*;;알림받기@687,969,877,1050*;;홈@0,1110,120,1230*;;소식@150,1110,270,1230*;;메뉴@300,1110,420,1230*;;리뷰@450,1110,570,1230*;;사진@600,1110,720,1230*;;정보@900,1110,1020,1230*;;전화번호@42,1680,100,1730;;02-000-6628@110,1680,360,1730";
+
+    private static java.util.List<CoachPolicy.FileRow> rowsOf(String... names) {
+        java.util.List<CoachPolicy.FileRow> l = new java.util.ArrayList<>();
+        for (String x : names) l.add(new CoachPolicy.FileRow(x, "650 KB"));
+        return l;
+    }
+
+    private static void v134() {
+        System.out.println("1.34 말한 지점만 (찰스님 기록 08:22 — 문정역점이 보이는데 송파가락점을 누르고 같은 질문을 두 번) · 말한 종류의 파일만");
+        java.time.LocalDate day = java.time.LocalDate.of(2026, 12, 23);
+        String[] u = CoachBook.unglue("송도갈비 문정역점육류,고기요리");
+        check("이름에 붙은 업종을 뗌", u != null && u[0].equals("송도갈비 문정역점") && u[1].equals("육류,고기요리"), java.util.Arrays.toString(u));
+        String bad = "";
+        for (String x : new String[]{"송도갈비 문정역점", "문정역점심특선", "한일식당", "본점", "리뷰 1,415", "", "육류,고기요리", "서울 송파구 문정동 상세주소 열기"}) if (CoachBook.unglue(x) != null) bad += x + " ";
+        check("붙은 업종이 없으면 그대로", bad.isEmpty() && CoachBook.unglue(null) == null, bad);
+        java.util.List<CoachBook.Branch> l = CoachBook.branches("송도갈비", java.util.Arrays.asList("송도갈비 문정역점육류,고기요리", "서울 송파구 문정동 상세주소 열기", "송도갈비 송파가락점육류,고기요리", "서울 송파구 가락동 상세주소 열기"));
+        check("붙은 글에서도 지점 두 곳", l.size() == 2 && l.get(0).name.equals("송도갈비 문정역점") && l.get(1).name.equals("송도갈비 송파가락점"), l.size());
+        CoachBook.Req r = CoachBook.parse("내일 1시에 4명으로 문정역 송도갈비 예약", null, day);
+        check("말한 지역의 지점만 맞음", CoachBook.fits(r, "송도갈비 문정역점육류,고기요리") && !CoachBook.fits(r, "송도갈비 송파가락점육류,고기요리") && CoachBook.fits(r, "송도갈비"), r.place + "/" + r.area);
+        check("한 번 더 찾을 이름", CoachBook.areaQuery(r).equals("송도갈비 문정역점"), CoachBook.areaQuery(r));
+        check("문정역점이 있으면 '못 찾음'이 아님", !CoachBook.areaMiss(r, l) && CoachBook.areaMiss(r, l.subList(1, 2)), "");
+        check("검색창에 남은 말은 한 번만 뺌", CoachBook.noQuery(java.util.Arrays.asList("송도갈비 문정역점", "가", "송도갈비 문정역점"), "송도갈비 문정역점").equals(java.util.Arrays.asList("가", "송도갈비 문정역점")), "");
+        // 같은 지역을 다시 말하면 되묻지 않고 다시 찾는다
+        r.asked.add(l.get(1));
+        String how = CoachBook.follow("문정역에 있어", r, day);
+        check("'문정역에 있어' = 거기 있다니까 (송파가락점을 고른 것이 아님)", CoachBook.AGAIN.equals(how) && !r.picked, how + " " + r.place);
+        // 화면: 목록 → 가게
+        r = CoachBook.parse("내일 1시에 4명으로 문정역 송도갈비 예약", null, day);
+        r.searched = true;
+        r.now = r.place;
+        String go = walk(r, W, H, NV_TOP + NV_A + ";;" + NV_B, NV_TOP + NV_A + ";;" + NV_B, NV_TOP + NV_A + ";;" + NV_B);
+        check("목록: 문정역점을 누르고, 늦게 열려도 송파가락점은 안 누름", go.startsWith("tap:송도갈비 문정역점 > wait > wait") && !go.contains("송파가락점"), go);
+        r = CoachBook.parse("내일 1시에 4명으로 문정역 송도갈비 예약", null, day);
+        r.searched = true;
+        r.now = r.place;
+        go = walk(r, W, H, NV_TOP + NV_B);
+        check("다른 지점만 보이면 누르지 않음", !go.contains("tap:송도갈비 송파가락점"), go);
+        r = CoachBook.parse("내일 1시에 4명으로 문정역 송도갈비 예약", null, day);
+        r.searched = true;
+        r.now = r.place;
+        go = walk(r, W, H, NV_TOP + NV_A);
+        check("카드 하나뿐인 목록을 가게 화면으로 보지 않음", go.startsWith("tap:송도갈비 문정역점"), go);
+        java.util.List<CoachStep.Cell> c1 = real(NV_TOP + NV_A), c2 = real(NV_SHOP);
+        CoachStep.tidy(c1);
+        CoachStep.tidy(c2);
+        check("탭이 있으면 가게 화면, 없으면 목록 카드", CoachStep.card(c1, "송도갈비", H) && !CoachStep.card(c2, "송도갈비", H) && CoachStep.tabs(c2, H) >= 5 && CoachStep.tabs(c1, H) == 0, CoachStep.tabs(c2, H));
+        // 말한 종류의 파일만
+        java.util.List<CoachPolicy.FileRow> rows = rowsOf("앱-1.2.apk", "앱-1.2 (1).apk", "안내문.pdf", "안내문 (1).pdf", "영상.mp4", "영상 (2).mp4");
+        String said = "중복된 apk파일 삭제";
+        check("'중복된 apk파일'이면 APK 만", CoachPolicy.cleanupTargets(CoachPolicy.ofKind(rows, said), true, true, false, false).get(0).toString().equals("[앱-1.2 (1).apk]"), CoachPolicy.cleanupTargets(CoachPolicy.ofKind(rows, said), true, true, false, false).get(0));
+        check("'중복 파일 삭제'는 전처럼 모두", CoachPolicy.ofKind(rows, "중복 파일 삭제해 줘").size() == 6 && CoachPolicy.cleanupTargets(CoachPolicy.ofKind(rows, "중복 파일 삭제해 줘"), true, true, false, false).get(0).size() == 3, "");
+        check("'옛날 APK랑 복사본'은 복사본을 따로 말한 것 → 모두", CoachPolicy.ofKind(rows, "옛날 APK랑 복사본 지워 줘").size() == 6 && CoachPolicy.ofKind(rows, "중복된 파일이랑 구버전 apk 지워 줘").size() == 6, "");
+        check("'pdf 빼고'는 PDF 만 남겨 둠", CoachPolicy.ofKind(rows, "중복 파일 삭제해 줘 pdf는 빼고").size() == 4 && CoachPolicy.fileKinds("pdf 말고 중복 파일")[0].isEmpty(), CoachPolicy.ofKind(rows, "중복 파일 삭제해 줘 pdf는 빼고").size());
+        check("'pdf랑 동영상 중복'은 두 종류", CoachPolicy.ofKind(rows, "pdf랑 동영상 중복된 거 지워 줘").size() == 4 && CoachPolicy.fileKinds("중복된 apk파일 삭제")[2].equals("APK"), CoachPolicy.ofKind(rows, "pdf랑 동영상 중복된 거 지워 줘").size());
+        check("'중복된 동영상이랑 pdf'도 두 종류, '중복된 압축파일'은 하나", CoachPolicy.ofKind(rows, "중복된 동영상이랑 pdf 지워 줘").size() == 4 && CoachPolicy.fileKinds("중복된 압축파일 지워 줘")[2].equals("압축"), CoachPolicy.fileKinds("중복된 동영상이랑 pdf 지워 줘")[2]);
+        check("'구버전 apk랑 다른 중복 파일'은 모두", CoachPolicy.ofKind(rows, "구버전 apk랑 다른 중복 파일 지워 줘").size() == 6 && CoachPolicy.ofKind(rows, "설치파일 중복된 거 지워").size() == 2, "");
+        check("종류를 말하지 않으면 거르지 않음", CoachPolicy.ofKind(rows, "") == rows && CoachPolicy.ofKind(null, "apk") == null && CoachPolicy.fileKinds(null)[0].isEmpty(), "");
+    }
+
     private static void v133() {
         System.out.println("1.33 파일 삭제 (찰스님 기록 07:58 — 544개를 훑고 30개 중 2개만)");
         java.util.List<String> all = new java.util.ArrayList<>(), del = new java.util.ArrayList<>();
@@ -2211,6 +2275,7 @@ public class CoachTests {
         v128();
         v129();
         v132();
+        v134();
         v133();
         v130();
         v130book();

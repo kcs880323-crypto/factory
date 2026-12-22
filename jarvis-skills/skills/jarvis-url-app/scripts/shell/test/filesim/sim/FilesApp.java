@@ -1,8 +1,7 @@
 package sim;
 import android.graphics.Rect; import android.view.accessibility.*; import java.util.*;
 /** 가짜 삼성 '내 파일': 찰스님 기록(1.32, 07:58)에서 읽힌 모양 그대로. */
-public class FilesApp {
-  public static FilesApp now;
+public class FilesApp implements Phone {
   public final List<String> files=new ArrayList<>(), trash=new ArrayList<>(), events=new ArrayList<>(); public final Set<String> on=new LinkedHashSet<>();
   boolean sel, menu, ask, left; int off; long menuAt; int taps, menus, backs, opened, wrongMenuDel; String menuFile="";
   // 설정

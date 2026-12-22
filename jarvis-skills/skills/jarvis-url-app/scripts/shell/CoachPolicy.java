@@ -360,6 +360,8 @@ final class CoachPolicy {
         boolean blocked, explicit, confirmRequired;
         boolean askedBefore; // 1.26: 바로 앞에 코치가 되물었는지 (3분 안)
         List<String> fileSkip; // 1.31 이어서 한 말로 '남겨 둬'라고 한 이름
+        String fileNote = ""; // 1.34 카드 끝에 덧붙일 말
+        String fileSaid = ""; // 1.34 파일 종류를 말했는지 볼 말
         boolean fileHere, fileApk; // 1.30 '지금 보이는 화면'의 파일만 · 'APK'라고 말함(문서의 버전은 안 봄)
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         VerAsk fileVer;       // 1.27 '1.24 지워 줘'·'1.26만 남기고 지워 줘'
@@ -1490,6 +1492,49 @@ final class CoachPolicy {
     /** 1.30 (찰스님 '현재 보이는 화면에 중복된 파일 삭제' → 542개를 다 훑음) 지금 보이는 것만 보라는 말인지. */
     static boolean hereOnly(String text) {
         return text != null && HERE_WORD.matcher(text).find() && !WHOLE_WORD.matcher(text).find();
+    }
+
+    // ---------- 1.34 말한 종류의 파일만 (기록 08:20 '중복된 apk파일 삭제'에 PDF·동영상 복사본까지 골랐다) ----------
+
+    private static final String[][] FILE_KINDS = {{"apk|에이피케이|설치 ?파일", "apk", "APK"}, {"pdf|피디에프", "pdf", "PDF"}, {"엑셀|xlsx?", "xls|xlsx|xlsm|csv", "엑셀"}, {"워드 ?(?:파일|문서)|docx?", "doc|docx", "워드"},
+            {"한글 ?(?:파일|문서)|한컴|hwpx?", "hwp|hwpx", "한글"}, {"pptx?|파워 ?포인트|피피티", "ppt|pptx", "PPT"}, {"동영상|비디오|영상 ?파일|mp4", "mp4|mov|avi|mkv|webm|3gp|m4v", "동영상"},
+            {"압축 ?파일|zip", "zip|rar|7z|alz|egg", "압축"}, {"음악 ?파일|음성 ?파일|녹음 ?파일|mp3|m4a", "mp3|m4a|wav|flac|ogg|aac", "소리"}};
+    private static final String AND = "\\s*(?:이랑|랑|하고|하구|과|와|및|,|그리고|또|도)\\s*", DUPS = "(?:중복|복사본|겹치는|같은 ?파일|필요 ?없)";
+
+    /** {고를 확장자, 뺄 확장자, 보일 이름}. 종류를 말하지 않았거나 'APK랑 복사본'처럼 복사본을 따로 말했으면 고를 확장자는 빈 글(모든 종류). */
+    static String[] fileKinds(String text) {
+        String s = text == null ? "" : text.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        StringBuilder in = new StringBuilder(), ex = new StringBuilder(), nm = new StringBuilder();
+        boolean both = false;
+        StringBuilder any = new StringBuilder();
+        for (String[] k : FILE_KINDS) any.append(any.length() == 0 ? "" : "|").append(k[0]);
+        String no = "(?!" + any + ")"; // 'pdf랑 동영상 중복'은 두 종류를 말한 것 — 사이에 다른 종류가 끼면 복사본을 따로 말한 것이 아니다
+        for (String[] k : FILE_KINDS) {
+            String w = "(?<![a-z])(?:" + k[0] + ")(?![a-z])";
+            if (!Pattern.compile(w).matcher(s).find()) continue;
+            if (Pattern.compile(w + "(?: ?파일| ?문서)?(?:은|는|을|를|이랑|하고)? ?(?:제외|빼|말고|외에|외의|남기|남겨|두고|놔두|냅두)").matcher(s).find()) {
+                ex.append(ex.length() == 0 ? "" : "|").append(k[1]);
+                continue;
+            }
+            both |= Pattern.compile(w + "(?: ?파일| ?문서)?(?:들)?" + AND + "(?:" + no + ".){0,12}?" + DUPS).matcher(s).find() || Pattern.compile(DUPS + "(?:" + no + "[가-힣 ]){0,8}?(?:파일|본|것|거|꺼)?(?:들)?" + AND + "(?:" + no + ".){0,12}?" + w).matcher(s).find();
+            in.append(in.length() == 0 ? "" : "|").append(k[1]);
+            nm.append(nm.length() == 0 ? "" : "·").append(k[2]);
+        }
+        return new String[]{both ? "" : in.toString(), ex.toString(), both ? "" : nm.toString()};
+    }
+
+    /** 말한 종류의 파일만 남긴 목록. */
+    static List<FileRow> ofKind(List<FileRow> rows, String text) {
+        String[] k = fileKinds(text);
+        if (rows == null || k[0].isEmpty() && k[1].isEmpty()) return rows;
+        List<FileRow> out = new ArrayList<>();
+        for (FileRow r : rows) {
+            if (r == null) continue;
+            String e = lower(r.name).replaceAll("^.*\\.", "");
+            if (!k[0].isEmpty() && !e.matches(k[0]) || !k[1].isEmpty() && e.matches(k[1])) continue;
+            out.add(r);
+        }
+        return out;
     }
 
     static boolean apkOnly(String text) {

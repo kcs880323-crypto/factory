@@ -21,7 +21,7 @@ final class CoachStep {
 
     /** 화면의 한 조각 (화면에 나온 순서). */
     static final class Cell {
-        String text = "", desc = "", id = "";
+        String text = "", desc = "", id = "", kind = ""; // kind = 1.34 이름에 붙어 있던 업종
         int l, t, r, b, up = -1; // up = 감싸는 칸의 차례 (없으면 -1)
         boolean click, edit, on, enabled = true; // click = 자기나 바로 바깥 작은 칸이 누를 수 있음, on = 이미 골라져 있음
 
@@ -76,6 +76,9 @@ final class CoachStep {
         int after, grey, settle, coming, finds, notice, day; // 1.32 시간을 고른 뒤 다음 창 기다리기 · 시간 단추가 꺼져 있는 동안 · 창이 덜 뜬 동안 · 가게 화면이 뜨는 동안 · 마지막 단추 찾아 내리기 · 시간 대신 뜬 안내 글 · 날짜를 다시 고른 횟수
         String tel = "", from = "", label = "", seen = "", old = "", title = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
         boolean blind; // 1.32 골라진 날이 표시되지 않는 달력인지
+        int hits; // 1.34 가게 줄을 누른 횟수
+        String tapped = ""; // 1.34 가게 줄을 누를 때의 화면
+        boolean tabbed; // 1.34 가게 화면의 탭을 봤는지
         int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
         boolean repress; // 1.32 그 단추를 한 번 다시 눌렀는지
 
@@ -103,6 +106,13 @@ final class CoachStep {
      * ① 바로 붙은 숫자와 단위를 한 글자 칸으로 ② 이름 없는 단추 안에 글이 하나뿐이면 그 글을 단추의 이름으로. 칸의 수와 차례는 그대로다 (refs 와 짝).
      */
     static void tidy(List<Cell> c) {
+        for (Cell x : c) { // 1.34 '송도갈비 문정역점육류,고기요리' → 이름 + 업종
+            String[] un = x.edit ? null : CoachBook.unglue(x.s());
+            if (un == null) continue;
+            x.text = un[0];
+            x.desc = "";
+            x.kind = un[1];
+        }
         for (int i = 0; i + 1 < c.size(); i++) {
             Cell a = c.get(i), u = c.get(i + 1);
             if (a.edit || u.edit || !a.desc.isEmpty() || !u.desc.isEmpty() || !NUM_PART.matcher(a.s()).matches() || !UNIT_PART.matcher(u.s()).matches()) continue;
@@ -534,12 +544,47 @@ final class CoachStep {
         return w.size() >= 3 && go < 2;
     }
 
-    /** 검색칸 말고 화면 글에 그 가게 이름이 있는지. */
+    private static final Pattern TAB_WORD = Pattern.compile("^(홈|메뉴|리뷰|사진|정보|소식|매장 ?정보|주변|편의 ?시설|블로그 ?리뷰|방문자 ?리뷰)$"),
+            LISTY = Pattern.compile("^(관련도순|거리순|정확도순|리뷰 ?많은 ?순|신규 ?장소 ?등록|주소 ?보기|검색 ?결과( ?\\d+.*)?)$");
+
+    /** 1.34 가게 화면의 탭(홈·메뉴·리뷰·사진…)이 몇 개 보이는지. 목록 카드의 '리뷰 1,415'는 세지 않는다. */
+    static int tabs(List<Cell> c, int H) {
+        Set<String> w = new HashSet<>();
+        for (int i = 0; i < c.size(); i++) if (c.get(i).cy() < H * 0.9 && TAB_WORD.matcher(c.get(i).s()).matches()) w.add(c.get(i).s().replace(" ", ""));
+        return w.size();
+    }
+
+    /**
+     * 1.34 (기록 08:22:12: 결과 목록에서 '예약 단추 찾아 내려 보기') 결과가 한두 곳뿐이면 카드 하나의 '전화·길찾기·공유·저장'이 가게 화면처럼 보인다.
+     * 탭이 없고, 목록에만 있는 글이 있거나 가게 이름 자체가 누르는 글이면 아직 목록이다.
+     */
+    static boolean card(List<Cell> c, String name, int H) {
+        if (tabs(c, H) >= 2) return false;
+        for (Cell x : c) if (LISTY.matcher(x.s()).matches()) return true;
+        if (name.isEmpty()) return false;
+        for (int i : shopCells(c, name, H)) if (c.get(i).click) return true;
+        return false;
+    }
+
+    /** 가게 이름이 든 화면 글. 가게 화면의 탭이 안 보이면 맨 위 막대의 글은 뺀다 — 찾은 말이 검색창에 그대로 남아 있다 (1.34). */
+    private static String title(List<Cell> c, String name, int H) {
+        Pattern p = named(name);
+        boolean page = tabs(c, H) >= 2;
+        for (Cell x : c) if (!x.edit && (page || x.cy() >= H * 0.13) && p.matcher(x.s()).find()) return x.s();
+        return "";
+    }
+
+    /** 검색칸 말고 화면 글에 그 가게 이름이 있는지 (방문 확인 창). */
     private static boolean titled(List<Cell> c, String name) {
         Pattern p = named(name);
         for (Cell x : c) if (!x.edit && p.matcher(x.s()).find()) return true;
         return false;
     }
+
+    private static String base(String name) {
+        return name.replaceAll("\\s+\\S*(점|본관|신관|별관|직영)$", "").trim();
+    }
+
 
     /** 그 이름이 다른 이름의 뒷부분이 아닐 때만 ('송도갈비' 부탁에 '문정송도갈비' 화면을 같은 가게로 보지 않게). */
     private static Pattern named(String name) {
@@ -576,6 +621,7 @@ final class CoachStep {
                 Matcher m = INFO.matcher(y.s());
                 if (m.find()) info.add(m.group());
             }
+            if (!x.kind.isEmpty()) info.add(x.kind); // 1.34 이름에 붙어 있던 업종
             if (!same && Pattern.compile("비슷한|어때요|추천|이런 ?맛집|함께 ?본").matcher(x.s()).find()) continue; // 1.32 '○○와 비슷한 이런 맛집은 어때요?' 는 제목
             if (!same && x.s().matches(".*(사진|이미지|프로필|지도|검색).*") && s.length() < want.length() + 12) continue;
             score[i] += Math.min(4, info.size()) + (x.click ? 1 : 0) - (covered(c, i) ? 3 : 0);
@@ -590,8 +636,8 @@ final class CoachStep {
     /** 1.29 그 이름의 가게는 없는데 이름이 비슷한 가게들 ('송도갈비 문정역점'을 찾는데 '문정송도갈비'·'송도갈비 송파가락점') — 마음대로 고르지 않고 묻는다. */
     static List<String> alike(String name, List<Cell> c, int H) {
         List<String> out = new ArrayList<>();
-        String base = name.replaceAll("\\s+\\S*(점|본관|신관|별관|직영)$", "").trim(), b = flat(base), want = flat(name);
-        if (b.length() < 3 || formish(c) || detail(c, H)) return out;
+        String base = base(name), b = flat(base), want = flat(name);
+        if (b.length() < 3 || formish(c) || detail(c, H) && !card(c, base, H)) return out;
         Set<String> have = new HashSet<>();
         for (Cell x : c) {
             if (x.edit || x.cy() < H * 0.13) continue;
@@ -684,7 +730,7 @@ final class CoachStep {
     /** 결과 목록이 보이는지: 화면 아래 3/4 에 이름·평점·거리 같은 글이 여러 줄. */
     static boolean listed(List<Cell> c, int H) {
         int n = 0;
-        for (Cell x : c) if (!x.edit && x.cy() > H * 0.16 && x.s().length() >= 2 && INFO.matcher(x.s()).find()) n++;
+        for (Cell x : c) if (!x.edit && x.cy() > H * 0.16 && x.s().length() >= 2 && (!x.kind.isEmpty() || INFO.matcher(x.s()).find())) n++;
         return n >= 3;
     }
 
@@ -705,7 +751,7 @@ final class CoachStep {
      * 검색 전: 검색 칸 누르기 → 글 넣기 → 자판의 검색. 검색 뒤: 뜨기를 기다림 → 목록 단추 → 숨은 목록 끌어올리기 → 내려 보기.
      */
     static Move seek(CoachBook.Req r, List<Cell> c, String q, int H, Mem m) {
-        if (r.cancel || r.pressed > 0 || m.shop || m.reserve || q.isEmpty() || detail(c, H) || formish(c)) return null;
+        if (r.cancel || r.pressed > 0 || m.shop || m.reserve || q.isEmpty() || detail(c, H) && !(m.hits == 0 && card(c, base(CoachBook.brand(r)), H)) || formish(c)) return null;
         if (FINAL_PAGE.matcher(digest(c)).find()) return null;
         boolean page = resultPage(c), sh = shows(c, q, H);
         if (none(c) && (sh || r.searched)) { // 1.31 정말 없음 → 말을 줄여 다시 찾기 (처음 한 번은 아직 뜨는 중일 수 있어 다시 본다)
@@ -783,7 +829,9 @@ final class CoachStep {
             return new Move(WAIT, -1, "예약자 화면이 뜨기를 기다림");
         }
         if (c.isEmpty() || r.cancel || r.pressed >= 2) return null; // 마지막 단추를 눌렀으면 더 건드리지 않는다
-        if (detail(c, H) && !CoachBook.brand(r).isEmpty() && titled(c, CoachBook.brand(r))) {
+        boolean shopView = detail(c, H) && !(!m.shop && (m.hits == 0 || key.equals(m.tapped)) && card(c, base(CoachBook.brand(r)), H)); // 1.34 목록의 카드 하나를 가게 화면으로 보지 않는다 (한 번 눌러 본 뒤에는 전처럼)
+        m.tabbed |= shopView && tabs(c, H) >= 2;
+        if (shopView && !CoachBook.brand(r).isEmpty() && !title(c, CoachBook.brand(r), H).isEmpty() && CoachBook.fits(r, title(c, CoachBook.brand(r), H))) {
             m.shop = true;
             String tel = CoachBook.phone(all);
             if (!tel.isEmpty()) m.tel = tel;
@@ -806,7 +854,7 @@ final class CoachStep {
         if (f != null) return f;
         if (lastPage(c)) return null; // 가게 화면 맨 아래의 '이용약관'은 예약자 화면이 아니다
         if (formish(c)) return detail(c, H) ? open(c, H, m, key) : null; // (가게 화면에 시간표가 같이 있는 앱) 예약자·약관 화면이나 알 수 없는 예약 창은 PC 가 보고, 누르기는 확인 카드로
-        if (detail(c, H)) return shop(r, c, H, m, key);
+        if (shopView) return shop(r, c, H, m, key);
         String name = CoachBook.brand(r);
         if (name.isEmpty()) return null;
         int go = -1, many = 0;
@@ -825,10 +873,22 @@ final class CoachStep {
             m.coming--;
             return new Move(WAIT, -1, "가게 화면이 뜨기를 기다림");
         }
-        for (int i : shopCells(c, name, H)) {
-            boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
-            if (here && m.first("가게" + key + i) && (m.coming = 3) > 0) return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");
+        if (m.coming > 0 && !m.shop && key.equals(m.tapped)) { // 1.34 (기록 08:22:17 → 08:22:19) 눌렀는데 아직 그대로 → 다른 가게를 누르지 않고 기다린다
+            m.coming--;
+            return new Move(WAIT, -1, "누른 가게가 열리기를 기다림");
         }
+        List<Integer> cells = shopCells(c, name, H);
+        for (int i : cells) {
+            boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
+            if (!CoachBook.fits(r, c.get(i).s())) continue; // 1.34 말하지 않은 지점은 누르지 않는다 (문정역을 부탁했는데 '송파가락점'을 눌렀다)
+            if (here && m.first("가게" + key + i) && (m.coming = 3) > 0) {
+                m.tapped = key;
+                m.hits++;
+                return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");
+            }
+        }
+        if (m.hits > 0 && !m.shop && !cells.isEmpty() && !r.more.isEmpty() && flat(r.more.get(0)).equals(flat(name))) // 1.34 눌러도 안 열리면 그 이름으로 바로 검색
+            return new Move(REQUERY, -1, "가게를 눌러도 안 열림 → '" + r.more.get(0) + "'(으)로 바로 검색");
         return null;
     }
 
@@ -1260,6 +1320,8 @@ final class CoachStep {
         }
         if (any) return null; // '예약 마감'·'예약 안내' 같은 글은 PC 가 읽는다
         if (m.looks++ < 2) return new Move(DOWN, -1, "예약 단추 찾아 내려 보기");
+        if (!m.tabbed && !r.more.isEmpty() && flat(r.more.get(0)).equals(flat(CoachBook.brand(r)))) // 1.34 가게 화면의 탭을 한 번도 못 봤으면 '예약 없음'이라고 하지 않고 한 번 더
+            return new Move(REQUERY, -1, "가게 화면인지 확실하지 않음 → '" + r.more.get(0) + "'(으)로 바로 검색");
         return new Move(END, -1, "가게 화면에 온라인 예약 단추가 없음, 전화 예약" + (m.tel.isEmpty() ? "" : " " + m.tel));
     }
 }

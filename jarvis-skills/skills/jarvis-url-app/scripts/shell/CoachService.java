@@ -1131,6 +1131,7 @@ public class CoachService extends AccessibilityService {
             cmd.fileNoPhotos = fc.length > 2 && fc[2];
             cmd.fileHere = CoachPolicy.hereOnly(said);
             cmd.fileApk = CoachPolicy.apkOnly(said);
+            cmd.fileSaid = said;
             cmd.fileVer = ver;
             if (cmd.goal.isEmpty() || cmd.fileNoPhotos || rel == CoachTalk.FIX) cmd.goal = said;
             cmd.fileSkip = CoachTalk.keep(said);
@@ -3504,10 +3505,10 @@ public class CoachService extends AccessibilityService {
     private String branchGate(CoachPolicy.Command cmd) {
         CoachBook.Req r = cmd.book;
         if (!r.searched) return null; // 앱 첫 화면의 '최근 본 가게'·광고만 보고 정하지 않는다
-        List<CoachBook.Branch> l = CoachBook.branches(CoachBook.brand(r), screenLines());
+        List<CoachBook.Branch> l = CoachBook.branches(CoachBook.brand(r), CoachBook.noQuery(screenLines(), r.query));
         if (l.isEmpty() && CoachStep.alike(CoachBook.brand(r), cells(appRoot(), new ArrayList<>()), screenSize()[1]).isEmpty()) return null;
         if (!sleep(1000)) return "■ 멈췄어요."; // 목록이 아직 뜨는 중일 수 있다
-        for (CoachBook.Branch b : CoachBook.branches(CoachBook.brand(r), screenLines())) CoachBook.add(l, b);
+        for (CoachBook.Branch b : CoachBook.branches(CoachBook.brand(r), CoachBook.noQuery(screenLines(), r.query))) CoachBook.add(l, b);
         for (String x : CoachStep.alike(CoachBook.brand(r), cells(appRoot(), new ArrayList<>()), screenSize()[1])) CoachBook.add(l, CoachBook.Branch.alike(x)); // 1.29 '문정동 송도갈비' ↔ '문정송도갈비'
         if (l.isEmpty()) return null;
         l.removeIf(b -> r.skip.contains(b.key()));
@@ -3518,7 +3519,7 @@ public class CoachService extends AccessibilityService {
             int n0 = l.size();
             scroll("down");
             if (!sleep(900)) return "■ 멈췄어요.";
-            for (CoachBook.Branch b : CoachBook.branches(CoachBook.brand(r), screenLines())) if (!r.skip.contains(b.key())) CoachBook.add(l, b);
+            for (CoachBook.Branch b : CoachBook.branches(CoachBook.brand(r), CoachBook.noQuery(screenLines(), r.query))) if (!r.skip.contains(b.key())) CoachBook.add(l, b);
             c = CoachBook.choose(r, l, auto);
             if (l.size() == n0) {
                 down++;
@@ -3531,6 +3532,15 @@ public class CoachService extends AccessibilityService {
         for (CoachBook.Branch b : l) seen.append(seen.length() == 0 ? "" : ", ").append(b.label());
         log("길", "지점 " + l.size() + "곳 봄: " + CoachPolicy.cut(seen.toString(), 200) + (auto[0] ? " → '" + c.get(0).label() + "'로" : " → 물어봄"));
         if (!auto[0]) {
+            String more = CoachBook.areaMiss(r, l) && !r.areaTried ? CoachBook.areaQuery(r) : "";
+            if (!more.isEmpty() && bookApp != null) { // 1.34 말한 지역의 지점이 안 보이면 묻기 전에 그 이름으로 한 번 더 찾는다
+                r.areaTried = true;
+                log("길", "말한 지역의 지점이 안 보임 → '" + more + "'(으)로 한 번 더 검색");
+                r.query = more;
+                r.mem = new CoachStep.Mem();
+                r.searched = openBookApp(bookApp, more) && bookSearched;
+                return sleep(2500) ? "" : "■ 멈췄어요.";
+            }
             r.asked.clear();
             for (CoachBook.Branch b : c) if (r.asked.size() < CoachBook.ASK_MAX) r.asked.add(b);
             return CoachBook.BRANCH_END;
@@ -3541,6 +3551,7 @@ public class CoachService extends AccessibilityService {
         }
         CoachBook.take(r, c.get(0));
         r.now = r.place;
+        if (bookApp != null && !"catch".equals(bookApp[2]) && !r.place.equals(r.query)) r.more.add(0, r.place); // 1.34 눌러도 안 열릴 때 바로 검색할 이름
         cmd.goal = CoachPolicy.cut(CoachBook.goal(r), CoachPolicy.GOAL_MAX);
         progress("🍽 " + c.get(0).label() + "(으)로 볼게요…");
         return "";
@@ -3721,8 +3732,14 @@ public class CoachService extends AccessibilityService {
                 log("길", "예약 — " + app[1] + (r.cancel ? " 내역" : " '" + q + "'"));
                 r.searched = false;
                 r.told = false;
-                r.query = q;
+                r.areaTried = false;
                 r.more.clear();
+                if (r.wide && !r.cancel && !"catch".equals(app[2]) && !CoachBook.areaQuery(r).isEmpty()) { // 1.34 '문정역에 있어'라고 하시면 그 지점 이름으로
+                    q = CoachBook.areaQuery(r);
+                    r.areaTried = true;
+                    log("길", "말을 바꿔 검색 '" + q + "'");
+                }
+                r.query = q;
                 if ("catch".equals(app[2]) && !r.cancel) {
                     r.more.addAll(CoachBook.queries(place));
                     if (r.wide && !r.more.isEmpty()) { // 1.31 '있다니까' → '문정 송도갈비'처럼 말을 바꿔서
@@ -5402,7 +5419,7 @@ public class CoachService extends AccessibilityService {
         }
         for (CoachPolicy.FileRow r : fileRows()) all.putIfAbsent(r.name, r);
         List<List<String>> tk = cmd.fileVer != null ? CoachPolicy.versionTargets(new ArrayList<>(all.values()), cmd.fileVer)
-                : CoachPolicy.cleanupTargets(new ArrayList<>(all.values()), cmd.fileOld, cmd.fileCopies, cmd.fileNoPhotos, cmd.fileApk);
+                : saidTargets(cmd, new ArrayList<>(all.values()));
         if (CoachTalk.spare(tk, cmd.fileSkip) > 0) log("파일", "남기라고 한 것 " + cmd.fileSkip + " 은 지울 것에서 뺌");
         List<String> del = tk.get(0), keep = tk.get(1);
         log("파일", (pages >= SCAN_PAGES ? "훑기 한도(" + SCAN_PAGES + "쪽)에서 멈춤" : "다 훑음") + ": " + pages + "쪽 · 파일 " + all.size() + "개 · 지울 것 " + del + " · 남길 것 " + keep);
@@ -5413,16 +5430,30 @@ public class CoachService extends AccessibilityService {
         }
         if (del.isEmpty()) {
             localNote = CoachPolicy.cleanupSeen(new ArrayList<>(all.values()), moved);
-            return "✅ 지울 옛 버전·복사본이 없어요 (파일 " + all.size() + "개 확인).";
+            return "✅ 지울 옛 버전·복사본이 없어요 (파일 " + all.size() + "개 확인)." + cmd.fileNote;
         }
         return askAndTrash(cmd, new ArrayList<>(all.keySet()), del, keep, stale, false);
+    }
+
+    /** 1.34 말한 종류의 파일에서만 고른다 ('중복된 apk파일'이면 PDF·동영상 복사본은 그대로 두고, 카드에 그렇게 적는다). */
+    private List<List<String>> saidTargets(CoachPolicy.Command cmd, List<CoachPolicy.FileRow> rows) {
+        List<List<String>> tk = CoachPolicy.cleanupTargets(CoachPolicy.ofKind(rows, cmd.fileSaid), cmd.fileOld, cmd.fileCopies, cmd.fileNoPhotos, cmd.fileApk);
+        String kind = CoachPolicy.fileKinds(cmd.fileSaid)[2];
+        cmd.fileNote = "";
+        if (!kind.isEmpty()) {
+            int more = 0;
+            for (String x : CoachPolicy.cleanupTargets(rows, cmd.fileOld, cmd.fileCopies, cmd.fileNoPhotos, false).get(0)) if (!tk.get(0).contains(x)) more++;
+            cmd.fileNote = more == 0 ? "" : "\n\nℹ " + kind + " 파일만 골랐어요. 다른 종류의 중복 파일 " + more + "개는 그대로 둬요.";
+            log("파일", "말한 종류만: " + kind + " (다른 종류의 중복 " + more + "개는 그대로)");
+        }
+        return tk;
     }
 
     /** 1.30 '지금 보이는 화면'만: 넘기지 않고 보이는 파일에서 찾는다. 없으면 폴더 전체를 볼지 묻는다. */
     private String cleanHere(CoachPolicy.Command cmd) {
         List<CoachPolicy.FileRow> vis = fileRows();
         List<List<String>> tk = cmd.fileVer != null ? CoachPolicy.versionTargets(vis, cmd.fileVer)
-                : CoachPolicy.cleanupTargets(vis, cmd.fileOld, cmd.fileCopies, cmd.fileNoPhotos, cmd.fileApk);
+                : saidTargets(cmd, vis);
         if (CoachTalk.spare(tk, cmd.fileSkip) > 0) log("파일", "남기라고 한 것 " + cmd.fileSkip + " 은 지울 것에서 뺌");
         List<String> order = new ArrayList<>();
         for (CoachPolicy.FileRow r : vis) order.add(r.name);
@@ -5449,7 +5480,7 @@ public class CoachService extends AccessibilityService {
         boolean yes;
         confirmLook = new String[]{"🗑 이 파일들을 지울까요?", "휴지통으로 옮기기"};
         try {
-            yes = confirm(CoachPolicy.cleanupAsk(del, keep, here, cmd.fileVer != null), false);
+            yes = confirm(CoachPolicy.cleanupAsk(del, keep, here, cmd.fileVer != null) + cmd.fileNote, false);
         } finally {
             confirmLook = null;
         }

@@ -47,6 +47,7 @@ final class CoachBook {
         final List<String> more = new ArrayList<>(); // 1.31 이 앱에서 결과가 없을 때 다음에 찾을 말
         boolean wide;       // 1.31 '있다니까 다시 찾아' → 지역 + 이름으로 넓게
         int insist;         // 1.31 같은 말을 거듭한 횟수
+        boolean areaTried;  // 1.34 이 앱에서 '이름 + 지역점'으로 한 번 더 찾아봤는지
         String tel = "";    // 1.31 가게 전화 (말로 '전화해 줘')
         String openAt = "", openPkg = "", openWhat = ""; // 1.32 예약 창을 열어 둔 가게와 앱 ('이어서 해 줘'에 거기서부터)
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
@@ -448,6 +449,58 @@ final class CoachBook {
     private static final Pattern REGION = Pattern.compile("(?:서울|경기|인천|부산|대구|대전|광주|울산|세종|강원|충북|충남|전북|전남|경북|경남|제주)(?:특별자치시|특별자치도|특별시|광역시|도|시)?\\s+[가-힣]{1,6}(?:시|구|군|읍|면)(?:\\s+[가-힣0-9]{1,8}(?:구|동|읍|면|리|가)(?![가-힣]))?"
             + "|[가-힣]{2,6}(?:구|시|군)\\s+[가-힣0-9]{1,8}(?:동|읍|면)(?![가-힣])");
 
+    /** 1.34 네이버의 업종 이름 — 웹 화면에서는 가게 이름에 띄어쓰기 없이 붙어 읽힌다. */
+    private static final String KINDS = "육류|고기요리|한식|한정식|백반|가정식|국밥|국수|칼국수|만두|냉면|곰탕|설렁탕|갈비탕|해장국|감자탕|순대|순댓국|족발|보쌈|곱창|막창|대창|양|닭갈비|닭요리|치킨|닭강정|찜닭|삼계탕|백숙|오리요리|소고기구이|돼지고기구이|양갈비|양꼬치"
+            + "|해물|생선요리|생선회|조개요리|장어|먹장어요리|게요리|대게요리|낙지요리|주꾸미요리|아귀찜|해물찜|복어요리|추어탕|찌개|전골|두부요리|쌈밥|보리밥|비빔밥|죽|분식|종합분식|떡볶이|김밥|도시락|컵밥|일식당|일식|초밥|롤|우동|소바|일본식라면|덮밥|돈가스|이자카야|샤브샤브|철판요리|카레"
+            + "|중식당|중식|마라탕|딤섬|양식|이탈리아음식|스파게티|파스타전문|피자|스테이크|립|프랑스음식|스페인음식|햄버거|샌드위치|패밀리레스토랑|뷔페|한식뷔페|고기뷔페|해산물뷔페|브런치|브런치카페|카페|디저트|베이커리|베트남음식|태국음식|인도음식|멕시코|남미음식|아시아음식|터키음식|퓨전음식"
+            + "|요리주점|포장마차|맥주|호프|와인|바\\(BAR\\)|술집|전통|민속주점|야식|기사식당|음식점|다이닝바|채식|샐러드뷔페|샐러드|토스트|도넛|아이스크림|차|과일|주스전문점|푸드코트|향토음식|이북음식|사철|영양탕|매운탕|전|빈대떡";
+    private static final Pattern GLUED = Pattern.compile("^(.{2,40}?(?:점|본관|신관|별관|직영))((?:" + KINDS + ")(?:[,·/](?:" + KINDS + "))*)$"),
+            GLUED2 = Pattern.compile("^(.{2,40}?)((?:" + KINDS + ")(?:[,·/](?:" + KINDS + "))+)$"); // 지점 이름이 없으면 업종이 둘 이상('육류,고기요리')일 때만 — '한일식당'을 자르지 않게
+
+    /** 1.34 (찰스님 기록 08:22: '송도갈비 문정역점육류,고기요리'가 보이는데 '문정역에는 없다'고 함) {가게 이름, 업종}. 붙은 것이 없으면 null. */
+    static String[] unglue(String s) {
+        String t = s == null ? "" : s.replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("\\s+", " ").trim();
+        if (t.length() < 4 || t.length() > 80) return null;
+        Matcher m = GLUED.matcher(t);
+        if (!m.matches() && !(m = GLUED2.matcher(t)).matches()) return null;
+        return new String[]{m.group(1).trim(), m.group(2)};
+    }
+
+    /** 1.34 검색창에 남은 '찾은 말'은 가게가 아니다 — 처음 나오는 똑같은 글 하나를 뺀다 (가게 화면의 제목은 그 뒤에 또 나온다). */
+    static List<String> noQuery(List<String> lines, String query) {
+        List<String> out = new ArrayList<>(lines);
+        String q = query == null ? "" : query.replaceAll("\\s+", " ").trim();
+        for (int i = 0; i < out.size() && !q.isEmpty(); i++) if (out.get(i).replaceAll("\\s+", " ").trim().equals(q)) {
+            out.remove(i);
+            break;
+        }
+        return out;
+    }
+
+    /** 1.34 가게 줄의 지점이 말한 곳인지. 지점을 아직 안 정했을 때 엉뚱한 지점을 누르지 않게 (지점 글이 없으면 그대로 됨). */
+    static boolean fits(Req r, String line) {
+        if (!needBranch(r)) return true;
+        List<Branch> l = branches(brand(r), java.util.Collections.singletonList(line));
+        return l.isEmpty() || l.get(0).suffix.isEmpty() || near(areas(r), l.get(0));
+    }
+
+    /** 1.34 말한 지역의 지점이 안 보일 때 한 번 더 찾을 말: '문정역' + '송도갈비' → '송도갈비 문정역점'. 없으면 빈 글. */
+    static String areaQuery(Req r) {
+        String[] as = areas(r);
+        String b = brand(r);
+        if (as.length == 0 || b.isEmpty() || r.picked) return "";
+        String a = as[as.length - 1];
+        return b + " " + (a.endsWith("역") ? a : stem(a)) + "점";
+    }
+
+    /** 1.34 본 곳들 가운데 말한 지역의 지점이 하나도 없는지. */
+    static boolean areaMiss(Req r, List<Branch> l) {
+        String[] as = areas(r);
+        if (as.length == 0) return false;
+        for (Branch b : l) if (!b.other && near(as, b)) return false;
+        return true;
+    }
+
     /** 지점을 정해야 하는 가게 이름 (없으면 빈 글). */
     static String brand(Req r) {
         return !r.now.isEmpty() ? r.now : !r.place.isEmpty() ? r.place : r.maybe;
@@ -483,6 +536,8 @@ final class CoachBook {
         List<String> sfx = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
             String t = lines.get(i) == null ? "" : lines.get(i).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("\\s+", " ").trim();
+            String[] un = unglue(t); // 1.34 '송도갈비 문정역점육류,고기요리' → '송도갈비 문정역점 · 육류,고기요리'
+            if (un != null) t = un[0] + " · " + un[1];
             Matcher h = head.matcher(t);
             if (!h.find()) continue;
             String rest = t.substring(h.end());
@@ -595,6 +650,7 @@ final class CoachBook {
         if (branchy && !core.contains("말고")) {
             r.said = CoachPolicy.cut(r.said + " / " + text, 200);
             String key = String.join(" ", ws);
+            if (!r.picked && !r.area.isEmpty() && !HAS_BRANCH.matcher(key).find() && stem(key.replace(" ", "")).equals(stem(r.area.replace(" ", "")))) return AGAIN; // 1.34 (기록 08:22:39 '문정역에 있어') 이미 말한 그 지역 = '거기 있다니까'
             if (r.picked && r.place.replace(" ", "").contains(stem(ws.get(0)))) return AGAIN; // 지금 찾던 바로 그 지점 = '거기 있다니까'
             int k = pickBranch(key, r.known);
             if (k >= 0) {
@@ -693,6 +749,7 @@ final class CoachBook {
             if (!w.isEmpty()) t.append("\n부탁하신 것: ").append(w);
             return t.toString();
         }
+        if (r.insist > 0) t.append("말씀하신 대로 다시 찾아봤는데도 "); // 1.34 같은 말을 되풀이하지 않는다
         if (as.length > 0 && !hit) t.append(String.join(" ", as)).append("에서는 '").append(brand).append("'을(를) 못 찾았어요.\n");
         if (l.size() == 1) t.append("'").append(brand).append("'은(는) ").append(app).append("에 ").append(l.get(0).label()).append(" 한 곳만 보여요. 여기로 예약할까요?");
         else t.append("'").append(brand).append("'이(가) 여러 곳이에요 (").append(app).append(" ").append(l.size()).append("곳). 어느 지점으로 예약할까요?");
@@ -723,7 +780,7 @@ final class CoachBook {
                 }
                 for (int k = 2; k < sf.length() && sc == 0 && !(b.other && HAS_BRANCH.matcher(t).find()); k++) if (sf.length() - 1 > k && n.contains(sf.substring(0, k))) sc = 5; // '파주교하점' ← '파주로'
             }
-            if (sc < 90 && NOT_PICK.matcher(t).find() || t.contains("말고")) sc = 0;
+            if (sc < 90 && (NOT_PICK.matcher(t).find() || t.matches(".*(에|에도) ?있(어|는데|다|잖|거든|을).*")) || t.contains("말고")) sc = 0; // 1.34 '문정역에 있어'는 고르는 말이 아니라 '거기 있다니까'
             if (sc > best) {
                 best = sc;
                 hit = i;
