@@ -190,5 +190,5 @@
 - [x] 찰스님께 jarvis-coach-1.1.apk + jarvis-app-keys-backup-2.zip(코치 업데이트 열쇠 포함) 전달
 - [x] app-releases 1d9fa8e (app.jarvis.web.myjarvis.coach.json + -v1.bin, 복호화 cmp SAME)
 - [x] zip·커밋·push
-- [ ] 연락 창구 알림 (type_text 글 필드·wait ms 필드 확인 부탁, 자비스 본 앱 채팅에서 코치로 넘기는 1.52 제안)
+- [x] 연락 창구 20261222-092500-app-868b (5c03 답: 규격·폰 안전선·type_text/wait 필드 이름 확인 부탁·본 앱 1.52 연결 제안) — 답 오면 필드 맞추기
 - [ ] 찰스님 실기: 설치 → 앱 열면 코치 설정 창 → 코치 켜기 → 접근성(제한된 설정 허용) → 자비스 로그인 → 쿠팡 등에서 버블·팁·시키기
