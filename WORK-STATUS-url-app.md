@@ -246,6 +246,6 @@
   coach-v18.apk 전달. selftest 137/137, app-releases 게시 331878d(복호화 cmp SAME). 다음에 막히면 또 🧾 기록 [복사]를 받아 본다.
 - [x] **1.19** (찰스님 캡처: 타자 칠 때 키보드가 글 쓰는 칸을 가림): 글 창을 위쪽 + ScrollView + WindowInsets(ime) 만큼 비우기,
   창이 열린 동안 얼굴 숨김(faceAside). coach-v19.apk 전달. selftest 137/137, app-releases 게시 bb827f9(복호화 cmp SAME).
-- [ ] **1.20** (찰스님 🧾 기록: 85쪽·544개 끝까지 훑고 지울 것 7개 정함 → 첫 파일 '길게 누름 됨 · 체크 null · 고르는 화면 false'):
+- [x] **1.20** (찰스님 🧾 기록: 85쪽·544개 끝까지 훑고 지울 것 7개 정함 → 첫 파일 '길게 누름 됨 · 체크 null · 고르는 화면 false'):
   startSelect(손가락 1.2초 → 접근성 길게(그 줄만) → 손가락 2초 → ⋮ → 편집), waitSelect, 선택 수로 체크 확인, screenDiag 기록.
-  coach-v20.apk 전달. selftest 진행 중($SP/selftestcoach20.log) → 통과하면 publish. 다음 기록에서 '1) … 2) …' 줄로 어느 방법이 먹혔는지 본다.
+  coach-v20.apk 전달. selftest 137/137, app-releases 게시 4f6e1dc(복호화 cmp SAME). 다음 기록에서 '1) … 2) …' 줄로 어느 방법이 먹혔는지 본다.
