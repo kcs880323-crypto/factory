@@ -5,6 +5,7 @@ package app.jarvis.urlapp;
 //   POST /api/mobile_coach/analyze   {package, app_name, screen_title, nodes, manual, question, cooldown_sec}
 //   POST /api/mobile_coach/command   {text}
 //   POST /api/mobile_coach/plan      {goal, package, app_name, screen_title, nodes, step, explicit_command}
+//   1.25 PC 자비스에게 맡기기: /api/urlapp/ask · /api/jobs/active · /api/job/<id> · /api/agent/(answer|approve|run) — 부를 수 있는 길은 CoachPc.apiAllowed 만.
 // 다른 곳으로 넘기는 답(로그인 화면 등)은 따라가지 않는다. 백그라운드 스레드에서만 부른다.
 
 import android.content.Context;
@@ -64,15 +65,42 @@ final class CoachApi {
         return call(c, "GET", path, null, 10_000);
     }
 
+    static Res get(Context c, String path, int readMs) {
+        return call(c, "GET", path, null, readMs);
+    }
+
     static Res post(Context c, String path, JSONObject body, int readMs) {
         return call(c, "POST", path, body, readMs);
+    }
+
+    /**
+     * 1.25 PC 작업 시작(/api/agent/run): 서버는 작업이 끝날 때까지 줄 단위 JSON 을 흘려보내므로, 작업 번호가 적힌 첫 줄(meta)만 읽고 끊는다
+     * (작업은 서버에서 계속되고, 진행은 /api/job/<id> 로 본다). body = {"job": 번호} 또는 오류 {"error": …}.
+     */
+    static Res startJob(Context c, JSONObject body) {
+        return call(c, "POST", "/api/agent/run", body, 30_000);
+    }
+
+    private static JSONObject firstLine(InputStream s) throws java.io.IOException {
+        java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(s, StandardCharsets.UTF_8));
+        for (int i = 0; i < 20; i++) {
+            String line = br.readLine();
+            if (line == null) return null;
+            try {
+                JSONObject o = new JSONObject(line);
+                if (CoachPc.jobId(o.optString("job", ""))) return o;
+            } catch (Exception ignored) {
+                // 다른 줄
+            }
+        }
+        return null;
     }
 
     private static Res call(Context ctx, String method, String path, JSONObject body, int readMs) {
         Res r = new Res();
         JSONObject f = config(ctx);
         String origin = f == null ? null : f.optString("_origin", null);
-        if (origin == null || !path.startsWith("/api/mobile_coach/")) {
+        if (origin == null || !CoachPc.apiAllowed(method, path)) { // 1.25: 전에는 /api/mobile_coach/ 만 — '자비스에게 요약 부탁'(/api/urlapp/ask)이 여기서 막혀 나가지 못했다
             r.why = "설정 없음";
             return r;
         }
@@ -107,7 +135,9 @@ final class CoachApi {
                 r.code = c.getResponseCode();
                 InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
                 if (in != null) {
-                    try (InputStream s = in) {
+                    if (r.code == 200 && path.equals("/api/agent/run")) {
+                        r.body = firstLine(in); // 나머지는 안 읽고 끊는다 (finally 의 disconnect)
+                    } else try (InputStream s = in) {
                         String text = new String(NotifyJob.readAll(s, 300_000), StandardCharsets.UTF_8);
                         try {
                             r.body = new JSONObject(text);

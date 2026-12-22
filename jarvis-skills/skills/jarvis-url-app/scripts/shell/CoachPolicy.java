@@ -359,6 +359,7 @@ final class CoachPolicy {
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
+        CoachBook.Req book; // 1.25 폰에서 식당 예약·취소 (있으면 마지막 누르기는 늘 확인 카드, 결제 화면이면 멈춤)
     }
 
     static Command command(JSONObject o) {

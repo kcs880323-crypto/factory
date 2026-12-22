@@ -293,7 +293,7 @@ public class CoachAskActivity extends Activity {
                 onError(SpeechRecognizer.ERROR_NO_MATCH);
                 return;
             }
-            if (CoachPolicy.stopTalk(t)) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
+            if (CoachPolicy.stopTalk(t) && !(CoachService.pcWaitingAnswer() && CoachPc.no(t))) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
                 submitted = true;
                 CoachService.endTalk();
                 bar("👋 " + t + " — 필요하면 얼굴의 🎙 시키기", false);

@@ -919,6 +919,126 @@ public class CoachTests {
         kn = CoachPolicy.judgeKakao("홍길동", "", "ㅋㅋ 아니 진짜 급해 전화 좀 줘", false, e0, e0);
         check("ㅋㅋ가 있어도 급한 말은 중요", kn != null && kn.important, kn == null ? "null" : kn.score + " " + kn.why);
 
+
+        System.out.println("1.25 누른 뒤 화면이 그대로인지·부를 수 있는 길");
+        check("/api/urlapp/ask 부를 수 있음 (1.13~1.24 는 막혔음)", CoachPc.apiAllowed("POST", "/api/urlapp/ask"), "");
+        check("작업 보기·답 길", CoachPc.apiAllowed("GET", "/api/jobs/active") && CoachPc.apiAllowed("GET", "/api/job/0123456789ab?after=3&wait=20")
+                && CoachPc.apiAllowed("POST", "/api/agent/answer") && CoachPc.apiAllowed("POST", "/api/job/0123456789ab/stop") && CoachPc.apiAllowed("POST", "/api/mobile_coach/plan"), "");
+        check("다른 길은 못 부름", !CoachPc.apiAllowed("POST", "/api/reels/publish") && !CoachPc.apiAllowed("GET", "/api/memos") && !CoachPc.apiAllowed("POST", "/api/mobile_coach/../agent/run")
+                && !CoachPc.apiAllowed("GET", "/api/agent/run") && !CoachPc.apiAllowed("POST", "/api/activity/act"), "");
+        org.json.JSONArray sa = new org.json.JSONArray(), sb = new org.json.JSONArray(), sc = new org.json.JSONArray();
+        for (int i = 0; i < 20; i++) {
+            org.json.JSONObject nd = CoachPolicy.node("n" + i, "항목 " + (char) ('가' + i), "", "TextView", true, false, false, 0, i * 50, 500, i * 50 + 40);
+            sa.put(nd);
+            sb.put(nd);
+            if (i < 8) sc.put(nd);
+        }
+        sa.put(CoachPolicy.node("t", "2분 24초 작업 중", "", "TextView", false, false, false, 0, 0, 9, 9));
+        sb.put(CoachPolicy.node("t", "3분 1초 작업 중", "", "TextView", false, false, false, 0, 0, 9, 9));
+        for (int i = 0; i < 12; i++) sc.put(CoachPolicy.node("d" + i, "실패 원인 " + (char) ('나' + i), "", "TextView", false, false, false, 0, 0, 9, 9));
+        check("시간 글자만 바뀐 화면은 그대로", CoachPc.sameScreen(CoachPc.words(sa), CoachPc.words(sb)), CoachPc.alike(CoachPc.words(sa), CoachPc.words(sb)) + "");
+        check("오른쪽 내용이 바뀌면 바뀐 화면", !CoachPc.sameScreen(CoachPc.words(sa), CoachPc.words(sc)), CoachPc.alike(CoachPc.words(sa), CoachPc.words(sc)) + "");
+        check("누를 칸이 화면만큼 크면 손가락으로 / 보통 줄은 아님", CoachPc.tooWide(60, 1400, 2000) && !CoachPc.tooWide(60, 200, 2000) && !CoachPc.tooWide(900, 1400, 2000), "");
+
+        System.out.println("1.25 PC 자비스에게 맡길 말인지");
+        String[][] pt = {
+                {"12월 28일 저녁 7시 강남에서 너가 식당 추천해서 6명 예약 가능한 데 찾아서 예약해 줘", "reserve"},
+                {"내일 7시 홍대 근처 고기집 4명 예약해줘", "reserve"}, {"캐치테이블로 토요일 6시 2명 예약해 줘", "reserve"},
+                {"식당 예약해 줘", "reserve"}, {"식당 예약 취소해 줘", "cancel"}, {"캐치테이블 예약 취소해줘", "cancel"}, {"예약 취소해 줘", "cancel"},
+                {"예약 뭐 있어?", "list"}, {"식당 예약 내역 보여 줘", "list"},
+                {"병원 예약해 줘", null}, {"기차 예약 취소해 줘", null}, {"엄마한테 식당 예약했다고 카톡 보내 줘", null}, {"예약 문자 보내 줘", null},
+                {"캐치테이블 열어 줘", null}, {"네이버 예약 앱 열어 줘", null}, {"카톡 열어 줘", null}, {"내 사진첩에서 중복된 사진 지워 줘", null},
+                {"홈 화면 앱 정리해 줘", null}, {"쿠팡에서 휴지 검색해 줘", null}, {"유튜브에서 뉴스 틀어 줘", null}, {"이 화면 요약해 줘", null}, {"내일 일정 추가해 줘", null},
+                {"내일 날씨 어때?", "ask"}, {"자비스한테 이번 달 일정 물어봐 줘", "ask"}, {"공기청정기 최저가 알아봐 줘", "ask"}, {"안 읽은 메시지 다 읽음 처리해 줘", null}, {"볼륨 줄여 줘", null},
+        };
+        for (String[] p0 : pt) check("'" + p0[0] + "' → " + p0[1], java.util.Objects.equals(CoachPc.pcTask(p0[0]), p0[1]), "" + CoachPc.pcTask(p0[0]));
+        check("이어서 하는 말", CoachPc.follow("7시 30분으로 해 줘", "reserve") && CoachPc.follow("2번", "reserve") && CoachPc.follow("응", "ask") && CoachPc.follow("다른 데", "reserve"), "");
+        check("다른 부탁은 이어서가 아님", !CoachPc.follow("카톡 열어 줘", "reserve") && !CoachPc.follow("사진 정리해 줘", "reserve") && !CoachPc.follow("유튜브 켜 줘", "ask") && !CoachPc.follow("휴지 주문 화면 눌러 줘", "ask"), "");
+        check("응/아니", CoachPc.yes("응") && CoachPc.yes("네 그대로 해줘") && CoachPc.yes("좋아요") && !CoachPc.yes("응급실 알려 줘") && !CoachPc.yes("네이버로 해 줘") && CoachPc.no("아니") && CoachPc.no("취소해 줘") && !CoachPc.no("아니 8시로"), "");
+        java.util.regex.Pattern srvYes = java.util.regex.Pattern.compile("^(?:응+|어+|네+|예+|넵|그래(?:요)?|좋아(?:요)?|오케이|ok|okay|ㅇㅇ|웅|알았어(?:요)?|알겠어(?:요)?|해(?:줘|주세요)?|진행(?:해(?:줘|주세요)?)?|부탁(?:해|해요)?|맞아(?:요)?)[\\s,.!~요]*$");
+        check("확인 카드가 살아 있을 때만 '응' 그대로", CoachPc.send("reserve", "응", true, true).equals("응") && !srvYes.matcher(CoachPc.send("reserve", "응", true, false)).matches()
+                && !srvYes.matcher(CoachPc.send("ask", "좋아", true, false)).matches() && CoachPc.send("ask", "응", true, false).length() > 28, CoachPc.send("ask", "응", true, false));
+        org.json.JSONObject rb = new org.json.JSONObject().put("text", "좋은 곳이에요. ▶ '응'이라고 하시면 「한우명가 강남점」 12월 28일(월) 19:00 6명 룸 예약을 진행할게요.");
+        check("PC 답의 확인 기다림 읽기", CoachPc.pendingLabel(rb).equals("「한우명가 강남점」 12월 28일(월) 19:00 6명 룸 예약"), CoachPc.pendingLabel(rb));
+        check("확인 줄 뺀 글", CoachPc.withoutPending(rb.optString("text")).equals("좋은 곳이에요."), CoachPc.withoutPending(rb.optString("text")));
+        check("확인이 없는 답", CoachPc.pendingLabel(new org.json.JSONObject().put("text", "몇 시가 좋으세요?")).isEmpty(), "");
+        org.json.JSONObject act = new org.json.JSONObject("{\"running\":[{\"id\":\"aaaaaaaaaaaa\",\"kind\":\"agent\",\"conv_id\":\"c1\"},{\"id\":\"bbbbbbbbbbbb\",\"kind\":\"agent\",\"conv_id\":\"c2\"},{\"id\":\"cccccccccccc\",\"kind\":\"chat\",\"conv_id\":\"c3\"}]}");
+        java.util.Set<String> bf = new java.util.HashSet<>(java.util.Collections.singleton("aaaaaaaaaaaa"));
+        check("새로 시작된 PC 작업만", CoachPc.newJob(act, bf, "").equals("bbbbbbbbbbbb") && CoachPc.newJob(act, bf, "c1").isEmpty() && CoachPc.chatJob(act, "c3").equals("cccccccccccc") && CoachPc.chatJob(act, "c2").isEmpty(), "");
+        CoachPc.Ask qa = CoachPc.ask(new org.json.JSONObject("{\"type\":\"question\",\"id\":\"ab12cd34\",\"text\":\"7시는 마감이에요. 8시는 어때요?\",\"options\":[\"8시로\",\"다른 곳\"]}"));
+        CoachPc.Ask qp = CoachPc.ask(new org.json.JSONObject("{\"type\":\"approval\",\"id\":\"ab12cd35\",\"summary\":\"클릭: 예약하기\",\"danger\":true,\"reason\":\"예약 확정\"}"));
+        check("PC 물음·허용 카드", qa != null && !qa.approval && qa.options.size() == 2 && qp != null && qp.approval && qp.danger && qp.text.contains("예약 확정") && CoachPc.ask(new org.json.JSONObject("{\"type\":\"step\",\"id\":\"x\"}")) == null, "");
+
+        System.out.println("1.25 폰에서 식당 예약 — 말 읽기");
+        java.time.LocalDate td = java.time.LocalDate.of(2026, 12, 22); // 화요일
+        CoachBook.Req b1 = CoachBook.parse("12월 28일 저녁 7시 강남에서 너가 식당 추천해서 6명 예약 가능한 데 찾아서 예약해 줘", null, td);
+        check("날짜·시간·인원·지역", b1.date.equals("2026-12-28") && b1.time.equals("19:00") && b1.people == 6 && b1.area.equals("강남") && b1.place.isEmpty() && CoachBook.missing(b1).isEmpty(), b1.date + " " + b1.time + " " + b1.people + " [" + b1.area + "] [" + b1.place + "]");
+        check("읽어 주는 글", CoachBook.when(b1).equals("12월 28일(월) 오후 7시 6명"), CoachBook.when(b1));
+        CoachBook.Req b2 = CoachBook.parse("내일 7시 반 강남역 근처 고기집 룸으로 네 명 예약해줘", null, td);
+        check("내일·반·역·음식·룸·네 명", b2.date.equals("2026-12-23") && b2.time.equals("19:30") && b2.people == 4 && b2.area.equals("강남역") && b2.food.equals("고기집") && b2.room && b2.place.isEmpty(), b2.date + " " + b2.time + " " + b2.people + " [" + b2.area + "] " + b2.food + " [" + b2.place + "]");
+        CoachBook.Req b3 = CoachBook.parse("몽탄 28일 저녁 6시 4명 예약해 줘", null, td);
+        check("가게 이름을 말함", b3.place.equals("몽탄") && b3.date.equals("2026-12-28") && b3.time.equals("18:00") && CoachBook.missing(b3).isEmpty(), "[" + b3.place + "] [" + b3.area + "] " + b3.date);
+        CoachBook.Req b4 = CoachBook.parse("식당 예약해 줘", null, td);
+        check("모르는 것은 묻는다 (지어내지 않음)", CoachBook.missing(b4).equals("날짜·시간·인원·지역(또는 가게 이름)"), CoachBook.missing(b4));
+        CoachBook.parse("토요일 저녁 7시 6명", b4, td);
+        check("이어서 채움", b4.date.equals("2026-12-26") && b4.time.equals("19:00") && b4.people == 6 && CoachBook.missing(b4).startsWith("지역"), b4.date + " " + CoachBook.missing(b4));
+        CoachBook.parse("성수", b4, td);
+        check("지역만 말한 답", b4.area.equals("성수") && CoachBook.missing(b4).isEmpty(), "[" + b4.area + "]");
+        b4.places.add("가나다식당");
+        CoachBook.parse("8시로 해 줘", b4, td);
+        check("시간만 바꾸면 후보는 그대로", b4.time.equals("20:00") && b4.places.size() == 1 && b4.area.equals("성수"), b4.time + " " + b4.places + " " + b4.area);
+        CoachBook.parse("홍대로 바꿔 줘", b4, td);
+        check("지역을 바꾸면 후보도 새로", b4.area.equals("홍대") && b4.places.isEmpty() && b4.time.equals("20:00"), "[" + b4.area + "] " + b4.places);
+        CoachBook.Req b5 = CoachBook.parse("다음 주 금요일 12시 홍대 식당 5명 예약", null, td);
+        check("다음 주 금요일·12시", b5.date.equals("2027-01-01") && b5.time.equals("12:00") && b5.area.equals("홍대"), b5.date + " " + b5.time + " [" + b5.area + "]");
+        check("오전·점심·24시 표기", CoachBook.time("오전 11시").equals("11:00") && CoachBook.time("점심 1시").equals("13:00") && CoachBook.time("19:30").equals("19:30") && CoachBook.time("밤 9시 15분").equals("21:15") && CoachBook.time("내일").isEmpty(), "");
+        check("말한 앱", CoachBook.parse("캐치테이블로 28일 7시 2명 강남역 예약해 줘", null, td).app.equals("catch") && CoachBook.parse("네이버나 캐치테이블 같은 걸로 28일 7시 2명 강남역 식당 예약해 줘", null, td).app.isEmpty(), "");
+
+        System.out.println("1.25 폰에서 식당 예약 — 후보·안전선");
+        java.util.regex.Pattern cue = java.util.regex.Pattern.compile("예약(?:해|하고|하자|해\\s*줘|해\\s*주세요|까지|\\s*좀|\\s*잡아|\\s*부탁|\\s*가능)|(?:자리|룸|테이블|방)\\s*(?:잡아|예약|있는지|되는지)|예약\\s*(?:할\\s*수|되는\\s*곳)");
+        check("후보 부탁 글이 PC 쪽 예약(PC 크롬)을 켜지 않음", !cue.matcher(CoachBook.askPlaces(b1)).find() && !cue.matcher(CoachBook.askPlaces(b2)).find(), CoachBook.askPlaces(b2));
+        check("후보 이름 읽기", CoachBook.placesIn("첫째는 「한우명가 강남점」 룸이 있어요. 둘째는 「고기백화점」, 셋째 「한우명가 강남점」, 「대포집」, 「넷째집」").equals(java.util.Arrays.asList("한우명가 강남점", "고기백화점", "대포집")), "");
+        b1.now = "한우명가";
+        b1.appLabel = "캐치테이블";
+        check("앱에 시킬 말", CoachBook.goal(b1).equals("캐치테이블 앱에서 '한우명가' 식당을 찾아 12월 28일(월) 오후 7시 6명으로 예약 신청해 줘"), CoachBook.goal(b1));
+        boolean ruleOk = true;
+        for (String x : CoachBook.rules(b1)) ruleOk &= x.length() <= 200;
+        check("규칙 한 줄 200자 안", ruleOk, "");
+        String store = "한우명가 | 영업 중 | 11:30 - 22:00 | 방문자 리뷰 1,203 | 메뉴 | 예약 | 전화", slot = "12월 28일 | 6명 | 오후 6:00 | 오후 6:30 | 오후 7:00 | 예약하기", form = "예약자 정보 | 12.28(월) 오후 7:00 | 6명 | 약관 동의";
+        check("가게 화면의 '예약'은 여는 것", !CoachBook.finalPress(b1, "예약", store) && !CoachBook.finalPress(b1, "예약하기", store), "");
+        check("시간표·예약자 화면의 '예약하기'는 확인", CoachBook.finalPress(b1, "예약하기", slot) && CoachBook.finalPress(b1, "예약하기", form), "");
+        check("'동의하고 예약 신청하기'는 늘 확인", CoachBook.finalPress(b1, "동의하고 예약 신청하기", "") && CoachBook.finalPress(b1, "예약 확정하기", store) && CoachBook.finalPress(b1, "확인", "이대로 예약하시겠습니까?"), "");
+        check("날짜·시간 고르기는 확인 없이", !CoachBook.finalPress(b1, "28", slot) && !CoachBook.finalPress(b1, "오후 7:00", slot) && !CoachBook.finalPress(b1, "6명", slot) && !CoachBook.finalPress(b1, "검색", store), "");
+        check("예약 중에 '예약 취소'를 누르려 하면 확인", CoachBook.finalPress(b1, "예약 취소", ""), "");
+        check("결제 단추", CoachBook.pay("30,000원 결제하기") && CoachBook.pay("예약금 결제") && CoachBook.pay("네이버페이로 결제") && !CoachBook.pay("예약 신청하기") && !CoachBook.pay("오후 7:00"), "");
+        CoachBook.Req bkc = new CoachBook.Req();
+        bkc.cancel = true;
+        bkc.appLabel = "네이버 지도";
+        check("취소: '예약 취소'·'취소하기'·확인 창", CoachBook.finalPress(bkc, "예약 취소", "") && CoachBook.finalPress(bkc, "취소하기", "") && CoachBook.finalPress(bkc, "확인", "정말 취소하시겠습니까?") && !CoachBook.finalPress(bkc, "예약 내역", "") && !CoachBook.finalPress(bkc, "확인", "공지"), "");
+        check("화면 확인 줄", CoachBook.seen(b1, form).equals("날짜 ✅ · 시간 ✅ · 인원 ✅") && CoachBook.seen(b1, "12월 28일 오후 7:30 4명").equals("날짜 ✅ · 시간 ❓ · 인원 ❓") && CoachBook.seen(b1, "1월 28일 19:00 16명").equals("날짜 ❓ · 시간 ✅ · 인원 ❓"), CoachBook.seen(b1, "12월 28일 오후 7:30 4명") + " / " + CoachBook.seen(b1, "1월 28일 19:00 16명"));
+        check("취소 확인 글에 수수료", CoachBook.confirmText(bkc, "예약 취소", "가게 | 방문 1일 전 취소 수수료 50% | 확인").contains("취소 수수료 50%"), CoachBook.confirmText(bkc, "예약 취소", "가게 | 방문 1일 전 취소 수수료 50% | 확인"));
+        check("완료 화면", CoachBook.doneScreen(b1, "예약이 완료되었습니다") && CoachBook.doneScreen(b1, "예약 신청 완료") && CoachBook.doneScreen(b1, "예약 확정 | 12.28") && !CoachBook.doneScreen(b1, "예약 확정 시 알림을 보내 드려요") && !CoachBook.doneScreen(b1, "예약 완료 후 변경 불가") && !CoachBook.doneScreen(b1, store), "");
+        bkc.before = "취소 완료 | 11.02 다른 가게 | 예약 취소";
+        check("예약 내역의 옛 '취소 완료'는 세지 않음", !CoachBook.doneScreen(bkc, "취소 완료 | 11.02 다른 가게") && CoachBook.doneScreen(bkc, "취소 완료 | 11.02 다른 가게 | 예약이 취소되었습니다"), "");
+        check("눌렀으면 다른 가게로 안 넘어감 (두 번 예약 막기)", CoachBook.outcome("여러 번 해 봤지만", 2, false).equals(CoachBook.UNSURE) && CoachBook.outcome("❓ 예약불가: 마감", 2, false).equals(CoachBook.UNSURE)
+                && CoachBook.outcome("화면을 읽지 못해 멈췄어요.", 1, false).equals(CoachBook.UNSURE) && CoachBook.outcome("✅ 다 했어요", 0, false).equals(CoachBook.UNSURE), "");
+        check("안 되면 다음 후보로", CoachBook.outcome("❓ 예약불가: 7시 마감, 6시 30분 가능", 0, false).equals(CoachBook.NEXT) && CoachBook.outcome("❓ 예약불가: 마감", 1, false).equals(CoachBook.NEXT) && CoachBook.outcome("누를 버튼('예약')을 찾지 못했어요.", 0, false).equals(CoachBook.NEXT), "");
+        check("완료·거절·결제·로그인·멈춤", CoachBook.outcome("✅ 예약했어요", 2, true).equals(CoachBook.OK) && CoachBook.outcome(CoachBook.NO_END, 1, false).equals(CoachBook.DECLINED) && CoachBook.outcome(CoachBook.PAY_END, 2, false).equals(CoachBook.PAYMENT)
+                && CoachBook.outcome("❓ 로그인 필요", 0, false).equals(CoachBook.LOGIN) && CoachBook.outcome("■ 멈췄어요.", 0, false).equals(CoachBook.STOP), "");
+        check("까닭만 짧게", CoachBook.reason("❓ 예약불가: 7시 마감, 6시 30분 가능").equals("7시 마감, 6시 30분 가능"), CoachBook.reason("❓ 예약불가: 7시 마감, 6시 30분 가능"));
+        check("네이버·지도·캐치테이블은 막는 앱이 아님", !CoachPolicy.sensitive(CoachBook.NAVER_MAP, "네이버 지도") && !CoachPolicy.sensitive(CoachBook.NAVER, "네이버") && !CoachPolicy.sensitive("co.example.catchtable", "캐치테이블"), "");
+        java.util.List<CoachPc.Booking> bkl = new java.util.ArrayList<>();
+        CoachPc.Booking bk = new CoachPc.Booking();
+        bk.label = "「한우명가 강남점」 12월 28일(월) 오후 7시 6명 (캐치테이블)";
+        bk.result = "예약 완료";
+        bkl.add(bk);
+        check("취소할 예약 찾기", CoachPc.match("한우명가 예약 취소해 줘", bkl) == bk && CoachPc.match("예약 취소해 줘", bkl) == bk, "");
+        CoachPc.Booking bk2 = new CoachPc.Booking();
+        bk2.label = "「고기백화점」 1월 3일 2명";
+        bkl.add(bk2);
+        check("여러 개인데 말 안 하면 모름 → 묻는다", CoachPc.match("예약 취소해 줘", bkl) == null && CoachPc.match("고기백화점 예약 취소", bkl) == bk2, "");
+        check("기록 저장·읽기", CoachPc.fromJson(CoachPc.toJson(bkl).toString()).size() == 2 && CoachPc.listText(bkl).contains("고기백화점") && CoachPc.fromJson("깨짐").isEmpty(), "");
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
