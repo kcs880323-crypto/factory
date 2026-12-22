@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 15,
- "version_name": "1.15",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v15.bin",
- "sha256": "4bf04a46d87a6e6ea2cf5c0c0bb949d5a23cc16be3aaf984812cd6ce9df78eff",
+ "version_code": 16,
+ "version_name": "1.16",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v16.bin",
+ "sha256": "40cd5c6cca1a043750265299f3ad3a1fede7092c25958c5b66de17060edf5e14",
  "size": 562769,
- "notes": "파일 삭제 끝까지 진행(옛 버전 APK·복사본, 확인 후 휴지통), 팁 [▶ 이대로 해 줘], 📘 학습시키기 버튼",
- "published_at": "2026-12-22 05:57",
+ "notes": "파일 정리 고침: '중복'에도 같은 앱 옛 버전 포함, 목록 끝까지 넘겨서 확인",
+ "published_at": "2026-12-22 06:07",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "e85357f388a8da00841a173415e5ed9783325c6b2a4d04de3c0a58f7b7182dd8"
+ "apk_sha256": "c3ecb4a12a051c823afb5b19d147e30328066f8f707b9a9e1fcaa1a8cb2384fc"
 }
