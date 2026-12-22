@@ -30,6 +30,7 @@ final class CoachPolicy {
     static final int TYPE_MAX = 500;
     static final String KAKAO = "com.kakao.talk";
     static final String KIND_KAKAO = "kakao_send";
+    static final String KIND_KAKAO_REPLY = "kakao_reply"; // 1.8: '○○ 채팅방 요약해서 답장 보내 줘' (폰에서만 쓰는 종류, 서버엔 kakao_send + task)
 
     // ---------- 1) 민감 앱 ----------
 
@@ -138,7 +139,7 @@ final class CoachPolicy {
     static boolean blockedForControl(String pkg, String label, String kind) {
         if (sensitive(pkg, label)) return true;
         if (!messenger(pkg, label)) return false;
-        return !(KIND_KAKAO.equals(kind) && (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")));
+        return !((KIND_KAKAO.equals(kind) || KIND_KAKAO_REPLY.equals(kind)) && (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")));
     }
 
     // ---------- 3) 노드 글자 ----------
@@ -413,6 +414,211 @@ final class CoachPolicy {
             changed = true;
         }
         return changed;
+    }
+
+    // ---------- 1.8 카톡 채팅방 별명 · 채팅방 요약과 답장 ----------
+    // 찰스님 "카카오톡 채팅방 이름을 내가 정할 수 있게 — '세상에서 제일 좋은 여봉'을 와이프로 지정해서
+    //   '와이프 채팅방 내용 요약해서 답장 보내 줘' 라고 할 수 있게".
+    // 별명은 폰에만 저장(코치 앱 설정)하고, 시킬 때 받는 사람·채팅방 이름을 진짜 방 이름으로 바꿔 쓴다.
+    // 요약은 찰스님이 직접 '○○ 채팅방 요약' 이라고 시킬 때만 그 방을 열어 화면에 보이는 대화만 자비스 서버로 보낸다
+    // (평소 보기는 그대로 막힘). 답장은 [보내기 승인]을 눌러야 코치가 입력하고 전송한다.
+
+    private static final Pattern ROOM_WORD = Pattern.compile("채팅방|카톡방|톡방|대화방|단톡방|단톡");
+    private static final Pattern SAVE_WORD = Pattern.compile("저장|등록|지정|설정|불러|부를");
+    private static final Pattern ALIAS_CMD = Pattern.compile(
+            "^(.*\\S)\\s*(?:을|를)\\s+([^\\s'\"]+?)\\s*(?:으로|로|이라고|라고)\\s*(?:저장|등록|지정|설정|바꿔|해|불러|부를)");
+
+    private static String stripRoom(String r) {
+        String t = r == null ? "" : r.trim();
+        t = t.replaceAll("^(?i)(카카오톡|카톡|kakao ?talk)\\s*(의|에서|에 있는|에)?\\s*", "");
+        t = t.replaceAll("^(채팅방|카톡방|톡방|대화방|단톡방)\\s*(이름|이름이)?\\s*", "");
+        t = t.replaceAll("^(내|우리)\\s+", "");
+        t = t.replaceAll("\\s*(채팅방|카톡방|톡방|대화방|단톡방|방)\\s*(이름)?$", "");
+        t = t.replaceAll("의$", "").replaceAll("^['\"“‘]+|['\"”’]+$", "").trim();
+        return t;
+    }
+
+    /** '카톡 채팅방 ○○을 와이프로 저장해 줘' 이면 {진짜 방 이름, 별명}, 아니면 null. */
+    static String[] aliasCommand(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!(KAKAO_WORD.matcher(s).find() || ROOM_WORD.matcher(s).find()) || !SAVE_WORD.matcher(s).find()) return null;
+        Matcher m = ALIAS_CMD.matcher(s);
+        if (!m.find()) return null;
+        String room = stripRoom(m.group(1)), alias = m.group(2).replaceAll("^['\"“‘]+|['\"”’]+$", "").trim();
+        if (room.isEmpty() || alias.isEmpty() || room.length() > 60 || alias.length() > 20 || room.equals(alias)) return null;
+        return new String[]{room, alias};
+    }
+
+    private static String rnorm(String s) {
+        return lower(s).replaceAll("[\\s'\"“”‘’]+", "");
+    }
+
+    /** 별명이면 진짜 방 이름 (뒤의 '님'은 무시), 아니면 그대로. */
+    static String resolveAlias(java.util.Map<String, String> aliases, String name) {
+        if (name == null || aliases == null || aliases.isEmpty()) return name == null ? "" : name;
+        String n = rnorm(name).replaceAll("님$", "");
+        for (java.util.Map.Entry<String, String> e : aliases.entrySet()) {
+            if (rnorm(e.getKey()).replaceAll("님$", "").equals(n) && !e.getValue().trim().isEmpty()) return e.getValue().trim();
+        }
+        return name;
+    }
+
+    /** 카톡 명령의 받는 사람·목표 글에 있는 별명을 진짜 방 이름으로. 바꿨으면 그 별명, 아니면 빈 글. */
+    static String applyAlias(Command c, java.util.Map<String, String> aliases) {
+        if (c == null || aliases == null || aliases.isEmpty()) return "";
+        String used = "";
+        if (!c.recipient.isEmpty()) {
+            String r = resolveAlias(aliases, c.recipient);
+            if (!r.equals(c.recipient)) {
+                used = c.recipient;
+                c.recipient = r;
+            }
+        }
+        for (java.util.Map.Entry<String, String> e : aliases.entrySet()) {
+            String a = e.getKey().trim(), room = e.getValue().trim();
+            if (a.isEmpty() || room.isEmpty()) continue;
+            Matcher m = Pattern.compile("(^|[\\s'\"(])" + Pattern.quote(a)
+                    + "(?=(님|한테|에게|께|채팅방|카톡방|톡방|대화방|방|이랑|랑|하고|의|이|가|은|는|을|를|와|과)?([\\s'\".,!?)]|$))").matcher(c.goal);
+            if (m.find()) {
+                c.goal = cut(m.replaceAll("$1'" + Matcher.quoteReplacement(room) + "'"), GOAL_MAX);
+                if (used.isEmpty()) used = a;
+            }
+        }
+        return used;
+    }
+
+    private static final Pattern SUMMARY_WORD = Pattern.compile("요약|정리해|무슨 ?말|뭐라고|뭐래|뭐라 ?했|읽어 ?줘|읽어줘|내용 ?알려");
+    private static final Pattern REPLY_WORD = Pattern.compile("답장|답 ?해|답 ?보내|회신|대답");
+    private static final Pattern FROM_WHOM = Pattern.compile("([가-힣A-Za-z0-9]+)\\s*(?:한테서|한테|에게서|에게|께서)\\s*(?:온|받은|보낸)");
+    private static final Pattern WITH_WHOM = Pattern.compile("([가-힣A-Za-z0-9]+)\\s*(?:이랑|랑|하고)\\s*(?:한|나눈|주고받은)?\\s*(?:카톡|카카오톡|대화)");
+    private static final Pattern WHOSE_KAKAO = Pattern.compile("([가-힣A-Za-z0-9]+?)(?:의)?\\s*(?:카톡|카카오톡)(?!으로|로)");
+
+    /** '와이프 채팅방 내용 요약해서 답장 보내 줘' 이면 {방 이름(모르면 빈 글), 답장 원하면 "1" 아니면 ""}, 아니면 null. */
+    static String[] kakaoReply(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!(KAKAO_WORD.matcher(s).find() || ROOM_WORD.matcher(s).find()) || !SUMMARY_WORD.matcher(s).find()) return null;
+        String reply = REPLY_WORD.matcher(s).find() ? "1" : "";
+        String room = "";
+        Matcher rw = ROOM_WORD.matcher(s);
+        if (rw.find()) room = stripRoom(s.substring(0, rw.start()));
+        if (room.isEmpty()) {
+            Matcher m = FROM_WHOM.matcher(s);
+            if (m.find()) room = m.group(1);
+        }
+        if (room.isEmpty()) {
+            Matcher m = WITH_WHOM.matcher(s);
+            if (m.find()) room = m.group(1);
+        }
+        if (room.isEmpty()) {
+            Matcher m = WHOSE_KAKAO.matcher(s);
+            while (m.find()) {
+                String g = m.group(1);
+                if (!KAKAO_WORD.matcher(g).matches() && !g.matches("내|우리|그|이|저")) {
+                    room = g;
+                    break;
+                }
+            }
+        }
+        if (KAKAO_WORD.matcher(room).matches()) room = "";
+        return new String[]{cut(room, 60), reply};
+    }
+
+    /** 노드 글자가 그 방 이름인지 (띄어쓰기·대소문자 무시, 세 글자 이상이면 뒤에 붙은 인원 수 같은 것도 허용). */
+    static boolean roomMatch(String nodeText, String room) {
+        String a = rnorm(nodeText), b = rnorm(room);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        return b.length() >= 3 && a.startsWith(b) && a.substring(b.length()).matches("\\d{0,4}");
+    }
+
+    private static int top(JSONObject n) {
+        JSONArray b = n.optJSONArray("bounds");
+        return b == null ? -1 : b.optInt(1, -1);
+    }
+
+    /** 그 채팅방 안인지: 글 쓰는 칸이 있고, 화면 위쪽(높이의 20% 안)에 방 이름이 있다. */
+    static boolean inRoom(JSONArray nodes, String room, int screenH) {
+        if (nodes == null) return false;
+        boolean input = false, title = false;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null) continue;
+            if (n.optBoolean("editable") && !n.optBoolean("is_password")) input = true;
+            else if ((roomMatch(n.optString("text"), room) || roomMatch(n.optString("desc"), room))
+                    && top(n) >= 0 && top(n) < screenH * 0.2) title = true;
+        }
+        return input && title;
+    }
+
+    /** 채팅 목록에서 그 방 줄의 노드 번호 (맨 위 제목줄은 빼고), 없으면 -1. */
+    static int findRoom(JSONArray nodes, String room, int screenH) {
+        if (nodes == null) return -1;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || n.optBoolean("editable")) continue;
+            if ((roomMatch(n.optString("text"), room) || roomMatch(n.optString("desc"), room)) && top(n) > screenH * 0.1) return i;
+        }
+        return -1;
+    }
+
+    /** 카톡 채팅방의 전송 버튼인지. */
+    static boolean isSendButton(String text, String desc) {
+        String t = rnorm(text), d = rnorm(desc);
+        return t.equals("전송") || d.equals("전송") || t.equals("보내기") || d.equals("보내기") || t.equals("send") || d.equals("send");
+    }
+
+    /** 요약에 보낼 대화 줄: 빈 줄·바로 앞과 같은 줄은 빼고, 긴 숫자는 [숫자], 한 줄 200자, 최근 쪽에서 maxChars 까지. */
+    static List<String> chatLog(List<String> texts, int maxChars) {
+        List<String> out = new ArrayList<>();
+        if (texts == null) return out;
+        String prev = null;
+        for (String raw : texts) {
+            String t = clean(raw, false);
+            if (raw != null && raw.length() > TEXT_MAX) t = cleanLong(raw, 200);
+            if (t.isEmpty() || t.equals(prev)) continue;
+            out.add(t);
+            prev = t;
+        }
+        int total = 0, from = out.size();
+        while (from > 0 && total + out.get(from - 1).length() <= maxChars) total += out.get(--from).length();
+        return new ArrayList<>(out.subList(from, out.size()));
+    }
+
+    private static String cleanLong(String s, int max) {
+        String t = s.replaceAll("[\\u0000-\\u001f\\u007f]+", " ").replaceAll("\\s+", " ").trim();
+        Matcher m = LONG_DIGITS.matcher(t);
+        StringBuffer b = new StringBuffer();
+        while (m.find()) {
+            int digits = m.group().replaceAll("\\D", "").length();
+            m.appendReplacement(b, digits >= 12 ? "[숫자]" : Matcher.quoteReplacement(m.group()));
+        }
+        m.appendTail(b);
+        t = b.toString();
+        return t.length() > max ? t.substring(0, max - 1) + "…" : t;
+    }
+
+    /** 서버 답에서 {요약, 답장 초안}: summary(없으면 say), reply(없으면 첫 type_text 의 글). */
+    static String[] summaryReply(JSONObject o) {
+        if (o == null) return new String[]{"", ""};
+        String sum = o.optString("summary", "").trim();
+        if (sum.isEmpty()) sum = o.optString("say", "").trim();
+        String reply = o.optString("reply", "").trim();
+        if (reply.isEmpty()) {
+            for (Action a : actions(o.optJSONArray("actions"))) {
+                if ("type_text".equals(a.type) && !a.text.trim().isEmpty()) {
+                    reply = a.text.trim();
+                    break;
+                }
+            }
+        }
+        return new String[]{cut(sum, 700), cut(reply, TYPE_MAX)};
+    }
+
+    /** 답장 확인 카드 글. */
+    static String replyConfirmText(String shown, String summary, String reply) {
+        return "📝 요약 (" + shown + ")\n" + summary + "\n\n↩ 보낼 답장\n" + reply + "\n\n이대로 보낼까요?";
     }
 
     // ---------- 1.7 대화 앱 '열기만' ----------

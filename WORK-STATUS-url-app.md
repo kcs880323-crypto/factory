@@ -210,3 +210,6 @@
 - [x] **1.7** (찰스님: 1.6 막대 OK, 카톡은 여전히 '시킬 수 없는 앱' + 사진첩 캡처·중복 사진 지우기 요청): 대화 앱 열기만(launchOnly·userNamed, 막힌 글에 '들은 말'),
   사진 정리 창 PhotoCleanActivity(MediaStore·SHA-256 중복·createTrashRequest — 안드로이드 확인 창 허용 후 휴지통). 사진 보기 권한 3개 추가, selftest 검사 갱신.
   CoachTests 137. coach-v7.apk 전달. selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(카톡 열기·사진 정리·삼성 휴지통 표시) 결과 기다림.
+- [ ] **1.8** (찰스님: 1.7 카톡 열기·사진 정리 OK + 카톡 채팅방 별명·'와이프 채팅방 요약해서 답장 보내 줘'): 별명(prefs kakao_alias, 설정 UI·말로 저장),
+  kakao_send 별명 치환, runKakaoReply(카톡 열기→방 찾기→보이는 대화 chat_log→/plan task summarize_reply→확인 카드 승인 후 전송). CoachTests 162.
+  연락 창구 20261222-102714-app-29b3 (서버 task summarize_reply·open_room 지원 부탁). coach-v8.apk 전달. selftest 진행 중($SP/selftestcoach8.log) → 통과하면 publish.

@@ -182,6 +182,89 @@ public class CoachTests {
         check("텔레그램·문자는 그대로 막힘", !CoachPolicy.explicitKakao(tg, tg.goal)
                 && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", CoachPolicy.KIND_KAKAO), "");
 
+        System.out.println("카톡 채팅방 별명 (1.8)");
+        String[] al = CoachPolicy.aliasCommand("카톡 채팅방 세상에서 제일 좋은 여봉을 와이프로 저장해 줘");
+        check("'카톡 채팅방 ○○을 와이프로 저장해 줘' → {방, 별명}", al != null && al[0].equals("세상에서 제일 좋은 여봉") && al[1].equals("와이프"),
+                al == null ? null : Arrays.toString(al));
+        String[] al2 = CoachPolicy.aliasCommand("세상에서 제일 좋은 여봉 채팅방을 와이프로 지정해 줘");
+        check("'○○ 채팅방을 와이프로 지정해 줘'", al2 != null && al2[0].equals("세상에서 제일 좋은 여봉") && al2[1].equals("와이프"),
+                al2 == null ? null : Arrays.toString(al2));
+        String[] al3 = CoachPolicy.aliasCommand("카톡에서 '세상에서 제일 좋은 여봉'을 와이프라고 등록해");
+        check("따옴표·'라고 등록'", al3 != null && al3[0].equals("세상에서 제일 좋은 여봉") && al3[1].equals("와이프"),
+                al3 == null ? null : Arrays.toString(al3));
+        String[] al4 = CoachPolicy.aliasCommand("카톡 엄마 방을 엄마로 저장해 줘");
+        check("'카톡 엄마 방을 엄마로' → 같은 이름이면 저장하지 않음", al4 == null, al4 == null ? null : Arrays.toString(al4));
+        check("저장 말이 아니면 아님 (카톡 보내기·사진 배경 설정)", CoachPolicy.aliasCommand("카톡으로 엄마한테 곧 도착 보내 줘") == null
+                && CoachPolicy.aliasCommand("이 사진을 배경으로 설정해 줘") == null && CoachPolicy.aliasCommand(null) == null, "");
+        java.util.Map<String, String> am = new java.util.LinkedHashMap<>();
+        am.put("와이프", "세상에서 제일 좋은 여봉");
+        check("별명 → 방 이름 ('님'·띄어쓰기 무시), 별명 아니면 그대로", CoachPolicy.resolveAlias(am, "와이프").equals("세상에서 제일 좋은 여봉")
+                && CoachPolicy.resolveAlias(am, "와이프님").equals("세상에서 제일 좋은 여봉")
+                && CoachPolicy.resolveAlias(am, "엄마").equals("엄마") && CoachPolicy.resolveAlias(null, "엄마").equals("엄마"), "");
+        CoachPolicy.Command ac = new CoachPolicy.Command();
+        ac.kind = CoachPolicy.KIND_KAKAO;
+        ac.recipient = "와이프";
+        ac.goal = "카카오톡에서 와이프에게 곧 도착이라고 보내기";
+        String used = CoachPolicy.applyAlias(ac, am);
+        check("카톡 보내기: 받는 사람·목표의 별명을 방 이름으로", used.equals("와이프") && ac.recipient.equals("세상에서 제일 좋은 여봉")
+                && ac.goal.contains("'세상에서 제일 좋은 여봉'에게") && !ac.goal.contains("와이프"), ac.recipient + " / " + ac.goal);
+        CoachPolicy.Command ac2 = new CoachPolicy.Command();
+        ac2.recipient = "엄마";
+        ac2.goal = "와이프로그램 열기";
+        check("별명이 다른 낱말 안에 있으면 안 바꿈 ('와이프로그램')", CoachPolicy.applyAlias(ac2, am).isEmpty() && ac2.goal.equals("와이프로그램 열기")
+                && ac2.recipient.equals("엄마"), ac2.goal);
+
+        System.out.println("카톡 채팅방 요약·답장 (1.8)");
+        String[] kr = CoachPolicy.kakaoReply("와이프 채팅방 내용 요약해서 답장 보내줘");
+        check("'와이프 채팅방 내용 요약해서 답장 보내줘' → 와이프·답장", kr != null && kr[0].equals("와이프") && kr[1].equals("1"),
+                kr == null ? null : Arrays.toString(kr));
+        String[] kr2 = CoachPolicy.kakaoReply("세상에서 제일 좋은 여봉 채팅방 요약해 줘");
+        check("긴 방 이름·요약만", kr2 != null && kr2[0].equals("세상에서 제일 좋은 여봉") && kr2[1].isEmpty(), kr2 == null ? null : Arrays.toString(kr2));
+        String[] kr3 = CoachPolicy.kakaoReply("와이프한테 온 카톡 뭐래");
+        check("'와이프한테 온 카톡 뭐래'", kr3 != null && kr3[0].equals("와이프") && kr3[1].isEmpty(), kr3 == null ? null : Arrays.toString(kr3));
+        String[] kr4 = CoachPolicy.kakaoReply("와이프 카톡 요약하고 답장해 줘");
+        check("'와이프 카톡 요약하고 답장해 줘'", kr4 != null && kr4[0].equals("와이프") && kr4[1].equals("1"), kr4 == null ? null : Arrays.toString(kr4));
+        String[] kr5 = CoachPolicy.kakaoReply("카톡에서 와이프 채팅방 요약");
+        check("'카톡에서 와이프 채팅방 요약'", kr5 != null && kr5[0].equals("와이프"), kr5 == null ? null : Arrays.toString(kr5));
+        String[] kr6 = CoachPolicy.kakaoReply("카톡 요약해 줘");
+        check("방 이름이 없으면 빈 글 (어느 방인지 묻는다)", kr6 != null && kr6[0].isEmpty(), kr6 == null ? null : Arrays.toString(kr6));
+        check("요약 말이 아니면 아님 (카톡 보내기·기사 요약)", CoachPolicy.kakaoReply("카톡으로 엄마한테 곧 도착 보내 줘") == null
+                && CoachPolicy.kakaoReply("이 기사 요약해 줘") == null && CoachPolicy.kakaoReply(null) == null, "");
+        check("요약·답장도 카카오톡만 열고(텔레그램·은행은 그대로 막힘)",
+                !CoachPolicy.blockedForControl(CoachPolicy.KAKAO, "카카오톡", CoachPolicy.KIND_KAKAO_REPLY)
+                        && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", CoachPolicy.KIND_KAKAO_REPLY)
+                        && CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", CoachPolicy.KIND_KAKAO_REPLY), "");
+        check("방 이름 맞추기 (띄어쓰기 무시, 세 글자 이상은 뒤 인원 수 허용)", CoachPolicy.roomMatch("세상에서 제일좋은 여봉", "세상에서 제일 좋은 여봉")
+                && CoachPolicy.roomMatch("우리 가족 4", "우리 가족") && CoachPolicy.roomMatch("엄마", "엄마")
+                && !CoachPolicy.roomMatch("엄마랑 저녁", "엄마") && !CoachPolicy.roomMatch("가족4", "가족") && !CoachPolicy.roomMatch("", "엄마"), "");
+        org.json.JSONArray room = new org.json.JSONArray()
+                .put(CoachPolicy.node("title", "세상에서 제일 좋은 여봉", "", "TextView", false, false, false, 100, 120, 600, 180))
+                .put(CoachPolicy.node("m1", "오늘 몇 시에 와?", "", "TextView", false, false, false, 100, 900, 600, 960))
+                .put(CoachPolicy.node("input", "", "메시지 입력", "EditText", true, true, false, 100, 2200, 900, 2300));
+        check("채팅방 안인지: 위쪽 방 이름 + 글 쓰는 칸", CoachPolicy.inRoom(room, "세상에서 제일 좋은 여봉", 2400)
+                && !CoachPolicy.inRoom(room, "엄마", 2400), "");
+        org.json.JSONArray list = new org.json.JSONArray()
+                .put(CoachPolicy.node("t", "채팅", "", "TextView", false, false, false, 40, 100, 300, 160))
+                .put(CoachPolicy.node("r1", "엄마", "", "TextView", true, false, false, 200, 400, 800, 460))
+                .put(CoachPolicy.node("r2", "세상에서 제일 좋은 여봉", "", "TextView", true, false, false, 200, 600, 800, 660));
+        check("채팅 목록에서 방 줄 찾기 (글 쓰는 칸 없으면 방 안 아님)", CoachPolicy.findRoom(list, "세상에서 제일 좋은 여봉", 2400) == 2
+                && CoachPolicy.findRoom(list, "아빠", 2400) == -1 && !CoachPolicy.inRoom(list, "세상에서 제일 좋은 여봉", 2400), "");
+        check("전송 버튼", CoachPolicy.isSendButton("", "전송") && CoachPolicy.isSendButton("보내기", "") && !CoachPolicy.isSendButton("전송하기", "")
+                && !CoachPolicy.isSendButton("", ""), "");
+        List<String> log = CoachPolicy.chatLog(Arrays.asList("", "여봉", "오늘 몇 시에 와?", "오늘 몇 시에 와?", "카드 1234-5678-9012-3456 이거야",
+                "7시쯤"), 1000);
+        check("대화 줄: 빈 줄·같은 줄 빼고 긴 숫자는 [숫자]", log.size() == 4 && log.get(1).equals("오늘 몇 시에 와?")
+                && log.get(2).contains("[숫자]") && !log.get(2).contains("9012"), log);
+        List<String> log2 = CoachPolicy.chatLog(Arrays.asList("가나다라마", "바사아자차", "카타파하"), 10);
+        check("대화 줄: 최근 쪽부터 글자 수 한도까지", log2.equals(Arrays.asList("바사아자차", "카타파하")), log2);
+        String[] sr = CoachPolicy.summaryReply(new JSONObject().put("say", "7시에 오냐고 물었어요")
+                .put("actions", new org.json.JSONArray().put(new JSONObject().put("type", "type_text").put("text", "응 7시쯤 도착해"))));
+        check("요약·답장: say + 첫 type_text", sr[0].equals("7시에 오냐고 물었어요") && sr[1].equals("응 7시쯤 도착해"), Arrays.toString(sr));
+        String[] sr2 = CoachPolicy.summaryReply(new JSONObject().put("summary", "S").put("reply", "R").put("say", "x"));
+        check("요약·답장: summary·reply 칸이 있으면 그것", sr2[0].equals("S") && sr2[1].equals("R"), Arrays.toString(sr2));
+        check("확인 카드에 요약과 보낼 답장", CoachPolicy.replyConfirmText("와이프", "S", "R").contains("와이프")
+                && CoachPolicy.replyConfirmText("와이프", "S", "R").contains("↩ 보낼 답장\nR"), "");
+
         System.out.println("대화 앱 '열기만' (1.7)");
         check("직접 시킨 카톡 열기 → 열기만", CoachPolicy.launchOnly(CoachPolicy.KAKAO, "카카오톡", "", true), "");
         check("카톡 보내기(kakao_send)는 열기만이 아니라 그대로 진행", !CoachPolicy.launchOnly(CoachPolicy.KAKAO, "카카오톡", CoachPolicy.KIND_KAKAO, true), "");

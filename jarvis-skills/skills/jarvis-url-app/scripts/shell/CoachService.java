@@ -107,6 +107,48 @@ public class CoachService extends AccessibilityService {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    // ---------- 1.8 카톡 채팅방 별명 (폰에만 저장) ----------
+
+    /** {별명: 카톡 채팅방 이름}, 저장한 순서대로. */
+    static java.util.Map<String, String> aliases(Context c) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        try {
+            JSONObject o = new JSONObject(prefs(c).getString("kakao_alias", "{}"));
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String v = o.optString(k, "").trim();
+                if (!k.trim().isEmpty() && !v.isEmpty()) m.put(k.trim(), v);
+            }
+        } catch (Exception ignored) {
+            // 깨진 값이면 빈 목록
+        }
+        return m;
+    }
+
+    static void putAlias(Context c, String alias, String room) {
+        java.util.Map<String, String> m = aliases(c);
+        m.remove(alias.trim());
+        m.put(alias.trim(), room.trim());
+        saveAliases(c, m);
+    }
+
+    static void removeAlias(Context c, String alias) {
+        java.util.Map<String, String> m = aliases(c);
+        m.remove(alias);
+        saveAliases(c, m);
+    }
+
+    private static void saveAliases(Context c, java.util.Map<String, String> m) {
+        JSONObject o = new JSONObject();
+        try {
+            for (java.util.Map.Entry<String, String> e : m.entrySet()) o.put(e.getKey(), e.getValue());
+        } catch (Exception ignored) {
+            // 넣을 수 없는 값 없음
+        }
+        prefs(c).edit().putString("kakao_alias", o.toString()).apply();
+    }
+
     /** 코치 스위치 (기본 끔). */
     static boolean on(Context c) {
         return prefs(c).getBoolean("on", false);
@@ -569,6 +611,20 @@ public class CoachService extends AccessibilityService {
             });
             return;
         }
+        // 1.8: '카톡 채팅방 ○○을 와이프로 저장해 줘' — 폰에만 저장
+        String[] alias = CoachPolicy.aliasCommand(text);
+        if (alias != null) {
+            putAlias(this, alias[1], alias[0]);
+            ui(() -> showMessage("💬 카톡 별명 저장", "✅ 이제 '" + alias[1] + "' = 카톡 채팅방 '" + alias[0] + "'\n"
+                    + "예: '" + alias[1] + " 채팅방 요약해서 답장 보내 줘' · '카톡으로 " + alias[1] + "한테 곧 도착 보내 줘'", false));
+            return;
+        }
+        // 1.8: '와이프 채팅방 내용 요약해서 답장 보내 줘'
+        String[] reply = CoachPolicy.kakaoReply(text);
+        if (reply != null) {
+            runKakaoReply(text, reply[0], "1".equals(reply[1]));
+            return;
+        }
         CoachPolicy.Command cmd = null;
         try {
             CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/command", new JSONObject().put("text", text), 25_000);
@@ -587,8 +643,234 @@ public class CoachService extends AccessibilityService {
         }
         // 1.5: 찰스님이 직접 한 '카톡으로 ○○한테 … 보내 줘' 는 서버가 못 읽어도 카톡 보내기로 (전송은 [보내기 승인] 에서만)
         CoachPolicy.explicitKakao(cmd, text);
+        if (CoachPolicy.KIND_KAKAO.equals(cmd.kind)) CoachPolicy.applyAlias(cmd, aliases(this)); // 1.8: '와이프' → 진짜 방 이름
         cmd.heard = text;
         runCommand(cmd);
+    }
+
+    // ---------- 1.8 카톡 채팅방 요약 · 답장 (plan 스레드에서) ----------
+
+    private void runKakaoReply(String heard, String said, boolean wantReply) {
+        planRunning = true;
+        planStop = false;
+        String end;
+        try {
+            end = kakaoReplyLoop(heard, said, wantReply);
+        } catch (RuntimeException e) {
+            end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
+        } finally {
+            planRunning = false;
+        }
+        final String fin = end;
+        ui(() -> {
+            refreshRing();
+            showMessage(fin.startsWith("✅") || fin.startsWith("📝") ? "💬 카톡 채팅방" : "시키기", fin, false);
+        });
+    }
+
+    private String kakaoReplyLoop(String heard, String said, boolean wantReply) {
+        String room = CoachPolicy.resolveAlias(aliases(this), said);
+        String shown = room.equals(said) ? room : said + "(" + room + ")";
+        ui(() -> {
+            setRing("run");
+            showRunning("▶ 💬 '" + shown + "' 채팅방 " + (wantReply ? "요약·답장" : "요약"));
+        });
+        if (room.isEmpty()) {
+            return "어느 채팅방인지 말해 주세요 — 예: '와이프 채팅방 요약해서 답장 보내 줘'.\n"
+                    + "별명은 '카톡 채팅방 ○○을 와이프로 저장해 줘' 또는 자비스 코치 앱의 '카톡 채팅방 별명'에서.";
+        }
+        CoachPolicy.Command cmd = new CoachPolicy.Command();
+        cmd.kind = CoachPolicy.KIND_KAKAO_REPLY;
+        cmd.explicit = true;
+        cmd.heard = heard;
+        cmd.recipient = room;
+        CoachPolicy.Action open = new CoachPolicy.Action();
+        open.type = "open_app";
+        open.pkg = CoachPolicy.KAKAO;
+        open.appName = "카카오톡";
+        String r = openApp(open, cmd, true);
+        if (r != null) return r;
+        String[] why = {""};
+        Screen s = openRoom(room, cmd, why);
+        if (planStop) return "■ 멈췄어요.";
+        if (s == null) return why[0].isEmpty() ? "카톡에서 '" + room + "' 채팅방을 찾지 못했어요. 그 방을 직접 연 뒤 다시 시켜 주세요." : why[0];
+        // 화면에 보이는 대화만 읽는다 (비밀번호 칸·글 쓰는 칸·맨 위 제목줄은 빼고, 긴 숫자는 [숫자])
+        List<String> log = CoachPolicy.chatLog(chatTexts(), 3000);
+        if (log.isEmpty()) return "'" + shown + "' 채팅방에서 읽을 대화가 보이지 않아요.";
+        progress("📝 대화 " + log.size() + "줄 요약하는 중…");
+        JSONObject body = new JSONObject();
+        try {
+            body.put("goal", "카톡 '" + shown + "' 채팅방의 최근 대화(chat_log)를 3줄 안으로 요약해 summary(없으면 say)에 써 줘."
+                            + (wantReply ? " 찰스님 대신 보낼 짧고 자연스러운 답장 초안을 reply(없으면 type_text 동작의 text)로 줘." : "")
+                            + " 전송 버튼은 누르지 마 (보내기는 폰에서 찰스님이 승인).")
+                    .put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
+                    .put("step", 1).put("explicit_command", true).put("kind", CoachPolicy.KIND_KAKAO)
+                    .put("task", "summarize_reply").put("room", room).put("alias", room.equals(said) ? "" : said)
+                    .put("want_reply", wantReply).put("chat_log", new JSONArray(log));
+        } catch (Exception ignored) {
+            // 넣을 수 없는 값 없음
+        }
+        CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/plan", body, 60_000);
+        if (planStop) return "■ 멈췄어요.";
+        if (res.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
+        if (!res.ok()) return "코치 서버에 닿지 못했어요 (" + res.why + ").";
+        if (res.body.optBoolean("private", false) || res.body.optBoolean("blocked", false)) return "🔒 서버가 이 채팅방 요약을 막았어요.";
+        String[] sr = CoachPolicy.summaryReply(res.body);
+        if (sr[0].isEmpty()) return "요약을 받지 못했어요 — PC 자비스가 아직 채팅방 요약을 모르는 것 같아요. 잠시 뒤 다시 시켜 주세요.";
+        if (!wantReply) return "📝 '" + shown + "' 채팅방 요약\n" + sr[0];
+        if (sr[1].isEmpty()) return "📝 '" + shown + "' 채팅방 요약\n" + sr[0] + "\n\n(답장 초안은 받지 못했어요 — 보낼 말을 직접 말해 주세요)";
+        if (!confirm(CoachPolicy.replyConfirmText(shown, sr[0], sr[1]), true)) return "취소했어요 — 보내지 않았어요.\n📝 요약: " + sr[0];
+        String sent = sendReply(room, sr[1]);
+        if (sent != null) return sent + "\n📝 요약: " + sr[0];
+        return "✅ '" + shown + "' 채팅방에 답장을 보냈어요: " + sr[1] + "\n📝 요약: " + sr[0];
+    }
+
+    /** 카톡을 그 채팅방까지 연다: 이미 방 안이면 그대로, 목록에 보이면 누르고, 아니면 서버 계획(검색 등)으로 몇 번. */
+    private Screen openRoom(String room, CoachPolicy.Command cmd, String[] why) {
+        int h = getResources().getDisplayMetrics().heightPixels;
+        for (int step = 1; step <= 8; step++) {
+            if (planStop) return null;
+            waitSettle();
+            Screen s = capture(cmd.kind, true);
+            if (s == null || s.own) continue;
+            if (!CoachPolicy.KAKAO.equals(s.pkg)) {
+                why[0] = "카카오톡이 아닌 화면('" + (s.label.isEmpty() ? s.pkg : s.label) + "')이 떠서 멈췄어요.";
+                return null;
+            }
+            if (s.blocked) return null;
+            if (CoachPolicy.inRoom(s.nodes, room, h)) return s;
+            int i = CoachPolicy.findRoom(s.nodes, room, h);
+            if (i >= 0 && i < s.refs.size()) {
+                AccessibilityNodeInfo n = s.refs.get(i);
+                AccessibilityNodeInfo c = n;
+                while (c != null && !c.isClickable()) c = c.getParent();
+                boolean done = false;
+                try {
+                    done = c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                } catch (RuntimeException ignored) {
+                    done = false;
+                }
+                if (!done) {
+                    Rect b = new Rect();
+                    n.getBoundsInScreen(b);
+                    tap(b.centerX(), b.centerY());
+                }
+                progress("💬 '" + room + "' 채팅방 여는 중…");
+                if (!sleep(900)) return null;
+                continue;
+            }
+            JSONObject body = new JSONObject();
+            try {
+                body.put("goal", "카카오톡에서 '" + room + "' 채팅방을 찾아 열어 줘 (채팅 탭·검색). 채팅방이 열리면 done. 메시지는 쓰거나 보내지 마.")
+                        .put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
+                        .put("step", step).put("explicit_command", true).put("kind", CoachPolicy.KIND_KAKAO)
+                        .put("task", "open_room").put("room", room);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/plan", body, 45_000);
+            if (planStop) return null;
+            if (r.code == 401) {
+                why[0] = "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
+                return null;
+            }
+            if (!r.ok()) {
+                why[0] = "코치 서버에 닿지 못했어요 (" + r.why + ").";
+                return null;
+            }
+            List<CoachPolicy.Action> acts = CoachPolicy.actions(r.body.optJSONArray("actions"));
+            for (CoachPolicy.Action a : acts) {
+                if (planStop) return null;
+                if (!("click".equals(a.type) || "scroll".equals(a.type) || "back".equals(a.type) || "wait".equals(a.type)
+                        || "type_text".equals(a.type))) continue; // 방 찾기에서는 누르기·검색 글·넘기기만
+                if ("type_text".equals(a.type) && CoachPolicy.inRoom(s.nodes, room, h)) continue; // 방 안 글 쓰는 칸에는 쓰지 않는다
+                String res = exec(a, s, cmd);
+                if (res != null) {
+                    why[0] = res;
+                    return null;
+                }
+            }
+            if (acts.isEmpty() && !r.body.optBoolean("done", false)) {
+                String say = r.body.optString("say", "");
+                if (!say.isEmpty()) why[0] = say;
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** 지금 카톡 화면의 대화 글을 위에서 아래로 (맨 위 제목줄·글 쓰는 칸·비밀번호 칸은 빼고). */
+    private List<String> chatTexts() {
+        List<String> out = new ArrayList<>();
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null || !CoachPolicy.KAKAO.equals(String.valueOf(root.getPackageName()))) return out;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        List<Object[]> items = new ArrayList<>();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        Rect r = new Rect();
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (!n.isEditable() && !n.isPassword() && n.getText() != null && n.getText().length() > 0) {
+                n.getBoundsInScreen(r);
+                if (r.top > h * 0.1) items.add(new Object[]{r.top, r.left, n.getText().toString()});
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        items.sort((a, b) -> ((Integer) a[0]).intValue() != ((Integer) b[0]).intValue()
+                ? Integer.compare((Integer) a[0], (Integer) b[0]) : Integer.compare((Integer) a[1], (Integer) b[1]));
+        for (Object[] it : items) out.add((String) it[2]);
+        return out;
+    }
+
+    /** 승인받은 답장을 그 채팅방 글 쓰는 칸에 넣고 전송을 누른다. 못 하면 그 이유. */
+    private String sendReply(String room, String text) {
+        int h = getResources().getDisplayMetrics().heightPixels;
+        Screen s = capture(CoachPolicy.KIND_KAKAO_REPLY, true);
+        if (s == null || !CoachPolicy.KAKAO.equals(s.pkg) || !CoachPolicy.inRoom(s.nodes, room, h)) return "채팅방 화면이 바뀌어서 보내지 않았어요.";
+        AccessibilityNodeInfo input = null;
+        for (AccessibilityNodeInfo x : s.refs) if (x.isEditable() && !x.isPassword()) { input = x; break; }
+        if (input == null) return "글 쓰는 칸을 찾지 못해 보내지 않았어요.";
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        boolean ok;
+        try {
+            if (!input.isFocused()) input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        } catch (RuntimeException e) {
+            ok = false;
+        }
+        if (!ok) return "답장을 입력하지 못했어요.";
+        if (!sleep(700)) return "■ 멈췄어요 — 답장은 입력창에 넣어 뒀어요.";
+        Screen s2 = capture(CoachPolicy.KIND_KAKAO_REPLY, true);
+        if (s2 == null || !CoachPolicy.KAKAO.equals(s2.pkg)) return "답장을 입력창에 넣어 뒀어요 — 전송은 직접 눌러 주세요.";
+        for (int i = 0; i < s2.refs.size(); i++) {
+            AccessibilityNodeInfo n = s2.refs.get(i);
+            if (!CoachPolicy.isSendButton(str(n.getText()), str(n.getContentDescription()))) continue;
+            AccessibilityNodeInfo c = n;
+            while (c != null && !c.isClickable()) c = c.getParent();
+            boolean done = false;
+            try {
+                done = c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } catch (RuntimeException ignored) {
+                done = false;
+            }
+            if (!done) {
+                Rect b = new Rect();
+                n.getBoundsInScreen(b);
+                done = tap(b.centerX(), b.centerY());
+            }
+            if (done) {
+                sleep(600);
+                return null;
+            }
+        }
+        return "답장을 입력창에 넣어 뒀어요 — 전송 버튼을 찾지 못해 직접 눌러 주세요.";
     }
 
     private void runCommand(CoachPolicy.Command cmd) {

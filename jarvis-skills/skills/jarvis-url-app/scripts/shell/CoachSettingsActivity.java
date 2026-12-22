@@ -195,9 +195,24 @@ public class CoachSettingsActivity extends Activity {
                 render();
             });
         }
+        // 1.8 카톡 채팅방 별명 (찰스님 "'세상에서 제일 좋은 여봉'을 와이프로 지정해서 '와이프 채팅방 요약해서 답장 보내 줘'")
+        text("💬 카톡 채팅방 별명", 14, INK, true);
+        java.util.Map<String, String> al = CoachService.aliases(this);
+        if (al.isEmpty()) text("아직 없어요. 말로도 돼요: '카톡 채팅방 세상에서 제일 좋은 여봉을 와이프로 저장해 줘'", 12.5f, GRAY, false);
+        for (java.util.Map.Entry<String, String> e : al.entrySet()) {
+            final String k = e.getKey();
+            button("'" + k + "' = " + e.getValue() + "   ✕ 지우기", v -> {
+                CoachService.removeAlias(this, k);
+                render();
+            });
+        }
+        button("＋ 별명 추가", v -> addAlias());
+        text("쓰는 법: 🎙 시키기에서 '와이프 채팅방 요약해서 답장 보내 줘' · '카톡으로 와이프한테 곧 도착 보내 줘'", 12.5f, GRAY, false);
+
         text("🔒 지키는 것", 14, INK, true);
         text("· 은행·증권·카드·간편결제·인증서·비밀번호 앱은 읽지도, 서버로 보내지도, 시키지도 않아요 (0바이트).\n"
-                + "· 카카오톡·텔레그램·문자는 평소엔 보지 않고, 🎙 시키기로 '카톡 보내 줘'라고 직접 말할 때만 열어요 — 보내기는 확인 카드에서 승인해야 해요.\n"
+                + "· 카카오톡·텔레그램·문자는 평소엔 보지 않고, 🎙 시키기로 '카톡 보내 줘'·'카톡 열어 줘'라고 직접 말할 때만 열어요 — 보내기는 확인 카드에서 승인해야 해요.\n"
+                + "· '○○ 채팅방 요약해 줘'라고 직접 시킬 때만 그 방에 보이는 대화를 자비스 서버(찰스님 PC)로 보내 요약해요. 답장은 [보내기 승인]을 눌러야 보내요.\n"
                 + "· 비밀번호 칸의 글자는 보내지 않고, 코치가 입력하지도 않아요.\n"
                 + "· 결제·구매·주문·송금·이체·전송·보내기·삭제·탈퇴 같은 버튼은 찰스님이 직접 [실행 허용]을 눌러야 눌러요.\n"
                 + "· 얼굴을 길게 누르면 바로 꺼져요.", 12.5f, GRAY, false);
@@ -210,6 +225,35 @@ public class CoachSettingsActivity extends Activity {
             });
         }
         button("닫기", v -> finish());
+    }
+
+    /** 별명 추가 창: 부를 이름 + 카톡 채팅방 이름 (카톡 채팅 목록에 보이는 그대로). */
+    private void addAlias() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        android.widget.EditText alias = new android.widget.EditText(this);
+        alias.setHint("부를 이름 (예: 와이프)");
+        alias.setSingleLine(true);
+        android.widget.EditText room = new android.widget.EditText(this);
+        room.setHint("카톡 채팅방 이름 그대로 (예: 세상에서 제일 좋은 여봉)");
+        room.setSingleLine(true);
+        box.addView(alias);
+        box.addView(room);
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle("💬 카톡 채팅방 별명")
+                .setView(box)
+                .setPositiveButton("저장", (d, w) -> {
+                    String a = alias.getText().toString().trim(), r = room.getText().toString().trim();
+                    if (a.isEmpty() || r.isEmpty()) {
+                        Toast.makeText(this, "부를 이름과 채팅방 이름을 둘 다 써 주세요", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    CoachService.putAlias(this, a.length() > 20 ? a.substring(0, 20) : a, r.length() > 60 ? r.substring(0, 60) : r);
+                    render();
+                })
+                .setNegativeButton("취소", null)
+                .show();
     }
 
     private void openAccessibility() {
