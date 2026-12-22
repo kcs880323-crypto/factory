@@ -257,7 +257,7 @@
   닫힌 폴더 안은 접근성으로 안 보여 처음엔 하나씩 열어야 함 → 폴더 안 앱 이름 7일 기억(folder_cache), 여러 쪽 폴더 '앞으로 넘기기'(folderMore/scrollerAt),
   이미 폴더 안이면 알림(folderHolding), 앱 분류·패키지 단서(pkgKinds), 분류 패션·공공·집 추가·여러 분류(appKinds/folderKinds). CoachTests 316. coach-v22.apk 전달.
   selftest 137/137, app-releases 게시 48accaa(복호화 cmp SAME). 실기기 미검증: 삼성 폴더 안 넘김 칸이 접근성 scrollable 인지, BluegateV 의 앱 분류 값.
-- [ ] **1.23** (찰스님 캡처: 카톡에서 '🔒 이 앱은 보지 않아요' + "카카오톡 화면읽기는 허용해주고, 카톡 오면 미리보기로 알려줄 수 있나? 중요내용이라 판단되는 것들"):
+- [x] **1.23** (찰스님 캡처: 카톡에서 '🔒 이 앱은 보지 않아요' + "카카오톡 화면읽기는 허용해주고, 카톡 오면 미리보기로 알려줄 수 있나? 중요내용이라 판단되는 것들"):
   카톡 화면 읽기 스위치(kakao_read — 지금 봐줘·시키기만, 자동 보기 안 함, user_allowed=kakao_read), 중요 카톡 미리보기(kakao_alert — 알림 이벤트를 켤 때만 받고 judgeKakao 로 폰 안 판단, ⭐/🔕 목록),
   잠금 카드 [💬 카톡 허용]. CoachTests 329. coach-v23.apk 전달. 같이: 다른 사람용 구축 안내 COACH.md (dc8faa9).
-  selftest 진행 중($SP/selftestcoach23.log) → 통과하면 publish. 실기기 미검증: 카톡 알림 extras 모양(제목=보낸 사람, subText/대화 제목=방), 알림 열기 PendingIntent 가 백그라운드에서 열리는지, PC 가 user_allowed 를 받는지 (연락 창구 5440 부탁).
+  selftest 137/137, app-releases 게시 7730769(복호화 cmp SAME). 실기기 미검증: 카톡 알림 extras 모양(제목=보낸 사람, subText/대화 제목=방), 알림 열기 PendingIntent 가 백그라운드에서 열리는지, PC 가 user_allowed 를 받는지 (연락 창구 5440 부탁).
