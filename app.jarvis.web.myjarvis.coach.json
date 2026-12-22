@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 17,
- "version_name": "1.17",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v17.bin",
- "sha256": "30712560e8d5d729324802ec387634c294d84cc64d48061d2a95b5e219d042cc",
- "size": 566865,
- "notes": "🧾 기록 보기(어디서 왜 막혔는지), 파일 고르기 고침, 보여 준 방법의 삭제 버튼 사용",
- "published_at": "2026-12-22 06:17",
+ "version_code": 18,
+ "version_name": "1.18",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v18.bin",
+ "sha256": "58f0770d8b862bb24af00dcc649ab0186a846a6a3169b74ac7c7cadeb1475d01",
+ "size": 570961,
+ "notes": "파일 정리 멈춤(NullPointerException) 고침, '사진 제외' 알아듣기, 긴 목록 150쪽까지",
+ "published_at": "2026-12-22 06:26",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "895675fdd5c292967563e9c32b2cd5292e30cdb14e0f5ffb5c9fb7a5341177bb"
+ "apk_sha256": "75422f5be537d60cfa72fad972842ee4cbc92a0b697796655227ec46c676215f"
 }
