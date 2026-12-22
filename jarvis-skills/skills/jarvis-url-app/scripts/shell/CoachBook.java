@@ -35,6 +35,13 @@ final class CoachBook {
         final List<String> places = new ArrayList<>();
         String now = "", appLabel = ""; // 지금 해 보는 가게·앱
         String cancelWhat = "";
+        String said = "";   // 찰스님이 한 말 그대로 (PC 가 가게 이름이 있는지 한 번 더 본다)
+        boolean reco;       // 추천해 달라고 했는지
+
+        /** 읽어 주는 가게: 문정동 「송도갈비」. */
+        String spot() {
+            return place.isEmpty() ? area : (area.isEmpty() || place.contains(area) ? "" : area + " ") + "「" + place + "」";
+        }
     }
 
     // ---------- 말 읽기 ----------
@@ -45,19 +52,36 @@ final class CoachBook {
     private static final Pattern TIME = Pattern.compile("(오전|아침|오후|점심|낮|저녁|밤)?\\s?(\\d{1,2})\\s?시\\s?(반|(\\d{1,2})\\s?분)?"),
             CLOCK = Pattern.compile("(오전|아침|오후|점심|낮|저녁|밤)?\\s?(\\d{1,2}):(\\d{2})");
     private static final Pattern PEOPLE = Pattern.compile("(\\d{1,2})\\s?(명|인)(?!분)"), PEOPLE_K = Pattern.compile("(두|세|네|다섯|여섯|일곱|여덟|아홉|열)\\s?명|(둘이|셋이|넷이)");
-    private static final Pattern FOOD = Pattern.compile("고깃집|고기집|횟집|국밥집?|일식집?|한식집?|중식집?|중국집|양식집?|파스타|이탈리안|이자카야|술집|호프집?|카페|뷔페|오마카세|스시|초밥|삼겹살|갈비|한우|"
-            + "소고기|돼지고기|치킨|샤브샤브|샤브|곱창|족발|보쌈|해산물|한정식|스테이크|피자|쌀국수|태국\\s?음식|베트남\\s?음식|브런치|닭갈비|양꼬치|장어|냉면|칼국수");
-    private static final Pattern AREA = Pattern.compile("([가-힣A-Za-z0-9]{2,12})\\s?(근처|쪽|부근|주변|인근|에서|에\\s?있는)");
-    private static final Pattern STATION = Pattern.compile("([가-힣]{1,8}(역|동|구청|시청|로데오|거리|시장))(?![가-힣]*(식당|집))");
-    private static final Pattern NOT_AREA = Pattern.compile("네이버|캐치|테이블|핸드폰|휴대폰|폰|앱|여기|거기|어디|식당|맛집|자비스|코치|가게|자리|시간|내가|너가|네가|우리|피씨|예약|추천|그\\s?중|중", Pattern.CASE_INSENSITIVE);
-    private static final Pattern GENERIC = Pattern.compile("식당|맛집|밥집|음식점|레스토랑|가게|술자리|회식|모임|추천|찾아|골라|알아봐|아무|괜찮은|좋은|맛있는|유명한|분위기");
+    private static final String FOODS = "고깃집|고기집|횟집|국밥|일식|한식|중식|중국집|양식|파스타|이탈리안|이자카야|술집|호프|카페|뷔페|오마카세|스시|초밥|삼겹살|갈비탕|갈비찜|닭갈비|갈비|한우|"
+            + "소고기|돼지고기|치킨|샤브샤브|샤브|곱창|막창|족발|보쌈|해산물|한정식|스테이크|피자|쌀국수|태국음식|베트남음식|브런치|양꼬치|장어|냉면|칼국수|국수|감자탕|해장국|순대국|설렁탕|곰탕|찜닭|닭발|백숙|"
+            + "오리고기|대게|조개구이|아구찜|해물탕|낙지|쭈꾸미|주꾸미|만두|라멘|우동|돈까스|돈가스|카레|마라탕|훠궈|딤섬|햄버거|버거|보리밥|쌈밥|비빔밥|두부|추어탕|매운탕|부대찌개|김치찌개|고기|회";
+    private static final Pattern FOOD = Pattern.compile(FOODS.substring(0, FOODS.length() - 2)), // 낱말 속에서 찾을 때는 '회' 한 글자를 빼고 ('회관'·'회사')
+            FOOD_TYPE = Pattern.compile("(" + FOODS + ")(집|맛집|전문점|요리|음식점|식당|당)?");
+    /** 뒤에 '동·역·구'가 없어도 지역인 이름 (가게 이름과 가르려고). */
+    private static final Pattern KNOWN_AREA = Pattern.compile("강남|홍대|성수|잠실|여의도|이태원|신촌|건대|종로|을지로|충무로|대학로|명동|압구정|청담|신사|논현|역삼|선릉|삼성|가로수길|한남|용산|마포|공덕|합정|망원|연남|상수|서초|교대|방배|"
+            + "사당|이수|송파|문정|가락|방이|석촌|천호|강동|길동|하남|미사|위례|판교|분당|정자|서현|수내|미금|수지|광교|수원|인천|송도|부평|청라|일산|파주|김포|부천|광명|안양|평촌|과천|의정부|구리|남양주|다산|별내|노원|수유|"
+            + "성북|혜화|광화문|시청|서촌|북촌|삼청|종각|동대문|왕십리|영등포|문래|목동|구로|가산|신림|서울|부산|해운대|광안리|서면|대구|동성로|대전|둔산|광주|상무|울산|세종|제주|서귀포|강릉|속초|춘천|천안|청주|전주|익산|여수|순천|포항|경주|창원|김해");
+    private static final Pattern AREA_SUFFIX = Pattern.compile("[가-힣0-9]{1,8}(역|동|구|읍|면|구청|시청|로데오|거리|시장|신도시)");
+    private static final Pattern GENERIC = Pattern.compile("식당|맛집|밥집|음식점|레스토랑|가게");
+    private static final Pattern NOT_AREA = Pattern.compile("네이버|캐치|테이블|핸드폰|휴대폰|폰|앱|여기|거기|어디|식당|맛집|자비스|코치|가게|자리|시간|내가|너가|네가|우리|피씨|예약|추천", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NEAR = Pattern.compile("(근처|쪽|부근|주변|인근)(에|에서|으로|의)?");
+    /** 가게 이름처럼 생긴 낱말: '송도갈비'·'골목식당'·'우래옥'. */
+    private static final Pattern SHAPE = Pattern.compile(".{2,}(식당|반점|가든|회관|면옥|밥상|키친|다이닝|포차|주점|하우스|본가|명가|횟집|집|옥|각|관|본점|지점|점)");
+    private static final Pattern RECO = Pattern.compile("추천|골라|아무\\s?(데|곳|식당|거나)|알아\\s?봐|맛집|괜찮은|맛있는|좋은\\s?(데|곳|식당|집)|유명한|분위기"),
+            NO_RECO = Pattern.compile("추천\\s?(은|을|도)?\\s?(하지\\s?)?(말|필요|안\\s?해)");
+    /** 가게 이름이 아닌 낱말 (낱말 전체가 맞을 때만). */
+    private static final Pattern STOP_WORD = Pattern.compile("(예약|취소|추천|부탁|가능|검색|찾아|골라|알아봐|알아서|괜찮|맛있|유명|분위기|아무|잡아|바꿔|변경|신청|확인)[가-힣]*"
+            + "|(식당|맛집|밥집|음식점|레스토랑|가게|집|곳|데|거|것|걸|자리|테이블|좌석|메뉴|술자리|회식|모임|식사|밥|생일|데이트|기념일|시간|날짜|인원|사람|날|때|핸드폰|휴대폰|폰|앱|어플|자비스|코치|찰스)(에서|에|으로|로|을|를|은|는|이|가|도|좀|용|이나|나|들)?"
+            + "|(친구|가족|부모님|엄마|아빠|와이프|남편|아내|애들|아이들|아이|회사|팀원|팀|동료|손님|거래처|어른|직원|식구)(들)?(이랑|랑|하고|과|와|끼리|이|가|의|은|는)?"
+            + "|해(줘|줘요|주세요|줄래|주라|달라|달라고|달라니까|봐|봐줘|라|요|서)?|할(게|게요|래|거야|까)?|하(고|자|게|는|려고)|줘|줘요|주세요|달라|달라고|봐줘|볼래|먹(게|고|으러|을|기|자|는|을래)|갈|가서|가려고|갈게|갈거야|거야|건데|인데|있는|있으면|되는|되면|돼|없으면|안|안되면|같은|대안[가-힣]*"
+            + "|좀|꼭|빨리|얼른|지금|바로|혹시|그냥|일단|제발|한번|정도|쯤|경|그럼|그러면|그리고|근데|아니|아니야|아니요|응|네|어|음|저기|말고|너가|네가|니가|내가|나|저|우리|저희|거기|여기|그|이|그\\s?중|중|수|다른|다음|후보|총|전부|다|모두|조용한|넓은|깨끗한|가까운|저렴한|싼|비싼|주차|편한|늦게|일찍|더|도|에|로|으로|을|를|은|는|가|좋은|둘이|셋이|넷이|시|분|명");
 
     private static final String[] KNUM = {"두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"};
 
     static Req parse(String text, Req prev, LocalDate today) {
         Req r = prev == null ? new Req() : prev;
         String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
-        String rest = t, food0 = r.food;
+        String rest = t;
         // 날짜
         LocalDate d = null;
         Matcher m = MD.matcher(t);
@@ -97,7 +121,7 @@ final class CoachBook {
         // 시간
         String time = time(t);
         if (!time.isEmpty()) r.time = time;
-        rest = CLOCK.matcher(TIME.matcher(rest).replaceAll(" ")).replaceAll(" ").replaceAll("오전|아침|오후|점심|낮|저녁|밤", " ");
+        rest = CLOCK.matcher(TIME.matcher(rest).replaceAll(" ")).replaceAll(" ").replaceAll("(?<![가-힣])(오전|아침|오후|점심|낮|저녁|밤)(에|으로|때|시간|시간에|식사)?(?![가-힣])", " ");
         // 인원
         m = PEOPLE.matcher(t);
         if (m.find()) {
@@ -114,54 +138,120 @@ final class CoachBook {
         if (cat != nav) r.app = cat ? "catch" : "naver"; // 둘 다 말하면 '이거 안 되면 저거' → 정한 것 없음 (네이버부터)
         rest = rest.replaceAll("캐치\\s?테이블|네이버\\s?(지도|예약)?|테이블링", " ");
         if (Pattern.compile("룸|단체석|프라이빗|개별실|별실").matcher(t).find()) r.room = true;
-        rest = rest.replaceAll("룸|단체석|프라이빗|개별실|별실", " ");
-        // 음식
-        m = FOOD.matcher(rest);
-        if (m.find()) {
-            r.food = m.group().trim();
-            rest = rest.replace(m.group(), " ");
-        }
-        // 가게 이름: 「」로 말했거나(후보에서 고름), 추천·식당 같은 말이 없고 남은 말이 가게 이름처럼 남을 때
-        m = Pattern.compile("「([^」]{2,40})」").matcher(t);
-        boolean named = m.find();
-        if (named) r.place = m.group(1).trim();
-        // 지역
-        String area = "";
-        m = AREA.matcher(rest);
-        while (area.isEmpty() && m.find()) if (!NOT_AREA.matcher(m.group(1)).find()) area = m.group(1);
-        if (area.isEmpty() && (m = STATION.matcher(rest)).find() && !NOT_AREA.matcher(m.group(1)).find()) area = m.group(1);
-        if (!area.isEmpty()) {
-            r.area = area;
-            rest = rest.replaceAll(Pattern.quote(area) + "\\s?(근처|쪽|부근|주변|인근|에서|에\\s?있는|에)?", " ");
-        }
-        if (prev != null) { // 이어서 말한 것: '홍대로 바꿔 줘'·'고기집 말고 파스타' — 지역·음식이 바뀌면 후보도 새로
-            m = Pattern.compile("([가-힣]{2,8}?)(으로|로)\\s?(바꿔|변경|해|할게|찾아)").matcher(rest);
-            if (area.isEmpty() && m.find() && !NOT_AREA.matcher(m.group(1)).find() && !GENERIC.matcher(m.group(1)).find()) area = r.area = m.group(1);
-            String left = leftover(rest);
-            if (area.isEmpty() && !named && r.area.isEmpty() && r.place.isEmpty() && r.places.isEmpty() && !left.isEmpty()) area = r.area = left; // 지역을 물었을 때의 답
-            if (!area.isEmpty() || !r.food.equals(food0)) r.places.clear();
-        }
-        if (!named && !r.cancel) {
-            boolean generic = GENERIC.matcher(rest).find();
-            String left = leftover(rest);
-            if (!left.isEmpty() && prev == null) {
-                if (generic || !r.food.isEmpty()) {
-                    if (r.area.isEmpty() && left.length() <= 12) r.area = left; // '강남 식당 예약해 줘'
-                } else r.place = left; // '몽탄 28일 7시 4명 예약해 줘'
-            }
-        }
+        rest = rest.replaceAll("(?<![가-힣])(룸|단체석|프라이빗|개별실|별실)(으로|로|이|에|에서|있는)?(?![가-힣])", " ");
+        r.said = CoachPolicy.cut((r.said.isEmpty() ? "" : r.said + " / ") + t, 200);
+        words(r, t, rest, prev != null);
         return r;
     }
 
-    private static String leftover(String rest) {
-        String s = rest.replaceAll("(핸드폰|휴대폰|폰|앱)(에서|으로|로)?|자비스|코치|찰스", " ")
-                .replaceAll("(식당|맛집|밥집|음식점|레스토랑|가게|술자리|회식|모임)(에서|에|으로|로|을|를|은|는|이|가|도|좀)?", " ")
-                .replaceAll("(추천|찾|골|알아봐|괜찮|좋은|맛있|유명|분위기|아무)[가-힣]*", " ")
-                .replaceAll("예약[가-힣]*", " ").replaceAll("(가능|되는|있는|없으면|안\\s?되면|같은|대안)[가-힣]*", " ")
-                .replaceAll("(자리|테이블)\\s?(좀\\s?)?(잡아)?[가-힣]*", " ").replaceAll("(^|\\s)(해\\s?줘|해\\s?주세요|해줘|해|줘|주세요|좀|잡아\\s?줘?|부탁해?|너가|네가|내가|우리|으로|로|에|을|를|은|는|이|가|도|하고|그리고|할|수|곳|데|걸로|거)(?=\\s|$)", " ")
-                .replaceAll("[^\\p{L}\\p{N} ]", " ").replaceAll("\\s+", " ").trim();
-        s = s.replaceAll("(으로|에서|에|을|를)$", "").trim();
-        return s.length() < 2 || s.length() > 24 ? "" : s;
+    /** 앞 글자의 받침: 0 없음, 1 ㄹ, 2 그 밖. */
+    private static int batchim(char c) {
+        if (c < '가' || c > '힣') return 0;
+        int k = (c - '가') % 28;
+        return k == 0 ? 0 : k == 8 ? 1 : 2;
+    }
+
+    /** 낱말 끝의 조사를 뗀다 — 문법에 맞을 때만 ('시골마을'의 '을', '송도'의 '도', '을지로'의 '로'는 이름이라 그대로). */
+    private static String bare(String w) {
+        for (String j : new String[]{"이라는", "라는", "이라고", "라고", "에서", "으로", "까지", "에", "을", "를", "은", "는", "로"}) {
+            if (!w.endsWith(j) || w.length() - j.length() < 2) continue;
+            int bt = batchim(w.charAt(w.length() - j.length() - 1));
+            if (j.equals("으로") || j.equals("을") || j.equals("이라는") || j.equals("이라고")) {
+                if (bt == 0) continue;
+            } else if (j.equals("은")) {
+                if (bt == 0 || w.length() < 4) continue;
+            } else if (j.equals("를") || j.equals("라는") || j.equals("라고")) {
+                if (bt != 0) continue;
+            } else if (j.equals("는")) {
+                if (bt != 0 || w.length() < 4) continue;
+            } else if (j.equals("로")) {
+                if (bt == 2 || KNOWN_AREA.matcher(w).matches()) continue;
+            }
+            return w.substring(0, w.length() - j.length());
+        }
+        return w;
+    }
+
+    private static boolean shaped(String w) {
+        if (FOOD_TYPE.matcher(w).matches() || KNOWN_AREA.matcher(w).matches() || AREA_SUFFIX.matcher(w).matches()) return false;
+        return SHAPE.matcher(w).matches() || w.length() >= 3 && FOOD.matcher(w).find();
+    }
+
+    /**
+     * 남은 말에서 지역·음식·가게 이름을 낱말 단위로 가른다. 가게 이름 속의 음식 글자('송도갈비'의 갈비)는 이름의 일부다
+     * (1.25 는 '갈비'만 떼어 내 가게 이름을 잃고 추천으로 넘어갔음 — 찰스님 "추천해 달라고도 안 했는데").
+     */
+    private static void words(Req r, String t, String rest, boolean follow) {
+        Matcher q = Pattern.compile("「([^」]{2,40})」").matcher(t);
+        if (q.find()) { // 후보에서 고름
+            r.place = q.group(1).trim();
+            return;
+        }
+        boolean reco = RECO.matcher(t).find() && !NO_RECO.matcher(t).find();
+        if (follow && !r.place.isEmpty()) rest = rest.replaceAll(Pattern.quote(r.place) + "\\s?(은|는)?\\s?말고", " ");
+        rest = rest.replaceAll("\\S+\\s말고|\\S+말고", " ").replaceAll("[^\\p{L}\\p{N}&' ]", " ").replaceAll("(태국|베트남)\\s음식", "$1음식").replaceAll("\\s+", " ").trim();
+        String area = "", food = "", foodIn = "";
+        List<String> name = new ArrayList<>();
+        boolean strong = false; // 가게 이름이 틀림없어 보이는지 (이름처럼 생김·'몽탄으로 해 줘')
+        String[] ws = rest.isEmpty() ? new String[0] : rest.split(" ");
+        for (int i = 0; i < ws.length; i++) {
+            String raw = ws[i], next = i + 1 < ws.length ? ws[i + 1] : "";
+            if (STOP_WORD.matcher(raw).matches() || NEAR.matcher(raw).matches()) continue;
+            Matcher at = Pattern.compile("(.{2,}?)(근처|쪽|부근|주변|인근)(에|에서|으로|의)?").matcher(raw);
+            boolean near = at.matches() || NEAR.matcher(next).matches();
+            String w = at.matches() ? at.group(1) : bare(raw);
+            boolean placed = near || raw.endsWith("에서") || raw.endsWith("에있는") || raw.endsWith("에") && next.equals("있는");
+            if (raw.endsWith("에있는")) w = raw.substring(0, raw.length() - 3);
+            if (w.isEmpty() || STOP_WORD.matcher(w).matches()) continue;
+            if (FOOD_TYPE.matcher(w).matches()) {
+                String before = i == 0 ? "" : ws[i - 1];
+                if (!reco && !name.isEmpty() && name.get(name.size() - 1).equals(before)) name.add(w); // '우래옥 냉면'
+                else if (!reco && !area.isEmpty() && area.contains(" ") && area.endsWith(" " + before)) { // '문정동 송도 갈비' (받아쓰기가 이름을 띄어 씀)
+                    name.add(before);
+                    name.add(w);
+                    area = area.substring(0, area.length() - before.length() - 1);
+                    strong = true;
+                } else food = w;
+                if (foodIn.isEmpty()) foodIn = w;
+                continue;
+            }
+            Matcher st = Pattern.compile("([가-힣]{2,}?(?:동|역))(.{2,})").matcher(w);
+            if (!near && st.matches() && FOOD.matcher(st.group(2)).find()) { // 붙여 쓴 '문정동송도갈비'·'강남역고기집'
+                area = area.isEmpty() ? st.group(1) : area + " " + st.group(1);
+                w = st.group(2);
+                if (FOOD_TYPE.matcher(w).matches()) {
+                    food = foodIn = w;
+                    continue;
+                }
+            }
+            boolean sh = shaped(w), known = KNOWN_AREA.matcher(w).matches() || AREA_SUFFIX.matcher(w).matches();
+            if (near || known || placed && !sh) {
+                if (!NOT_AREA.matcher(w).find()) area = area.isEmpty() ? w : area + " " + w;
+                continue;
+            }
+            if (NOT_AREA.matcher(w).matches()) continue;
+            Matcher f = FOOD.matcher(w);
+            if (sh && foodIn.isEmpty() && f.find()) foodIn = f.group();
+            strong |= sh || raw.length() > w.length();
+            name.add(w);
+        }
+        String nm = String.join(" ", name);
+        if (nm.length() < 2 || nm.length() > 24) nm = "";
+        String area0 = r.area, food0 = r.food;
+        if (!area.isEmpty()) r.area = area;
+        if (!nm.isEmpty() && reco && !(follow && strong)) { // 추천해 달라는 말 속의 낱말은 지역으로만 ('다산 식당 추천해서')
+            if (r.area.isEmpty() && !strong && nm.length() <= 12) r.area = nm;
+            nm = "";
+        }
+        if (!nm.isEmpty() && follow && !strong) { // 이어서 한 말의 모르는 낱말: 지역·가게를 물었을 때의 답으로만
+            if (r.area.isEmpty() && r.place.isEmpty() && r.places.isEmpty()) r.area = nm;
+            nm = "";
+        }
+        if (!nm.isEmpty()) r.place = nm;
+        else if (follow && !food.isEmpty()) r.place = ""; // '파스타로 바꿔 줘'
+        if (!food.isEmpty() || r.food.isEmpty()) r.food = food.isEmpty() ? foodIn : food;
+        if (follow && (!r.area.equals(area0) || !food.isEmpty() && !r.food.equals(food0))) r.places.clear();
+        r.reco = reco || follow && r.reco && !NO_RECO.matcher(t).find() && r.place.isEmpty();
     }
 
     private static LocalDate day(LocalDate today, int mo, int da) {
@@ -223,7 +313,7 @@ final class CoachBook {
 
     static String label(Req r) {
         String p = !r.now.isEmpty() ? r.now : r.place;
-        return "「" + (p.isEmpty() ? "식당" : p) + "」 " + when(r);
+        return (p.isEmpty() ? "'" + query(r) + "'에서 고른 곳" : "「" + p + "」") + " " + when(r);
     }
 
     // ---------- 가게 후보 ----------
@@ -259,7 +349,7 @@ final class CoachBook {
     static String goal(Req r) {
         if (r.cancel) return r.appLabel + " 앱에서 내 예약 내역(MY·예약)을 열어 " + (r.cancelWhat.isEmpty() ? "찰스님이 말한 식당 예약" : "'" + CoachPolicy.cut(r.cancelWhat, 80) + "'") + "을 찾아 예약을 취소해 줘";
         boolean named = !r.now.isEmpty();
-        return r.appLabel + " 앱에서 " + (named ? "'" + r.now + "' 식당을" : "'" + query(r) + "'(으)로 검색해 온라인 예약이 되는 식당을") + " 찾아 " + when(r) + "으로 예약 신청해 줘";
+        return r.appLabel + " 앱에서 " + (named ? (r.area.isEmpty() || r.now.contains(r.area) ? "" : r.area + " ") + "'" + r.now + "' 식당을" : "'" + query(r) + "'(으)로 검색해 온라인 예약이 되는 식당을") + " 찾아 " + when(r) + "으로 예약 신청해 줘";
     }
 
     /** 계획(PC)에 참고로 같이 보내는 규칙들 (한 줄 200자 안). */
@@ -272,6 +362,8 @@ final class CoachBook {
             return l;
         }
         l.add("식당 예약 순서: 검색 → 가게 상세 → 예약 → 인원·날짜·시간 고르기 → 예약 신청. 인원 " + r.people + "명, " + when(r) + " 그대로만 고르기. 달력에 그 달이 없으면 다음 달로 넘기기.");
+        if (r.now.isEmpty()) l.add("찰스님 말에 가게 이름이 있으면 그 가게만 고르기(추천 아님). 이름이 없으면 지역·음식에 맞고 '예약' 표시가 있는 곳 중 평이 좋은 한 곳을 고르기.");
+        else l.add("가게는 " + (r.area.isEmpty() || r.now.contains(r.area) ? "" : r.area + " ") + "'" + CoachPolicy.cut(r.now, 40) + "'만. 이름이 다른 가게로 바꾸지 말고, 없으면 ask_user 로 '예약불가: 가게를 못 찾음'. 전화 예약만 되면 '예약불가: 전화 예약만, 전화번호'.");
         l.add("그 시간이 마감이거나 인원이 안 되거나 예약 메뉴가 없으면(전화만) 다른 시간을 고르지 말고 ask_user 로 '예약불가: 이유, 가능한 다른 시간'.");
         l.add("결제·예약금·카드 화면이면 누르지 말고 ask_user 로 '결제 필요: 금액'. 로그인·본인 인증이면 ask_user 로 '로그인 필요'. 이름·전화번호는 입력하지 않기(저장된 값 사용).");
         l.add("마지막 예약 신청 버튼은 confirm_required=true. 광고·쿠폰·알림 창은 닫기. 예약 완료·신청됨 글이 보일 때만 done.");
@@ -341,7 +433,16 @@ final class CoachBook {
             b.append(b.length() == 0 ? "" : " · ").append("시간 ").append(p.matcher(s).find() ? "✅" : "❓");
         }
         if (r.people > 0) b.append(b.length() == 0 ? "" : " · ").append("인원 ").append(Pattern.compile("(?<!\\d)" + r.people + "\\s?(명|인)").matcher(s).find() ? "✅" : "❓");
+        if (!r.now.isEmpty()) b.append(b.length() == 0 ? "" : " · ").append("가게 ").append(s.replace(" ", "").contains(r.now.replaceAll("\\s\\S*점$", "").replace(" ", "")) ? "✅" : "❓");
         return b.toString();
+    }
+
+    /** 예약 부탁으로 시작하지 않은 일에서도, 예약을 확정·취소하는 단추면 확인받는다 (미용실·병원·숙소 등). */
+    static boolean bookingPress(String label, String screen) {
+        String b = label == null ? "" : label.replaceAll("\\s+", " ").trim();
+        if (!b.contains("예약") && !Pattern.compile("^(동의하고.*|신청\\s?하기|확정\\s?하기|웨이팅.*|대기\\s?(등록|신청).*)$").matcher(b).matches()) return false;
+        if (!b.contains("예약") && (screen == null || !screen.contains("예약"))) return false;
+        return finalPress(new Req(), b, screen);
     }
 
     static String confirmText(Req r, String button, String screen) {
@@ -352,6 +453,8 @@ final class CoachBook {
             if (m.find()) b.append("\n⚠ ").append(m.group().trim());
             return b.append("\n되돌릴 수 없어요 — 취소할까요?").toString();
         }
+        if (r.now.isEmpty() && r.place.isEmpty()) // 이름을 말하지 않아 앱에서 고른 곳: 어느 가게인지 화면 글을 같이 보인다
+            b.append("⚠ 가게는 앱에서 골랐어요 — 이름을 꼭 확인해 주세요.\n화면: ").append(CoachPolicy.cut(screen == null ? "" : screen, 90)).append("\n");
         return b.append("🍽 ").append(label(r)).append("\n").append(r.appLabel).append("에서 '").append(CoachPolicy.cut(button, 30)).append("'을(를) 누르려고 해요.\n화면에서 확인: ")
                 .append(seen(r, screen)).append(seen(r, screen).contains("❓") ? "\n❓는 화면에서 못 찾은 것 — 뒤 화면을 봐 주세요." : "").toString();
     }
@@ -404,6 +507,14 @@ final class CoachBook {
         if (e.startsWith("🔑") || e.contains("코치 서버에 닿지")) return OFFLINE;
         if (Pattern.compile("로그인|본인\\s?인증").matcher(e).find()) return LOGIN;
         return NEXT;
+    }
+
+    private static final Pattern TEL = Pattern.compile("(?<!\\d)(0\\d{1,3}[-. )]{1,2}\\d{3,4}[-. ]\\d{4}|1\\d{3}[-. ]\\d{4})(?!\\d)");
+
+    /** 못 한 까닭 글 속의 가게 전화번호 (없으면 빈 글). */
+    static String phone(String text) {
+        Matcher m = TEL.matcher(text == null ? "" : text);
+        return m.find() ? m.group(1).replaceAll("[^0-9]+", "-") : "";
     }
 
     /** '예약불가: 7시 마감, 6시 30분·8시 가능' 에서 까닭만 짧게. */

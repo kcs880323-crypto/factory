@@ -531,7 +531,7 @@ public class CoachTests {
         check("다시 시킬 목표에 설명을 붙임", CoachPolicy.retryGoal("중복 파일 지워", "길게 눌러").contains("찰스님 설명: 길게 눌러"), "");
         check("막힘 판정: 못 찾음·물어봄은 막힘, 끝남·멈춤·보호·로그인·서버 못 닿음·취소는 아님",
                 CoachPolicy.stuck("누를 버튼('삭제')을 찾지 못했어요.") && CoachPolicy.stuck("❓ 어떤 파일인가요?")
-                        && CoachPolicy.stuck("열 번까지 해 봤지만 끝나지 않아 멈췄어요. 남은 건 직접 해 주세요.")
+                        && CoachPolicy.stuck("스무 번까지 해 봤지만 끝나지 않아 멈췄어요. 남은 건 직접 해 주세요.")
                         && !CoachPolicy.stuck("✅ 다 했어요.") && !CoachPolicy.stuck("■ 멈췄어요.") && !CoachPolicy.stuck("🔒 보호하는 앱이라 멈췄어요.")
                         && !CoachPolicy.stuck("🔑 로그인이 필요해요") && !CoachPolicy.stuck("코치 서버에 닿지 못했어요 (x).")
                         && !CoachPolicy.stuck("취소했어요 — 누르지 않았어요."), "");
@@ -1000,7 +1000,7 @@ public class CoachTests {
         check("후보 이름 읽기", CoachBook.placesIn("첫째는 「한우명가 강남점」 룸이 있어요. 둘째는 「고기백화점」, 셋째 「한우명가 강남점」, 「대포집」, 「넷째집」").equals(java.util.Arrays.asList("한우명가 강남점", "고기백화점", "대포집")), "");
         b1.now = "한우명가";
         b1.appLabel = "캐치테이블";
-        check("앱에 시킬 말", CoachBook.goal(b1).equals("캐치테이블 앱에서 '한우명가' 식당을 찾아 12월 28일(월) 오후 7시 6명으로 예약 신청해 줘"), CoachBook.goal(b1));
+        check("앱에 시킬 말", CoachBook.goal(b1).equals("캐치테이블 앱에서 강남 '한우명가' 식당을 찾아 12월 28일(월) 오후 7시 6명으로 예약 신청해 줘"), CoachBook.goal(b1));
         boolean ruleOk = true;
         for (String x : CoachBook.rules(b1)) ruleOk &= x.length() <= 200;
         check("규칙 한 줄 200자 안", ruleOk, "");
@@ -1015,7 +1015,7 @@ public class CoachTests {
         bkc.cancel = true;
         bkc.appLabel = "네이버 지도";
         check("취소: '예약 취소'·'취소하기'·확인 창", CoachBook.finalPress(bkc, "예약 취소", "") && CoachBook.finalPress(bkc, "취소하기", "") && CoachBook.finalPress(bkc, "확인", "정말 취소하시겠습니까?") && !CoachBook.finalPress(bkc, "예약 내역", "") && !CoachBook.finalPress(bkc, "확인", "공지"), "");
-        check("화면 확인 줄", CoachBook.seen(b1, form).equals("날짜 ✅ · 시간 ✅ · 인원 ✅") && CoachBook.seen(b1, "12월 28일 오후 7:30 4명").equals("날짜 ✅ · 시간 ❓ · 인원 ❓") && CoachBook.seen(b1, "1월 28일 19:00 16명").equals("날짜 ❓ · 시간 ✅ · 인원 ❓"), CoachBook.seen(b1, "12월 28일 오후 7:30 4명") + " / " + CoachBook.seen(b1, "1월 28일 19:00 16명"));
+        check("화면 확인 줄", CoachBook.seen(b1, form).equals("날짜 ✅ · 시간 ✅ · 인원 ✅ · 가게 ❓") && CoachBook.seen(b1, "12월 28일 오후 7:30 4명").equals("날짜 ✅ · 시간 ❓ · 인원 ❓ · 가게 ❓") && CoachBook.seen(b1, "한우명가 강남점 | 6명").endsWith("인원 ✅ · 가게 ✅") && CoachBook.seen(b1, "1월 28일 19:00 16명").equals("날짜 ❓ · 시간 ✅ · 인원 ❓ · 가게 ❓"), CoachBook.seen(b1, "12월 28일 오후 7:30 4명") + " / " + CoachBook.seen(b1, "1월 28일 19:00 16명"));
         check("취소 확인 글에 수수료", CoachBook.confirmText(bkc, "예약 취소", "가게 | 방문 1일 전 취소 수수료 50% | 확인").contains("취소 수수료 50%"), CoachBook.confirmText(bkc, "예약 취소", "가게 | 방문 1일 전 취소 수수료 50% | 확인"));
         check("완료 화면", CoachBook.doneScreen(b1, "예약이 완료되었습니다") && CoachBook.doneScreen(b1, "예약 신청 완료") && CoachBook.doneScreen(b1, "예약 확정 | 12.28") && !CoachBook.doneScreen(b1, "예약 확정 시 알림을 보내 드려요") && !CoachBook.doneScreen(b1, "예약 완료 후 변경 불가") && !CoachBook.doneScreen(b1, store), "");
         bkc.before = "취소 완료 | 11.02 다른 가게 | 예약 취소";
@@ -1038,6 +1038,73 @@ public class CoachTests {
         bkl.add(bk2);
         check("여러 개인데 말 안 하면 모름 → 묻는다", CoachPc.match("예약 취소해 줘", bkl) == null && CoachPc.match("고기백화점 예약 취소", bkl) == bk2, "");
         check("기록 저장·읽기", CoachPc.fromJson(CoachPc.toJson(bkl).toString()).size() == 2 && CoachPc.listText(bkl).contains("고기백화점") && CoachPc.fromJson("깨짐").isEmpty(), "");
+
+
+        System.out.println("1.26 말한 가게 이름을 잃지 않기 (찰스님 '문정동 송도갈비 … 추천해 달라고도 안 했는데')");
+        String[][] nameCases = { // 말(이어서 한 말은 / 로), 가게, 지역, 음식
+                {"문정동 송도갈비 내일 6명 예약해달라", "송도갈비", "문정동", "갈비"}, {"송도갈비 문정동 내일 7시 6명 예약해 줘", "송도갈비", "문정동", "갈비"},
+                {"송도갈비 문정점 내일 7시 6명 예약", "송도갈비 문정점", "", "갈비"}, {"내일 7시 문정동에 있는 송도갈비 6명 예약해줘", "송도갈비", "문정동", "갈비"},
+                {"내일 7시 6명 문정동 송도갈비로 예약해줘", "송도갈비", "문정동", "갈비"}, {"문정동 송도 갈비 내일 7시 6명 예약해줘", "송도 갈비", "문정동", "갈비"},
+                {"문정동송도갈비 내일 7시 6명 예약", "송도갈비", "문정동", "갈비"}, {"송도갈비에서 내일 7시 6명 예약해줘", "송도갈비", "", "갈비"},
+                {"내일 7시 6명 송도갈비 찾아서 예약해줘", "송도갈비", "", "갈비"}, {"추천 말고 문정동 송도갈비 내일 7시 6명 예약해줘", "송도갈비", "문정동", "갈비"},
+                {"성수 소문난감자탕 토요일 6시 3명 예약", "소문난감자탕", "성수", "감자탕"}, {"강남역 스시효 내일 12시 2명 예약해줘", "스시효", "강남역", "스시"},
+                {"명동교자 내일 12시 2명 예약해줘", "명동교자", "", ""}, {"을지로 골목식당 내일 7시 2명 예약해줘", "골목식당", "을지로", ""},
+                {"홍대 할머니집 내일 7시 2명 예약해줘", "할머니집", "홍대", ""}, {"시골마을 내일 7시 4명 예약해줘", "시골마을", "", ""},
+                {"달밤포차 내일 밤 9시 2명 예약해줘", "달밤포차", "", ""}, {"한우명가 강남점 내일 7시 4명 룸으로 예약해줘", "한우명가 강남점", "", "한우"},
+                // 이름을 말하지 않은 것은 가게로 지어내지 않는다
+                {"문정동 갈비 내일 7시 6명 예약해줘", "", "문정동", "갈비"}, {"강남 고기집 내일 7시 4명 예약해줘", "", "강남", "고기집"}, {"문정동 감자탕 내일 7시 6명 예약해줘", "", "문정동", "감자탕"},
+                {"내일 7시 문정동에서 갈비 먹게 6명 예약해줘", "", "문정동", "갈비"}, {"친구들이랑 내일 7시 홍대에서 4명 먹게 예약해줘", "", "홍대", ""},
+                {"문정동 맛있는 갈비집 추천해서 내일 7시 6명 예약해줘", "", "문정동", "갈비집"}, {"다산 식당 추천해서 내일 7시 6명 예약해줘", "", "다산", ""},
+                // 이어서 한 말
+                {"문정동 송도갈비 내일 6명 예약해달라 / 7시", "송도갈비", "문정동", "갈비"}, {"문정동에서 내일 7시 6명 식당 예약해줘 / 추천 말고 송도갈비로 해 줘", "송도갈비", "문정동", "갈비"},
+                {"문정동 송도갈비 내일 7시 6명 예약해줘 / 8시로 해 줘", "송도갈비", "문정동", "갈비"}, {"문정동 송도갈비 내일 7시 6명 예약해줘 / 파스타로 바꿔 줘", "", "문정동", "파스타"},
+                {"강남 고기집 내일 7시 4명 예약해줘 / 몽탄으로 바꿔 줘", "몽탄", "강남", "고기집"}, {"강남 고기집 내일 7시 4명 예약해줘 / 좀 더 조용한 데로 해 줘", "", "강남", "고기집"},
+                {"내일 7시 6명 식당 예약해줘 / 문정동 송도갈비", "송도갈비", "문정동", "갈비"}, {"내일 7시 6명 식당 예약해줘 / 문정동", "", "문정동", ""},
+        };
+        for (String[] c1 : nameCases) {
+            CoachBook.Req rq = null;
+            for (String part : c1[0].split(" / ")) rq = CoachBook.parse(part, rq, td);
+            check("'" + c1[0] + "' → 가게[" + c1[1] + "] 지역[" + c1[2] + "]", rq.place.equals(c1[1]) && rq.area.equals(c1[2]) && rq.food.equals(c1[3]) && rq.date.equals(c1[0].contains("토요일") ? "2026-12-26" : "2026-12-23"),
+                    "[" + rq.place + "] [" + rq.area + "] [" + rq.food + "] " + rq.date);
+        }
+        CoachBook.Req sg = CoachBook.parse("문정동 송도갈비 내일 6명 예약해달라", null, td);
+        check("시간만 물음 + 들은 가게를 읽어 줌", CoachBook.missing(sg).equals("시간") && sg.spot().equals("문정동 「송도갈비」") && !sg.reco, CoachBook.missing(sg) + " " + sg.spot());
+        CoachBook.parse("7시", sg, td);
+        sg.now = sg.place;
+        sg.appLabel = "네이버 지도";
+        check("앱에 시킬 말에 지역·가게 이름", CoachBook.goal(sg).equals("네이버 지도 앱에서 문정동 '송도갈비' 식당을 찾아 12월 23일(수) 오후 7시 6명으로 예약 신청해 줘"), CoachBook.goal(sg));
+        boolean only = false, len = true;
+        for (String x : CoachBook.rules(sg)) {
+            only |= x.contains("'송도갈비'만") && x.contains("바꾸지 말고");
+            len &= x.length() <= 200;
+        }
+        check("다른 가게로 바꾸지 말라는 규칙", only && len, CoachBook.rules(sg).toString());
+        CoachBook.Req vg = CoachBook.parse("송도 갈비 내일 7시 6명 예약해줘", null, td);
+        check("이름인지 애매하면 추천 없이 말한 대로 앱에서 찾음", !vg.reco && vg.place.isEmpty() && CoachBook.query(vg).equals("송도 갈비") && CoachBook.rules(vg).toString().contains("그 가게만 고르기(추천 아님)"), CoachBook.query(vg));
+        check("이름을 안 말했으면 확인 카드가 가게를 보라고 함", CoachBook.confirmText(vg, "예약 신청", "가나다갈비 | 6명").contains("이름을 꼭 확인") && CoachBook.confirmText(vg, "예약 신청", "가나다갈비 | 6명").contains("가나다갈비") && !CoachBook.confirmText(sg, "예약 신청", "송도갈비").contains("이름을 꼭 확인"), "");
+        CoachBook.Req recoReq = CoachBook.parse("강남에서 식당 추천해서 내일 6명 예약 가능한 데 잡아 줘", null, td);
+        CoachBook.parse("7시", recoReq, td);
+        check("추천해 달라고 했으면 그대로 추천", recoReq.reco && recoReq.place.isEmpty() && !cue.matcher(CoachBook.askPlaces(recoReq)).find(), CoachBook.askPlaces(recoReq));
+        check("전화번호", CoachBook.phone("전화 예약만, 02-123-4567").equals("02-123-4567") && CoachBook.phone("0507-1234-5678").equals("0507-1234-5678") && CoachBook.phone("7시 마감, 12.23 19:00").isEmpty(), "");
+
+
+        System.out.println("1.26 모든 시키기: 말 그대로 넘기기·한 번 실패에 포기하지 않기 (찰스님 '찰떡같이 알아듣고')");
+        java.util.List<String> sl = CoachPolicy.saidLines("문정동 송도갈비 내일 6명 예약해달라", "", "");
+        check("하신 말이 그대로 감", sl.size() == 1 && sl.get(0).contains("“문정동 송도갈비 내일 6명 예약해달라”") && sl.get(0).contains("이 말이 맞다"), sl.toString());
+        sl = CoachPolicy.saidLines("두 번째 거", "미용실 예약해 줘", "❓ 어느 지점으로 할까요?");
+        check("되물은 뒤의 답이면 앞 부탁도 같이", sl.size() == 2 && sl.get(1).contains("미용실 예약해 줘") && sl.get(1).contains("어느 지점으로 할까요?"), sl.toString());
+        check("앞이 되묻기가 아니면 안 붙임 / 팁이면 없음", CoachPolicy.saidLines("쿠팡 열어 줘", "앞", "✅ 끝").size() == 1 && CoachPolicy.saidLines("", "앞", "❓ 뭐").isEmpty(), "");
+        String lg = new String(new char[400]).replace('\0', '가');
+        boolean s200 = true;
+        for (String x : CoachPolicy.saidLines(lg, lg, "❓ " + lg)) s200 &= x.length() <= 200;
+        check("한 줄 200자 안", s200, "");
+        check("못 찾은 것은 까닭을 알려 주고 다시", CoachPolicy.recover("'배민' 앱을 찾지 못했어요.") != null && CoachPolicy.recover("누를 버튼('검색')을 찾지 못했어요.") != null && CoachPolicy.recover("누를 버튼을 찾지 못했어요.") != null
+                && CoachPolicy.recover("글을 넣을 칸을 찾지 못했어요.") != null && CoachPolicy.recover("버튼을 누르지 못했어요.") != null, "");
+        check("막은 것·취소·멈춤·되묻기·결제는 다시 하지 않음", CoachPolicy.recover("🔒 보호하는 앱이라 멈췄어요.") == null && CoachPolicy.recover("취소했어요 — 누르지 않았어요.") == null && CoachPolicy.recover("■ 멈췄어요.") == null
+                && CoachPolicy.recover("❓ 어느 지점?") == null && CoachPolicy.recover(CoachBook.PAY_END) == null && CoachPolicy.recover("✅ 했어요") == null && CoachPolicy.recover("🔒 비밀번호 칸은 직접 입력해 주세요 (코치는 넣지 않아요).") == null && CoachPolicy.recover("🔒 '은행'은(는) 시킬 수 없는 앱이에요.") == null, "");
+        check("어떤 예약이든 확정·취소는 확인", CoachBook.bookingPress("예약 신청하기", "") && CoachBook.bookingPress("예약하기", "예약자 정보 | 약관 동의") && CoachBook.bookingPress("예약 취소", "") && CoachBook.bookingPress("동의하고 신청하기", "진료 예약 | 약관"), "");
+        check("예약과 상관없는 단추는 전처럼", !CoachBook.bookingPress("확인", "약관 동의") && !CoachBook.bookingPress("신청하기", "이벤트") && !CoachBook.bookingPress("예약", "가게 | 메뉴 | 전화") && !CoachBook.bookingPress("검색", "예약") && !CoachBook.bookingPress("다음", "예약자 정보"), "");
+        check("찾아봐·검색은 폰에서 직접, 알아봐·추천은 PC 가 답", CoachPc.pcTask("문정동 주차장 찾아봐 줘") == null && CoachPc.pcTask("근처 약국 검색해 줘") == null && "ask".equals(CoachPc.pcTask("주말에 갈 만한 곳 추천해 줘")), "");
 
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");

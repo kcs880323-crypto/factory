@@ -24,7 +24,7 @@ final class CoachPolicy {
 
     static final int MAX_NODES = 60;       // 한 화면에서 보내는 노드 수
     static final int TEXT_MAX = 80;        // 노드 글자 길이
-    static final int MAX_STEPS = 10;       // 시키기 한 번에 서버에 묻는 횟수
+    static final int MAX_STEPS = 20;       // 시키기 한 번에 서버에 묻는 횟수 (1.26: 10 → 20, 제자리면 전처럼 먼저 멈춤)
     static final int MAX_ACTIONS = 5;      // 한 번의 답에서 실행하는 동작 수
     static final int GOAL_MAX = 300;
     static final int TYPE_MAX = 500;
@@ -354,8 +354,10 @@ final class CoachPolicy {
     /** 말·채팅 명령 (/api/mobile_coach/command 의 command, 또는 사이트가 urlappMobileControl 로 넘긴 것). */
     static final class Command {
         String kind = "", pkg = "", appName = "", goal = "", say = "", confirmSummary = "", recipient = "", message = "";
+        String said = "";  // 1.26: 찰스님이 한 말 그대로 — 요약한 목표와 같이 계획에 보낸다 (팁·배운 방법이면 빈 글)
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
+        boolean askedBefore; // 1.26: 바로 앞에 코치가 되물었는지 (3분 안)
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
@@ -1985,6 +1987,34 @@ final class CoachPolicy {
     }
 
     /** 1.21 같은 화면에서 같은 동작을 되풀이할 때 서버에 덧붙이는 말 (찰스님 기록: '네이버 메일 홈페이지'를 6번 눌러도 그대로). */
+    /**
+     * 1.26 (찰스님 "내가 말하는 걸 찰떡같이 알아듣고 할 수 있게"): 계획을 짜는 PC 에 찰스님 말을 요약 없이 같이 보낸다.
+     * 전에는 읽은 결과(goal)만 가서, 한 번 잘못 읽으면 뒤에서 고칠 길이 없었다. lastSaid·lastEnd = 바로 앞 부탁과 그 끝 글.
+     */
+    static List<String> saidLines(String said, String lastSaid, String lastEnd) {
+        List<String> l = new ArrayList<>();
+        String t = said == null ? "" : said.replaceAll("\\s+", " ").trim();
+        if (t.isEmpty()) return l;
+        l.add("찰스님이 한 말 그대로: “" + cut(t, 130) + "” — 목표 글과 다르면 이 말이 맞다. 말한 이름은 바꾸지 말기.");
+        if (lastEnd != null && lastEnd.startsWith("❓") && lastSaid != null && !lastSaid.isEmpty())
+            l.add("바로 앞 부탁 “" + cut(lastSaid, 60) + "”에 코치가 “" + cut(lastEnd.replaceAll("^[❓\\s]+", "").replaceAll("\\s+", " "), 60) + "”라고 물었다. 지금 말이 그 답이면 앞 부탁을 끝까지 하기.");
+        return l;
+    }
+
+    /** 1.26 한 번 못 했다고 끝내지 않고, 까닭을 알려 주고 다른 길을 부탁할 실패인지 → 알려 줄 글. 막은 것·취소·멈춤은 null. */
+    static String recover(String end) {
+        String e = end == null ? "" : end;
+        if (e.endsWith("앱을 찾지 못했어요.") || e.endsWith("앱을 열 수 없어요.")) return e + " 이 폰에 없는 앱이니 같은 일을 할 수 있는 다른 앱이나 인터넷 앱으로";
+        if (e.startsWith("누를 버튼") && e.endsWith("찾지 못했어요.")) return e + " 지금 화면에 보이는 것으로, 없으면 스크롤하거나 뒤로 가서 다른 길로";
+        if (e.equals("글을 넣을 칸을 찾지 못했어요.") || e.equals("글을 넣지 못했어요.")) return e + " 검색·입력 칸을 먼저 누르고 다음 화면에서 입력하기";
+        if (e.equals("버튼을 누르지 못했어요.")) return e + " 다른 버튼이나 다른 길로";
+        return null;
+    }
+
+    static String recoverGoal(String goal, String why) {
+        return cut(goal, GOAL_MAX) + " — (코치: " + cut(why, 150) + ")";
+    }
+
     static String repeatHint(String goal, String acts, int times) {
         return goal + " — (코치: 같은 화면에서 '" + cut(acts, 60) + "'을 " + times
                 + "번 했는데 화면이 바뀌지 않았어요. 같은 동작은 다시 하지 말고 다른 방법으로: 앱 바로 열기(open_app), 다른 버튼, 뒤로, 아니면 done/ask_user)";

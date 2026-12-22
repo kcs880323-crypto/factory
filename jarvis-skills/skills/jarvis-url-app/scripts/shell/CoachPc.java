@@ -55,7 +55,7 @@ final class CoachPc {
     private static final Pattern ASK_PC = Pattern.compile("^(자비스|피씨|PC|피시|컴퓨터|비서)\\s?(자비스)?\\s?(한테|에게|보고|에서|에|로|으로)\\s?(.+)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern INFO = Pattern.compile("(날씨|기온|미세\\s?먼지|비\\s?(와|올까|오나)|환율|주가|증시|뉴스|최저가|가격\\s?비교|시세)|"
             + "((내|오늘|내일|모레|이번\\s?주|다음\\s?주)\\s?(의\\s?)?일정)|(브리핑)|"
-            + "((추천|비교|조사|검색)\\s?(좀\\s?)?(해|부탁))|(알아\\s?봐|알아봐|찾아서\\s?알려|찾아봐|정리해서\\s?알려)");
+            + "((추천|비교|조사)\\s?(좀\\s?)?(해|부탁))|(알아\\s?봐|알아봐|찾아서\\s?알려|정리해서\\s?알려)");
     private static final Pattern APP_WORD = Pattern.compile("(쿠팡|유튜브|네이버|구글|지도|인스타|당근|갤러리|플레이\\s?스토어|크롬|멜론|배민|배달의)\\S*\\s?(에서|열|켜|들어가)");
 
     /**
