@@ -346,6 +346,7 @@ final class CoachPolicy {
             t.title = cut(x.optString("title", ""), 40);
             t.tip = cut(x.optString("tip", ""), 300);
             t.action = cut(x.optString("action", ""), 80);
+            if (promptTip(t.action)) t.action = "";
         }
         if ("tip".equals(t.state) && t.tip.isEmpty()) t.state = "no_tip";
         return t;
@@ -358,8 +359,11 @@ final class CoachPolicy {
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
         boolean askedBefore; // 1.26: 바로 앞에 코치가 되물었는지 (3분 안)
+        boolean fileHere, fileApk; // 1.30 '지금 보이는 화면'의 파일만 · 'APK'라고 말함(문서의 버전은 안 봄)
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         VerAsk fileVer;       // 1.27 '1.24 지워 줘'·'1.26만 남기고 지워 줘'
+        final CoachThink.Mem think = new CoachThink.Mem(); // 1.30 막혔을 때 해 본 것들
+        String fileStuck = ""; // 1.30 고르기까지 하고 '삭제' 단추를 못 찾았을 때 할 말
         String fileLong = ""; // 1.27 계획대로 하다가 마지막으로 길게 누른 파일 (메뉴의 '삭제'가 지울 파일)
         final List<String> notes = new ArrayList<>(); // 1.27 방금 끝낸 일 — 계획에 알려 같은 일을 또 하지 않게
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
@@ -1459,7 +1463,7 @@ final class CoachPolicy {
     static boolean[] fileCleanup(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").trim();
-        if (!DELETE_WORD.matcher(s).find() || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
+        if (!DELETE_WORD.matcher(s).find() && !asksDup(s) || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
         if (!APK_WORD.matcher(s).find() && !FILE_WORD.matcher(s).find() && !CLEAN_FILE_WORD.matcher(s).find()) return null;
         return cleanupKinds(s);
     }
@@ -1468,8 +1472,27 @@ final class CoachPolicy {
     static boolean[] fileCleanupHere(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").trim();
-        if (!DELETE_WORD.matcher(s).find() || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
+        if (!DELETE_WORD.matcher(s).find() && !asksDup(s) || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
         return cleanupKinds(s);
+    }
+
+    private static final Pattern FIND_WORD = Pattern.compile("찾아|찾을|골라|있어|있나|있는지|확인|알려|보여", Pattern.CASE_INSENSITIVE);
+
+    /** 1.30 '중복된 파일 찾아 줘'·'구버전 파일 있어?' — 지우라는 말이 없어도 찾아서 지울지 묻는다 (사진 말은 빼고). */
+    private static boolean asksDup(String s) {
+        return FIND_WORD.matcher(s).find() && (DUPFILE_WORD.matcher(s).find() || OLD_WORD.matcher(s).find() && s.contains("파일")) && !PHOTO_WORD.matcher(s).find();
+    }
+
+    private static final Pattern HERE_WORD = Pattern.compile("(현재|지금|이|여기) ?(화면|페이지)|화면에 ?(보이는|있는|뜬|뜨는|나온|중복)|보이는 ?(화면|것|거|파일|중복|목록|데|곳)|떠 ?있는 ?(화면|파일|것|거)|보고 ?있는 ?(화면|파일|것|거)");
+    private static final Pattern WHOLE_WORD = Pattern.compile("(폴더|목록|파일) ?전체|전체 ?(폴더|목록|파일|다|훑)|전부 ?훑|끝까지|아래까지|스크롤");
+
+    /** 1.30 (찰스님 '현재 보이는 화면에 중복된 파일 삭제' → 542개를 다 훑음) 지금 보이는 것만 보라는 말인지. */
+    static boolean hereOnly(String text) {
+        return text != null && HERE_WORD.matcher(text).find() && !WHOLE_WORD.matcher(text).find();
+    }
+
+    static boolean apkOnly(String text) {
+        return text != null && APK_WORD.matcher(text).find();
     }
 
     /** 1.27 '최신 버전만 남기고'·'최신 거 빼고 다' = 옛 버전 지우기. */
@@ -1650,6 +1673,11 @@ final class CoachPolicy {
         return b.toString();
     }
 
+    /** 1.30 앱 위에 잠깐 뜨는 도구(화면 캡처 막대·엣지 패널) — 찰스님이 화면을 캡처하면 코치가 그 막대를 앱 화면으로 알고 '검색'을 찾았다. */
+    static boolean floatTool(String pkg) {
+        return pkg != null && (pkg.equals("com.samsung.android.app.smartcapture") || pkg.equals("com.samsung.android.app.cocktailbarservice") || pkg.equals("com.samsung.android.app.taskedge"));
+    }
+
     /** 파일 앱인지 (삼성 내 파일·구글 Files·이름에 file manager). */
     static boolean fileApp(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
@@ -1684,6 +1712,93 @@ final class CoachPolicy {
         }
     }
 
+    private static final Pattern APK_NUM = Pattern.compile("^(.+?)[-_ ]v?(\\d{1,4})(?:\\s*\\((\\d{1,3})\\))?\\.apk$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DOC_VER = Pattern.compile("^(.*?)(?:[-_ .\\[(]+|(?<=[가-힣]))(?:v|ver|version|버전|버젼)[-_ .]{0,2}(\\d{1,4}(?:\\.\\d{1,4}){0,3})[\\])]?(?:\\s*\\((\\d{1,3})\\))?\\.([A-Za-z0-9]{1,6})$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PACK_VER = Pattern.compile("^(.+?)[-_ ](\\d{1,3}(?:\\.\\d{1,3}){1,3})(?:\\s*\\((\\d{1,3})\\))?\\.(zip|exe|msi|apks|xapk|apkm|aab|jar|7z|rar|dmg)$", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 1.30 (찰스님 "같은데 버전 숫자만 다르면 그런 것도 찾아서 삭제하냐고 물어봐야지") 버전만 다른 같은 파일인지 볼 {묶음, 버전, 복사본 번호, 보일 이름}, 아니면 null.
+     * APK·설치 파일은 숫자만 붙어도, 문서 등은 v·ver·버전이라고 적힌 것만 ('회의록 12.22.pdf'는 날짜일 수 있다).
+     */
+    static String[] verOf(String name) {
+        String n = normName(name);
+        Matcher m = APK_VER.matcher(n);
+        String ext = "apk";
+        if (!m.matches()) m = APK_NUM.matcher(n);
+        if (!m.matches()) {
+            m = DOC_VER.matcher(n);
+            if (!m.matches()) m = PACK_VER.matcher(n);
+            if (!m.matches()) return null;
+            ext = lower(m.group(4));
+        }
+        String base = m.group(1).replaceAll("[-_ .\\[(]+$", "");
+        return base.isEmpty() ? null : new String[]{lower(base) + "." + ext, m.group(2), m.group(3) == null ? "0" : m.group(3), base};
+    }
+
+    static List<List<String>> cleanupTargets(List<FileRow> rows, boolean apkOld, boolean copies, boolean noPhotos, boolean apkOnly) {
+        if (!apkOnly || rows == null) return cleanupTargets(rows, apkOld, copies, noPhotos);
+        List<List<String>> all = cleanupTargets(rows, apkOld, copies, noPhotos), copy = cleanupTargets(rows, false, copies, noPhotos), out = new ArrayList<>();
+        for (int k = 0; k < 2; k++) { // 'APK'라고 했으면 버전은 APK 만 (복사본은 그대로)
+            List<String> l = new ArrayList<>();
+            for (String x : all.get(k)) if (lower(x).endsWith(".apk") || copy.get(k).contains(x)) l.add(x);
+            out.add(l);
+        }
+        return out;
+    }
+
+    /** 지울지 묻는 카드 글: 버전만 다른 것은 묶어서 '1.27 · 1.26 → 1.29 남김', 복사본은 이름대로. */
+    static String cleanupAsk(List<String> del, List<String> keep, boolean here, boolean said) {
+        if (said) return (here ? "지금 보이는 화면에서 " : "") + "말씀하신 " + cleanupConfirm(del, keep).substring(3); // '1.24 지워 줘' — 이름 그대로
+        java.util.Map<String, List<String>> ver = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> best = new java.util.HashMap<>(), base = new java.util.HashMap<>();
+        for (String k : keep) {
+            String[] v = verOf(k);
+            if (v != null && (!best.containsKey(v[0]) || cmpVer(v[1], best.get(v[0])) > 0)) best.put(v[0], v[1]);
+        }
+        List<String> copy = new ArrayList<>();
+        for (String d : del) {
+            String[] v = verOf(d);
+            if (v != null && best.containsKey(v[0]) && cmpVer(v[1], best.get(v[0])) < 0) {
+                base.putIfAbsent(v[0], v[3]);
+                ver.computeIfAbsent(v[0], x -> new ArrayList<>()).add(v[1] + ("0".equals(v[2]) ? "" : "(" + v[2] + ")"));
+            } else copy.add(d);
+        }
+        StringBuilder b = new StringBuilder(here ? "지금 보이는 화면에서 " : "이 폴더에서 ").append(del.size()).append("개를 찾았어요. 지울까요?\n");
+        if (!ver.isEmpty()) {
+            b.append("\n📦 버전만 다른 같은 파일 (최신만 남겨요)\n");
+            for (java.util.Map.Entry<String, List<String>> e : ver.entrySet())
+                b.append("· ").append(base.get(e.getKey())).append(e.getKey().substring(e.getKey().lastIndexOf('.'))).append("  ").append(String.join(", ", e.getValue()))
+                        .append("  → ").append(best.get(e.getKey())).append(" 남김\n");
+        }
+        if (!copy.isEmpty()) {
+            b.append("\n📄 똑같은 복사본 (원본은 남겨요)\n");
+            for (String c : copy) b.append("· ").append(c).append('\n');
+        }
+        return b.append("\n휴지통에서 30일 안에 되살릴 수 있어요.").toString();
+    }
+
+    private static final Pattern SAID_NO = Pattern.compile("못 ?했|못했|찾지 ?못|못 ?찾|할 ?수 ?없|수행할 ?수|직접 ?(눌러|해|열|골라|선택)|없어서 ?멈|어려워요|어렵습니다");
+
+    /** 1.30 PC 가 '끝(done)'이라면서 못 했다고 말한 것 — '✅ 끝났어요'로 보이면 안 된다. */
+    static boolean saidNo(String say) {
+        return say != null && SAID_NO.matcher(say).find();
+    }
+
+    private static final Pattern HALF = Pattern.compile("(?:가지고|갖고|[아어여해]서|들어가서|하고|[한은른린든본간난운튼] ?다음에?|그리고|그 ?다음에?|그래서|근데)$");
+
+    /** 1.30 말이 이어지는 말로 끝남 (기록: '갤러리 열어 가지고'에서 끊겨 그대로 시켜짐). */
+    static boolean unfinished(String text) {
+        String s = text == null ? "" : text.replaceAll("\\s+", " ").replaceAll("[ .,…]+$", "").trim();
+        return s.length() >= 4 && s.length() <= 60 && HALF.matcher(s).find();
+    }
+
+    private static final Pattern PROMPT_TIP = Pattern.compile("(말|말씀|입력|이야기|얘기)(하|해|하시)?\\S* ?(보세요|주세요|주시면|거나)|무엇을 ?도와");
+
+    /** 1.30 '원하는 동작을 말하거나 입력해 보세요'는 찰스님께 하는 안내지 코치가 할 일이 아니다 (기록: ▶ 를 누르니 그대로 시켜짐). */
+    static boolean promptTip(String action) {
+        return action != null && PROMPT_TIP.matcher(action).find();
+    }
+
     /** 지울 것·남길 것 [지울 이름들, 남길 이름들]: 같은 이름의 APK 는 가장 높은 버전(복사본 아닌 것)만 남김, '(1)' 복사본은 원본(크기가 다르면 아님)을 남김. */
     static List<List<String>> cleanupTargets(List<FileRow> rows, boolean apkOld, boolean copies) {
         java.util.Map<String, FileRow> byName = new java.util.LinkedHashMap<>();
@@ -1692,13 +1807,12 @@ final class CoachPolicy {
         if (apkOld) {
             java.util.Map<String, List<Ver>> groups = new java.util.LinkedHashMap<>();
             for (String n : byName.keySet()) {
-                Matcher m = APK_VER.matcher(n);
-                if (!m.matches()) continue;
-                String key = lower(m.group(1)).replaceAll("[-_ ]+$", "");
-                if (key.isEmpty()) continue;
-                groups.computeIfAbsent(key, k -> new ArrayList<>()).add(new Ver(n, m.group(2), m.group(3) == null ? 0 : (int) parseLong(m.group(3))));
+                String[] v = verOf(n);
+                if (v != null) groups.computeIfAbsent(v[0], k -> new ArrayList<>()).add(new Ver(n, v[1], (int) parseLong(v[2])));
             }
-            for (List<Ver> g : groups.values()) {
+            for (java.util.Map.Entry<String, List<Ver>> ge : groups.entrySet()) {
+                List<Ver> g = ge.getValue();
+                boolean apk = ge.getKey().endsWith(".apk");
                 if (g.size() < 2) continue;
                 Ver best = g.get(0);
                 for (Ver v : g) {
@@ -1708,8 +1822,8 @@ final class CoachPolicy {
                 keep.add(best.name);
                 for (Ver v : g) {
                     if (v == best) continue;
-                    if (cmpVer(v.ver, best.ver) < 0 || copies) del.add(v.name);
-                    else keep.add(v.name);
+                    if (cmpVer(v.ver, best.ver) < 0 || copies && apk) del.add(v.name);
+                    else if (apk) keep.add(v.name); // 문서의 '(1)'은 아래에서 크기까지 보고
                 }
             }
         }

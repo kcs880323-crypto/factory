@@ -33,6 +33,7 @@ final class CoachBook {
         String date = "", time = "", area = "", food = "", place = "", app = ""; // date yyyy-MM-dd, time HH:mm, app naver|catch
         int people;
         final List<String> places = new ArrayList<>();
+        String query = "";  // 1.30 지금 앱에서 찾는 말
         String now = "", appLabel = ""; // 지금 해 보는 가게·앱
         String cancelWhat = "";
         String said = "";   // 찰스님이 한 말 그대로 (PC 가 가게 이름이 있는지 한 번 더 본다)
@@ -800,7 +801,8 @@ final class CoachBook {
         if (!done && pressed < 2 && e.startsWith("❓") && Pattern.compile("지점\\s?선택").matcher(e).find()) return BRANCH; // 1.27
         if (!done && (e.startsWith("💳") || Pattern.compile("결제\\s?필요|예약금").matcher(e).find())) return PAYMENT;
         if (done && (pressed > 0 || e.startsWith("✅"))) return OK;
-        if (pressed == 2 || e.startsWith("✅") || pressed == 1 && !e.contains("예약불가") && !e.contains("예약 불가")) return UNSURE;
+        boolean gaveUp = pressed == 0 && (CoachPolicy.saidNo(e) || CoachThink.canned(e)); // 1.30 '못 찾았어요'를 끝난 것으로 알고 다음 앱도 안 열어 봤다 (아무 단추도 안 눌렀으니 예약됐을 리 없다)
+        if (pressed == 2 || e.startsWith("✅") && !gaveUp || pressed == 1 && !e.contains("예약불가") && !e.contains("예약 불가")) return UNSURE;
         if (e.startsWith("■")) return STOP;
         if (e.startsWith("🔑") || e.contains("코치 서버에 닿지")) return OFFLINE;
         if (Pattern.compile("로그인|본인\\s?인증").matcher(e).find()) return LOGIN;

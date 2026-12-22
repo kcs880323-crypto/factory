@@ -75,6 +75,353 @@ public class CoachTests {
         return cs(l.toArray(new String[0]));
     }
 
+    /** 1.30 가짜 '내 파일' 앱: 긴 목록, 한 번에 page 줄, 고르기를 시작하면 한동안 안 넘어감·고르는 화면이 풀림·메뉴가 덮음·줄이 가려짐을 흉내 낸다. */
+    static final class FakeFiles implements CoachPick.Hands {
+        final java.util.List<String> all;
+        final java.util.Set<String> on = new java.util.LinkedHashSet<>(), hide = new java.util.HashSet<>(), dead = new java.util.HashSet<>();
+        final java.util.List<String> logs = new java.util.ArrayList<>();
+        int top, page = 8, opened, moves, refuse, refuseAfterStart, loseAt = -1, blank, stopAt = -1, startGives = 2;
+        boolean sel, upDead;
+
+        FakeFiles(java.util.List<String> all) {
+            this.all = all;
+            top = Math.max(0, all.size() - page);
+        }
+
+        public java.util.List<String> visible() {
+            if (blank > 0) return new java.util.ArrayList<>();
+            java.util.List<String> v = new java.util.ArrayList<>();
+            for (int i = top; i < Math.min(all.size(), top + page); i++) if (!hide.contains(all.get(i))) v.add(all.get(i));
+            return v;
+        }
+
+        public boolean scroll(boolean down, boolean far) {
+            moves++;
+            if (moves == loseAt) {
+                sel = false;
+                on.clear();
+            }
+            if (refuse > 0) {
+                refuse--;
+                return false;
+            }
+            if (!down && upDead) return false;
+            int t = Math.max(0, Math.min(all.size() - page, top + (down ? 7 : -7)));
+            boolean mv = t != top;
+            top = t;
+            return mv;
+        }
+
+        public void nudge(boolean down) {
+            hide.clear();
+            top = Math.max(0, Math.min(all.size() - page, top + (down ? 2 : -2)));
+        }
+
+        public int start(String n) {
+            if (startGives <= 0) return startGives;
+            sel = true;
+            if (startGives == 2) on.add(n);
+            refuse = refuseAfterStart;
+            return startGives;
+        }
+
+        public boolean selecting() {
+            return sel;
+        }
+
+        public Boolean checked(String n) {
+            return sel ? on.contains(n) : null;
+        }
+
+        public boolean tap(String n) {
+            if (!sel) opened++; // 고르는 화면이 아니면 파일이 열려 버린다
+            if (dead.contains(n)) return false;
+            if (!on.remove(n)) on.add(n);
+            return on.contains(n);
+        }
+
+        public void calm() {
+            if (blank > 0) blank--;
+        }
+
+        public boolean stopped() {
+            return stopAt >= 0 && moves >= stopAt;
+        }
+
+        public void log(String s) {
+            logs.add(s);
+        }
+
+        public void progress(int p, int t) {
+        }
+    }
+
+    private static void v130() {
+        System.out.println("1.30 파일 삭제 (찰스님 기록 23:13 — 542개를 훑고 14개 중 1개만 고르고 끝)");
+        java.util.List<String> all = new java.util.ArrayList<>();
+        for (int i = 0; i < 542; i++) all.add("사진기록_" + i + ".jpg");
+        java.util.List<String> del = new java.util.ArrayList<>();
+        String[] olds = {"jarvis-coach-1.27.apk", "jarvis-coach-1.26.apk", "jarvis-coach-1.25.apk", "jarvis-coach-1.24.apk", "jarvis-coach-1.23.apk", "jarvis-coach-1.21.apk", "jarvis-coach-1.20.apk",
+                "aj-ga-hub-1.13.apk", "릴스_선반 (1).mp4", "jarvis-worker (2).apk", "jarvis-worker (1).apk", "kakeibo-test2 (1).apk", "우리집가계부 (1).apk"};
+        for (int i = 0; i < olds.length; i++) {
+            all.set(3 + i * 9, olds[i]);
+            del.add(olds[i]);
+        }
+        all.set(140, "사용서약서 (1).pdf"); // 맨 아래에서 올라오다 처음 만나는 것
+        del.add("사용서약서 (1).pdf");
+        java.util.function.BiFunction<FakeFiles, String, CoachPick.Result> run = (f, why) -> CoachPick.run(all, del, f);
+        java.util.function.BiPredicate<FakeFiles, CoachPick.Result> full = (f, r) -> r.end.isEmpty() && r.missed.isEmpty() && f.on.equals(new java.util.LinkedHashSet<>(r.picked)) && r.picked.size() == 14
+                && r.picked.containsAll(del) && f.opened == 0;
+
+        FakeFiles f = new FakeFiles(all);
+        CoachPick.Result r = run.apply(f, "");
+        check("542개 목록에서 14개 모두 고름", full.test(f, r), r.picked.size() + " " + r.missed);
+        check("한 번 올라가며 끝 (왔다 갔다 안 함)", f.moves <= 80, "" + f.moves);
+        for (int bad = 1; bad <= 5; bad++) {
+            f = new FakeFiles(all);
+            f.refuseAfterStart = bad;
+            r = run.apply(f, "");
+            check("고르기를 시작하자마자 " + bad + "번 안 넘어가도 14개 모두 (찰스님 폰에서 난 일)", full.test(f, r) && f.logs.toString().contains("안 넘어감"), r.picked.size() + " " + r.end + " " + r.missed);
+        }
+        f = new FakeFiles(all);
+        f.loseAt = 63;
+        r = run.apply(f, "");
+        check("도중에 고르는 화면이 풀려도 처음부터 다시 — 파일을 열지 않음", full.test(f, r) && f.logs.toString().contains("다시 고름"), r.picked.size() + " 연 것 " + f.opened + " " + f.logs);
+        f = new FakeFiles(all);
+        f.blank = 3;
+        r = run.apply(f, "");
+        check("메뉴가 목록을 덮고 있어도 닫고 계속", full.test(f, r), "" + r.picked.size());
+        f = new FakeFiles(all);
+        f.hide.add("jarvis-coach-1.24.apk");
+        r = run.apply(f, "");
+        check("단추에 가려진 줄은 조금 밀어서 고름", full.test(f, r), r.missed + " " + r.end + " " + f.logs + " " + f.top + " " + f.moves);
+        f = new FakeFiles(all);
+        f.startGives = 1;
+        r = run.apply(f, "");
+        check("고르는 화면만 뜨고 체크가 안 됐으면 눌러서", full.test(f, r), r.missed.toString());
+        f = new FakeFiles(all);
+        f.top = 0;
+        r = run.apply(f, "");
+        check("맨 위에서 시작해도", full.test(f, r), r.missed.toString());
+        f = new FakeFiles(all);
+        f.dead.add("jarvis-coach-1.25.apk");
+        r = run.apply(f, "");
+        check("하나가 안 골라져도 나머지 13개는 고르고 못 고른 것을 말함", r.picked.size() == 13 && r.missed.toString().equals("[jarvis-coach-1.25.apk]") && r.end.isEmpty(), r.picked.size() + " " + r.missed);
+        f = new FakeFiles(all);
+        f.top = 200;
+        f.upDead = true;
+        r = run.apply(f, "");
+        check("위로는 도저히 안 넘어가면 멈춤 (끝없이 돌지 않음)", r.picked.isEmpty() && r.missed.size() == 14 && f.moves < 30, f.moves + " " + r.missed.size());
+        f = new FakeFiles(all);
+        f.startGives = 0;
+        r = run.apply(f, "");
+        check("길게 눌러도 안 되면 그렇게 말함", CoachPick.NOSELECT.equals(r.end) && r.at.equals("사용서약서 (1).pdf") && f.on.isEmpty(), r.end + r.at);
+        f = new FakeFiles(all);
+        f.startGives = -2;
+        r = run.apply(f, "");
+        check("다른 화면이 열리면 바로 멈춤", CoachPick.OTHER.equals(r.end) && f.on.isEmpty(), r.end);
+        f = new FakeFiles(all);
+        f.stopAt = 5;
+        r = run.apply(f, "");
+        check("■ 멈추기", CoachPick.STOP.equals(r.end) && f.moves == 5, r.end + f.moves);
+        java.util.List<String> less = new java.util.ArrayList<>(all);
+        less.subList(20, 60).clear(); // 훑을 때 못 본 줄이 있어도
+        less.addAll(20, java.util.Arrays.asList(olds[2], olds[3], olds[4], olds[5], olds[6]));
+        f = new FakeFiles(all);
+        r = CoachPick.run(less, del, f);
+        check("훑을 때와 차례가 조금 달라도", r.picked.size() == 14 && f.opened == 0, r.picked.size() + " " + r.missed);
+
+        // 지금 보이는 화면만
+        boolean h = true;
+        for (String x : new String[]{"현재 보이는 화면에 중복된 파일 삭제", "지금 화면에 있는 중복 파일 지워 줘", "이 화면에서 구버전 파일 삭제해 줘", "보이는 것만 중복 파일 지워 줘", "화면에 보이는 중복 파일 삭제"}) h &= CoachPolicy.hereOnly(x) && CoachPolicy.fileCleanup(x) != null;
+        for (String x : new String[]{"내 파일 열어서 중복 파일 삭제", "이 폴더 전체에서 중복 파일 지워 줘", "다운로드에 중복된 파일 제거해 줘", "현재 화면 말고 폴더 전체 중복 파일 삭제", "중복 파일 삭제"}) h &= !CoachPolicy.hereOnly(x);
+        check("'현재 보이는 화면'이면 보이는 것만, 아니면 폴더 전체", h, "");
+        java.util.List<CoachPolicy.FileRow> vis = new java.util.ArrayList<>();
+        for (String x : new String[]{"jarvis-coach-1.29.apk", "jarvis-coach-1.28.apk", "jarvis-coach-1.27.apk", "영수증.pdf", "jarvis-1.51.apk", "jarvis-1.50.apk", "사진.jpg"}) vis.add(new CoachPolicy.FileRow(x, "650 KB"));
+        java.util.List<java.util.List<String>> tk = CoachPolicy.cleanupTargets(vis, true, true, false, false);
+        check("보이는 화면의 자비스 앱 옛 버전", tk.get(0).toString().equals("[jarvis-coach-1.28.apk, jarvis-coach-1.27.apk, jarvis-1.50.apk]") && tk.get(1).toString().equals("[jarvis-coach-1.29.apk, jarvis-1.51.apk]"), tk.toString());
+        String ask = CoachPolicy.cleanupAsk(tk.get(0), tk.get(1), true, false);
+        check("지울지 묻는 글: 묶어서, 무엇을 남기는지", ask.startsWith("지금 보이는 화면에서 3개를 찾았어요. 지울까요?") && ask.contains("· jarvis-coach.apk  1.28, 1.27  → 1.29 남김") && ask.contains("· jarvis.apk  1.50  → 1.51 남김") && !ask.contains("복사본"), ask);
+        FakeFiles small = new FakeFiles(new java.util.ArrayList<>(java.util.Arrays.asList("jarvis-coach-1.29.apk", "jarvis-coach-1.28.apk", "jarvis-coach-1.27.apk", "영수증.pdf", "jarvis-1.51.apk", "jarvis-1.50.apk", "사진.jpg", "a.pdf")));
+        r = CoachPick.run(small.all, tk.get(0), small);
+        check("보이는 화면에서는 넘기지 않고 고름", r.picked.size() == 3 && small.moves == 0, "" + small.moves);
+
+        // 버전 숫자만 다른 파일 (APK 가 아니어도)
+        java.util.List<CoachPolicy.FileRow> mix = new java.util.ArrayList<>();
+        for (String x : new String[]{"제안서_v1.pptx", "제안서_v2.pptx", "제안서_v10.pptx", "사용설명서 ver1.2.pdf", "사용설명서 ver1.10.pdf", "기획안 버전2.hwp", "기획안 버전3.hwp", "자비스코치-31.apk", "자비스코치-30.apk",
+                "setup-2.4.1.exe", "setup-2.5.0.exe", "회의록 12.21.pdf", "회의록 12.22.pdf", "2026.12.21 보고.pdf", "보고서_1.pdf", "보고서_2.pdf", "samsungtv2.mp4", "samsungtv3.mp4", "제안서_v2.pdf"}) mix.add(new CoachPolicy.FileRow(x, "1 MB"));
+        tk = CoachPolicy.cleanupTargets(mix, true, true, false, false);
+        check("문서·설치 파일도 버전만 다르면 (v10 > v2, 1.10 > 1.2)", tk.get(0).toString().equals("[제안서_v1.pptx, 제안서_v2.pptx, 사용설명서 ver1.2.pdf, 기획안 버전2.hwp, 자비스코치-30.apk, setup-2.4.1.exe]"), tk.get(0).toString());
+        check("날짜·차례 번호·이름 속 숫자·확장자가 다른 것은 버전으로 안 봄", !tk.toString().contains("회의록") && !tk.toString().contains("보고") && !tk.toString().contains("samsung") && !tk.toString().contains("제안서_v2.pdf"), tk.toString());
+        check("'APK'라고 했으면 문서 버전은 안 건드림", CoachPolicy.cleanupTargets(mix, true, true, false, true).get(0).toString().equals("[자비스코치-30.apk]"), "");
+        java.util.List<CoachPolicy.FileRow> cp = java.util.Arrays.asList(new CoachPolicy.FileRow("계약_v2.pdf", "1 MB"), new CoachPolicy.FileRow("계약_v2 (1).pdf", "2 MB"), new CoachPolicy.FileRow("표_v2.xlsx", "1 MB"), new CoachPolicy.FileRow("표_v2 (1).xlsx", "1 MB"));
+        check("같은 버전의 '(1)' 문서는 크기까지 같아야 복사본", CoachPolicy.cleanupTargets(cp, true, true, false, false).get(0).toString().equals("[표_v2 (1).xlsx]"), "");
+        boolean q = true;
+        for (String x : new String[]{"중복된 파일 찾아 줘", "중복 파일 있는지 봐 줘", "구버전 파일 있어?"}) q &= CoachPolicy.fileCleanup(x) != null;
+        for (String x : new String[]{"중복 사진 찾아 줘", "파일 찾아 줘", "예전에 간 식당 알려 줘", "카톡에서 중복 파일 찾아 줘"}) q &= CoachPolicy.fileCleanup(x) == null;
+        check("'중복된 파일 찾아 줘'도 찾아서 지울지 물음", q, "");
+        check("말한 버전은 이름 그대로 물음", CoachPolicy.cleanupAsk(java.util.Arrays.asList("jarvis-coach-1.27.apk"), new java.util.ArrayList<>(), false, true).startsWith("말씀하신 휴지통으로 옮길 파일 1개:\n· jarvis-coach-1.27.apk"), CoachPolicy.cleanupAsk(java.util.Arrays.asList("jarvis-coach-1.27.apk"), new java.util.ArrayList<>(), false, true));
+
+        // 못 했는데 '✅'
+        check("못 찾았다는 말은 '끝났어요'가 아님", CoachPolicy.saidNo("지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요. 화면을 조금 옮기거나 직접 눌러 주세요.") && !CoachPolicy.saidNo("갤러리를 열었어요.") && !CoachPolicy.saidNo("음악을 멈췄어요."), "");
+        org.json.JSONObject tj = new org.json.JSONObject();
+        try {
+            tj.put("state", "tip").put("tip", new org.json.JSONObject().put("title", "안내").put("tip", "무엇이든").put("action", "원하는 동작을 말하거나 입력해 보세요"));
+        } catch (Exception ignored) {
+        }
+        check("안내 글은 '▶ 이대로 해 줘'로 시키지 않음", CoachPolicy.tip(tj).action.isEmpty() && !CoachPolicy.promptTip("구버전 APK를 길게 눌러 선택 후 삭제") && !CoachPolicy.promptTip("검색창에 '송도갈비' 입력"), "");
+        check("캡처 막대는 앱 화면이 아님", CoachPolicy.floatTool("com.samsung.android.app.smartcapture") && !CoachPolicy.floatTool("com.sec.android.app.myfiles") && !CoachPolicy.floatTool(null), "");
+    }
+
+    private static CoachStep.Cell box(String text, boolean click, int l, int t, int r, int b) {
+        CoachStep.Cell c = new CoachStep.Cell();
+        c.text = text;
+        c.click = click;
+        c.l = l;
+        c.t = t;
+        c.r = r;
+        c.b = b;
+        return c;
+    }
+
+    /** 찰스님 기록 23:18:40 의 네이버지도 화면 (글은 기록 그대로, 자리는 비슷하게): 검색은 됐는데 결과 목록이 없다. */
+    private static java.util.List<CoachStep.Cell> mapOnly() {
+        java.util.List<CoachStep.Cell> c = new java.util.ArrayList<>();
+        c.add(box("뒤로", true, 10, 100, 110, 200));
+        c.add(box("문정역 송도갈비", true, 120, 100, 700, 200));
+        c.add(box("AI 에이전트로 검색", true, 720, 100, 820, 200));
+        c.add(box("닫기", true, 830, 100, 930, 200));
+        c.add(box("지도", false, 0, 0, 1080, 2300));
+        c.add(box("지도 레이어", true, 960, 300, 1060, 400));
+        c.add(box("저장 장소", true, 960, 420, 1060, 520));
+        c.add(box("거리뷰 레이어 켜기", true, 960, 540, 1060, 640));
+        c.add(box("내 위치로 이동", true, 20, 1900, 120, 2000));
+        for (int i = 0; i < 9; i++) c.add(box("", true, 100 + i * 100, 900 + i * 30, 160 + i * 100, 960 + i * 30));
+        return c;
+    }
+
+    private static java.util.List<CoachStep.Cell> mapList() {
+        java.util.List<CoachStep.Cell> c = mapOnly();
+        String[][] sh = {{"문정송도갈비", "육류,고기요리", "예약", "영업 중", "리뷰 512", "210m"}, {"송도갈비 송파가락점", "육류,고기요리", "", "영업 중", "리뷰 98", "1.2km"}};
+        for (int k = 0; k < sh.length; k++) for (int i = 0; i < sh[k].length; i++) if (!sh[k][i].isEmpty()) c.add(box(sh[k][i], i == 0, 40 + i * 160, 1100 + k * 400, 190 + i * 160, 1160 + k * 400));
+        return c;
+    }
+
+    private static CoachBook.Req seekReq(String now, String q, boolean searched) {
+        CoachBook.Req r = req(now, "2026-12-23", "13:00", 4);
+        r.query = q;
+        r.searched = searched;
+        r.mem = new CoachStep.Mem();
+        return r;
+    }
+
+    private static void v130book() {
+        System.out.println("1.30 식당 예약 (찰스님 기록 23:18 — 네이버지도에서 결과가 뜨기 전 화면을 보고 9초 만에 끝, 캐치테이블은 열지도 않음)");
+        String canned = "지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요. 화면을 조금 옮기거나 직접 눌러 주세요.";
+        check("PC의 정해진 말은 '확인 못 함'이 아니라 다음 앱으로", CoachBook.outcome("✅ " + canned, 0, false).equals(CoachBook.NEXT) && CoachBook.outcome("⚠ 끝까지 하지 못했어요.", 0, false).equals(CoachBook.NEXT), CoachBook.outcome("✅ " + canned, 0, false));
+        check("단추를 누른 뒤라면 그대로 '확인 못 함' (두 번 예약되지 않게)", CoachBook.outcome("✅ " + canned, 1, false).equals(CoachBook.UNSURE) && CoachBook.outcome("✅ " + canned, 2, false).equals(CoachBook.UNSURE)
+                && CoachBook.outcome("✅ 예약을 신청했어요.", 0, false).equals(CoachBook.UNSURE) && CoachBook.outcome("❓ 로그인 필요 — 직접 해 주세요", 0, false).equals(CoachBook.LOGIN), "");
+        CoachBook.Req r = seekReq("송도갈비", "문정역 송도갈비", true);
+        java.util.List<CoachStep.Cell> c = mapOnly();
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 12; i++) {
+            check("모르는 화면이라 가게를 아무거나 누르지 않음", CoachStep.next(r, c, 1080, 2300, r.mem, java.time.LocalDate.of(2026, 12, 22)) == null, "");
+            CoachStep.Move m = CoachStep.seek(r, c, r.query, 2300, r.mem);
+            if (m == null) break;
+            b.append(m.kind).append(' ');
+        }
+        check("그 화면이면: 네 번 기다리고 → 목록을 세 높이로 끌어올리고 → 그래도 없으면 넘김", b.toString().equals("wait wait wait wait sheet sheet sheet "), b.toString());
+        r = seekReq("문정송도갈비", "문정송도갈비", true);
+        CoachStep.seek(r, c, r.query, 2300, r.mem);
+        CoachStep.Move mv = CoachStep.next(r, mapList(), 1080, 2300, r.mem, java.time.LocalDate.of(2026, 12, 22));
+        check("기다리는 사이 목록이 뜨면 그 가게를 누름", mv != null && mv.kind.equals(CoachStep.TAP) && mapList().get(mv.cell).s().equals("문정송도갈비"), mv == null ? "없음" : mv.why);
+        check("'송도갈비'라고만 했는데 지점이 보이면 묻기부터", CoachBook.needBranch(seekReq("송도갈비", "문정역 송도갈비", true)) && !CoachBook.branches("송도갈비", java.util.Arrays.asList("송도갈비 송파가락점")).isEmpty(), "");
+        r = seekReq("송도갈비 문정역점", "송도갈비 문정역점", true);
+        check("그 지점이 없고 이름만 비슷한 가게뿐이면 누르지 않고 물을 거리로", CoachStep.next(r, mapList(), 1080, 2300, r.mem, java.time.LocalDate.of(2026, 12, 22)) == null && CoachStep.alike("송도갈비", mapList(), 2300).contains("문정송도갈비"), CoachStep.alike("송도갈비", mapList(), 2300).toString());
+
+        // 캐치테이블: 검색을 PC 에 맡기지 않고 폰이 (기록 19:56: PC 가 같은 글을 세 번 넣고 같은 곳을 되풀이해 누름)
+        r = seekReq("송도갈비 문정역점", "송도갈비 문정역점", false);
+        java.util.List<CoachStep.Cell> home = new java.util.ArrayList<>();
+        CoachStep.Cell e = box("", true, 130, 40, 830, 110);
+        e.edit = true;
+        home.add(e);
+        home.add(box("내주변", true, 860, 1900, 1040, 1990));
+        home.add(box("필터", true, 250, 2100, 410, 2200));
+        mv = CoachStep.seek(r, home, r.query, 2300, r.mem);
+        check("검색 칸에 바로 넣기", mv.kind.equals(CoachStep.TYPE) && mv.cell == 0, mv.why);
+        r.mem.entered = true;
+        e.text = r.query;
+        mv = CoachStep.seek(r, home, r.query, 2300, r.mem);
+        check("넣은 뒤엔 자판의 검색", mv.kind.equals(CoachStep.ENTER), mv.why);
+        r.mem.enters = 1;
+        r.searched = true;
+        mv = CoachStep.seek(r, home, r.query, 2300, r.mem);
+        check("검색 뒤엔 결과를 기다림 (글을 또 넣지 않음)", mv.kind.equals(CoachStep.WAIT), mv.why);
+        java.util.List<CoachStep.Cell> h2 = new java.util.ArrayList<>(java.util.Arrays.asList(box("공지", true, 0, 40, 100, 110), box("어떤 맛집 찾으세요?", true, 130, 40, 830, 110), box("홈", true, 0, 2200, 200, 2300)));
+        r = seekReq("송도갈비 문정역점", "송도갈비 문정역점", false);
+        mv = CoachStep.seek(r, h2, r.query, 2300, r.mem);
+        check("입력 칸이 아니라 단추 모양의 검색 칸도", mv.kind.equals(CoachStep.TAP) && mv.cell == 1, mv.why);
+        check("검색 주소로 열려 위에 찾은 말이 보이면 검색된 것", CoachStep.shows(home, "송도갈비 문정역점", 2300) && !CoachStep.shows(h2, "송도갈비 문정역점", 2300), "");
+        java.util.List<CoachStep.Cell> sg = new java.util.ArrayList<>(home);
+        sg.add(box("송도갈비 문정역점 추천 검색", true, 40, 300, 900, 380));
+        check("자판의 검색이 안 되면 아래 뜬 같은 말", CoachStep.enterCell(sg, "송도갈비 문정역점", 2300) == 3 && CoachStep.enterCell(home, "다른 말", 2300) == -1, "");
+        for (String nm : new String[]{"CT_SHOP", "CT_FORM", "CT_VISIT"}) {
+            java.util.List<CoachStep.Cell> x = real(nm.equals("CT_SHOP") ? CoachScreens.CT_SHOP : nm.equals("CT_FORM") ? CoachScreens.CT_FORM : CoachScreens.CT_VISIT);
+            check("가게 화면·예약 창에서는 검색 쪽 일을 안 함 " + nm, CoachStep.seek(seekReq("문정송도갈비", "문정송도갈비", true), x, "문정송도갈비", 750, new CoachStep.Mem()) == null, "");
+        }
+        CoachBook.Req cx = seekReq("문정송도갈비", "문정송도갈비", true);
+        cx.cancel = true;
+        CoachBook.Req pr = seekReq("문정송도갈비", "문정송도갈비", true);
+        pr.pressed = 1;
+        check("취소할 때·단추를 누른 뒤엔 검색으로 돌아가지 않음", CoachStep.seek(cx, mapOnly(), "x문", 2300, cx.mem) == null && CoachStep.seek(pr, mapOnly(), "x문", 2300, pr.mem) == null, "");
+    }
+
+    private static void v130think() {
+        System.out.println("1.30 막히면 스스로 판단 (찰스님 \"화면을 보고 스스로 판단해서 해결책을 찾아가면서\")");
+        check("PC의 정해진 말 알아보기", CoachThink.canned("지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요. 화면을 조금 옮기거나 직접 눌러 주세요.") && !CoachThink.canned("갤러리를 열었어요.") && !CoachThink.canned("검색 결과에서 가게를 찾았습니다."), "");
+        check("로그인·결제처럼 직접 하셔야 할 일은 이리저리 눌러 보지 않음", !CoachThink.stuck("로그인은 직접 해 주세요.") && !CoachThink.stuck("결제는 제가 할 수 없어요.") && CoachThink.stuck("검색 결과에서 가게를 찾지 못했어요.") && !CoachThink.stuck("갤러리를 열었어요."), "");
+        java.util.List<CoachStep.Cell> c = mapOnly();
+        java.util.List<Integer> idx = CoachThink.pick(c);
+        CoachThink.Mem m = new CoachThink.Mem();
+        m.note("누르기 '송도갈비' → 그대로");
+        CoachStep.Cell sec = box("홍길동 010-1234-5678 hong@example.com", false, 0, 1200, 500, 1260);
+        c.add(sec);
+        idx = CoachThink.pick(c);
+        String p = CoachThink.prompt("문정역 송도갈비 내일 1시 4명 예약", "네이버지도", c, idx, 2300, m, "");
+        check("묻는 글: 2,000자 안 · 하려는 일 · 해 본 것 · 번호 붙은 화면", p.length() <= 1950 && p.contains("하려는 일: 문정역 송도갈비") && p.contains("되풀이 금지): 누르기 '송도갈비'") && p.contains("\n2 문정역 송도갈비 ") && p.contains("그림단추"), p);
+        check("전화번호·메일은 안 보냄", !p.contains("5678") && !p.contains("example.com"), p);
+        check("PC의 다른 기능(예약·앱 열기)을 부르는 말은 끊어서", !p.contains("예약") && p.contains("예·약") && CoachThink.plain("유튜브 열어서 재생").equals("유튜브 열·어서 재·생") && CoachThink.plain("켜 줘").equals("켜· 줘"), p);
+        java.util.List<CoachStep.Cell> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 300; i++) many.add(box("아주 긴 단추 이름이 이어지는 화면의 칸 번호 " + i, true, 0, i * 7, 500, i * 7 + 6));
+        String lp = CoachThink.prompt("가".repeat(500), "앱", many, CoachThink.pick(many), 2300, m, "나".repeat(300));
+        check("칸이 많아도 2,000자 안이고 답 형식이 남아 있음", lp.length() <= 1960 && lp.contains("「할일」") && lp.endsWith("."), "" + lp.length());
+        CoachThink.Step s = CoachThink.read("「까닭」결과 목록이 지도 아래에 접혀 있어요 「할일」끌어올리기", idx);
+        check("답 읽기: 끌어올리기", s != null && s.kind.equals(CoachThink.SHEET) && s.why.contains("접혀"), "");
+        s = CoachThink.read("까닭: 가게가 보여요. 할일: 누르기 2번", idx);
+        check("괄호가 빠져도, '2번'", s != null && s.kind.equals(CoachThink.TAP) && s.cell == idx.get(1) && c.get(s.cell).s().equals("문정역 송도갈비"), "");
+        s = CoachThink.read("「까닭」검색어가 비었어요「할일」입력 2=\"송도갈비\"", idx);
+        check("입력할 글", s != null && s.kind.equals(CoachThink.TYPE) && s.text.equals("송도갈비"), s == null ? "" : s.text);
+        s = CoachThink.read("「까닭」어느 날인지 몰라요「할일」물어보기 몇 시로 예·약할까요?", idx);
+        check("물어보기", s != null && s.kind.equals(CoachThink.ASK) && s.text.equals("몇 시로 예약할까요?"), s == null ? "" : s.text);
+        check("없는 번호·형식이 아닌 답은 안 함", CoachThink.read("「까닭」x「할일」누르기 88", idx) == null && CoachThink.read("네, 알겠습니다 찰스님!", idx) == null && CoachThink.read("", idx) == null && CoachThink.read(null, idx) == null && CoachThink.read("「까닭」x「할일」입력 2", idx) == null, "");
+        CoachThink.Step a = CoachThink.read("「까닭」x「할일」누르기 2", idx);
+        check("같은 화면에서 같은 일은 한 번만", CoachThink.fresh(m, "화면1", a) && !CoachThink.fresh(m, "화면1", a) && CoachThink.fresh(m, "화면2", a), "");
+        CoachThink.Mem l = new CoachThink.Mem();
+        String ord = CoachThink.ladder(l, "k", true, true) + ">" + CoachThink.ladder(l, "k", true, true) + ">" + CoachThink.ladder(l, "k", true, true) + ">" + CoachThink.ladder(l, "k", true, true);
+        check("AI가 답을 못 하면 폰이 아는 차례로, 다 해 보면 멈춤", ord.equals("끌어올리기>창 닫기>아래로>") && CoachThink.ladder(l, "k2", false, false).equals("창 닫기") && CoachThink.ladder(l, "k2", false, false).isEmpty(), ord);
+        check("지도 화면 알아보기", CoachThink.mapLike(mapOnly(), 2300) && !CoachThink.mapLike(mapList(), 2300) && !CoachThink.mapLike(real(CoachScreens.CT_FORM), 750), "");
+        l.note("끌어올리기 → 그대로");
+        String g = CoachThink.giveUp(l, "지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요.");
+        check("못 했으면 ✅ 가 아니라 무엇을 해 봤는지", g.startsWith("⚠ 끝까지 하지 못했어요.") && g.contains("해 본 것: 끌어올리기") && !g.contains("안전하게 실행할"), g);
+        l.why = "이 가게는 전화로만 받아요";
+        check("AI가 짚은 까닭이 있으면 그것을", CoachThink.giveUp(l, "x").startsWith("⚠ 이 가게는 전화로만 받아요"), "");
+        check("예약자 정보 화면은 AI에게 안 보냄", CoachStep.personal(java.util.Arrays.asList(box("예약자 정보", false, 0, 0, 10, 10))) && !CoachStep.personal(mapOnly()), "");
+        boolean h = true;
+        for (String x : new String[]{"갤러리 열어 가지고", "네이버 들어가서", "내 파일 열어서", "메일 확인하고", "사진 고른 다음에"}) h &= CoachPolicy.unfinished(x);
+        for (String x : new String[]{"갤러리에서 캡처 사진 다 지워", "카톡 열어 줘", "내일 1시 4명 예약", "중복된 파일 삭제", "음악 틀어", "하고"}) h &= !CoachPolicy.unfinished(x);
+        check("말이 덜 끝났으면 이어서 듣기", h, "");
+    }
+
     /** 실제 화면 자료(CoachScreens) → 칸들. */
     static java.util.List<CoachStep.Cell> real(String screen) {
         java.util.List<CoachStep.Cell> out = new java.util.ArrayList<>();
@@ -1493,6 +1840,9 @@ public class CoachTests {
         v127(td);
         v128();
         v129();
+        v130();
+        v130book();
+        v130think();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

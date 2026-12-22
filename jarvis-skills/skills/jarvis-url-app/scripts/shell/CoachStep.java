@@ -66,6 +66,8 @@ final class CoachStep {
         final TreeSet<String> times = new TreeSet<>();
         boolean shop, reserve, people, date, time; // 가게 화면에 왔는지 · 예약 단추를 봤는지 · 고른 것
         int swipes, months, looks, redo, again, under;
+        int waits, typed, enters, opens, sheets, downs; // 1.30 검색·결과 목록
+        boolean entered; // 검색 칸에 글을 넣었는지
         String tel = "";
 
         /** 같은 화면에서 같은 일은 한 번만 (처음이면 true). */
@@ -511,6 +513,68 @@ final class CoachStep {
     private static final Pattern HANGUL_NEXT = Pattern.compile("^(탕|집|찜|살|구이|전골|정식|본가|촌|네|옥|관)(?!점)");
 
     // ---------- 다음에 할 일 ----------
+
+    // ---------- 1.30 검색·결과 목록 (찰스님 기록 23:18: 지도에서 결과가 뜨기 전 화면을 보고 9초 만에 끝냄) ----------
+
+    static final String SHEET = "sheet", TYPE = "type", ENTER = "enter";
+    private static final Pattern FIND = Pattern.compile("(어디|어떤|무엇|매장|식당|맛집|가게|상호|지역|음식|장소|메뉴).{0,16}(찾|검색|입력|갈까)|^(통합 ?)?검색(하기|창|어를? ?입력.*)?$|검색어|검색해 ?보세요");
+    private static final Pattern LIST = Pattern.compile("^(목록|리스트)( ?(보기|으로 ?보기|열기|펼치기))?$");
+
+    /** 화면 위쪽(검색 막대)에 찾은 말이 보이는지 = 검색은 된 화면. */
+    static boolean shows(List<Cell> c, String q, int H) {
+        String w = flat(q);
+        if (w.length() < 2) return false;
+        for (Cell x : c) if (x.cy() < H * 0.16 && flat(x.s()).contains(w)) return true;
+        return false;
+    }
+
+    /** 자판의 검색이 안 될 때 누를 곳: 위쪽의 '검색' 단추, 없으면 검색 칸 아래에 뜬 같은 말. */
+    static int enterCell(List<Cell> c, String q, int H) {
+        for (int i = 0; i < c.size(); i++) if (c.get(i).click && !c.get(i).edit && c.get(i).cy() < H * 0.2 && c.get(i).s().matches("검색( ?하기| ?버튼)?") && !covered(c, i)) return i;
+        String w = flat(q);
+        for (int i = 0; i < c.size(); i++) if (!c.get(i).edit && w.length() >= 2 && c.get(i).cy() > H * 0.1 && flat(c.get(i).s()).startsWith(w) && !covered(c, i)) return i;
+        return -1;
+    }
+
+    /** 이름·전화번호가 적힌 예약자 화면 (AI 에게 보내지 않는다). */
+    static boolean personal(List<Cell> c) {
+        for (Cell x : c) if (FINAL_PAGE.matcher(x.s().replaceAll("이용 ?약관|개인 ?정보 ?처리 ?방침", "")).find()) return true;
+        return false;
+    }
+
+    /** 결과 목록이 보이는지: 화면 아래 3/4 에 이름·평점·거리 같은 글이 여러 줄. */
+    static boolean listed(List<Cell> c, int H) {
+        int n = 0;
+        for (Cell x : c) if (!x.edit && x.cy() > H * 0.16 && x.s().length() >= 2 && INFO.matcher(x.s()).find()) n++;
+        return n >= 3;
+    }
+
+    /**
+     * 찾는 가게가 화면에 없을 때 폰이 할 일. typed = 마지막에 넣은 검색어.
+     * 검색 전: 검색 칸 누르기 → 글 넣기 → 자판의 검색. 검색 뒤: 뜨기를 기다림 → 목록 단추 → 숨은 목록 끌어올리기 → 내려 보기.
+     */
+    static Move seek(CoachBook.Req r, List<Cell> c, String q, int H, Mem m) {
+        if (r.cancel || r.pressed > 0 || m.shop || m.reserve || q.isEmpty() || detail(c, H) || formish(c)) return null;
+        if (FINAL_PAGE.matcher(digest(c)).find()) return null;
+        if (!r.searched && !m.entered && !shows(c, q, H)) {
+            int ed = -1, go = -1;
+            for (int i = 0; i < c.size(); i++) {
+                Cell x = c.get(i);
+                if (!x.enabled || covered(c, i)) continue;
+                if (x.edit && (ed < 0 || x.on || x.cy() <= c.get(ed).cy())) ed = i;
+                else if (go < 0 && x.click && (FIND.matcher(x.s()).find() && x.s().length() <= 40 || x.s().isEmpty() && x.id.toLowerCase(java.util.Locale.ROOT).contains("search"))) go = i;
+            }
+            if (ed >= 0 && m.typed++ < 2) return new Move(TYPE, ed, "검색 칸에 '" + CoachPolicy.cut(q, 30) + "' 넣기");
+            if (go >= 0 && m.first("검색칸" + c.get(go).s() + c.get(go).cy() / 40) && m.opens++ < 3) return new Move(TAP, go, "검색 칸 열기");
+            return m.waits++ < 5 ? new Move(WAIT, -1, "검색 화면이 뜨기를 기다림") : null;
+        }
+        if (!r.searched && m.entered && m.enters < 2) return new Move(ENTER, -1, "자판의 검색 누르기");
+        if (m.waits++ < 4 && !listed(c, H)) return new Move(WAIT, -1, "검색 결과가 뜨기를 기다림 (" + m.waits + ")");
+        for (int i = 0; i < c.size(); i++) if (c.get(i).click && LIST.matcher(c.get(i).s()).matches() && m.first("목록단추")) return new Move(TAP, i, "'" + c.get(i).s() + "' 단추");
+        if (!listed(c, H) && m.sheets < 3) return new Move(SHEET, m.sheets++, "지도 아래에 숨은 결과 목록 끌어올리기");
+        if (listed(c, H) && !CoachBook.brand(r).isEmpty() && m.downs++ < 3) return new Move(DOWN, -1, "결과 목록 내려 보기");
+        return null;
+    }
 
     /** 화면 하나 → 할 일 하나. 모르겠으면 null (PC 에 묻는다). */
     static Move next(CoachBook.Req r, List<Cell> c, int W, int H, Mem m, LocalDate today) {
