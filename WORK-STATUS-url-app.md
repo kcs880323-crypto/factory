@@ -230,4 +230,4 @@
 - [ ] **1.14** (찰스님 "내 파일에서 중복·필요 없는 파일 삭제를 못 해 — 삭제 기능을 못 찾아, 대화하며·내가 해 준 걸 기억해서 다음에 적용하는 학습"):
   long_click 동작, 기본 요령(삼성 내 파일·구글 Files·모든 앱 길게 누르기), 배우기(말로 '기억해'·막히면 다음 말 설명으로 다시 하고 되면 저장·[👀 보여 줄게요]로 누른 곳 기록 → 비슷한 말이면 따라 하기),
   /plan·/command 에 learned, 코치 화면 📘 배운 것. 새 권한 없음. CoachTests 240. coach-v14.apk 전달. selftest 진행 중($SP/selftestcoach14.log) → 통과하면 publish.
-  PC 부탁: long_click 허용(validate_actions·프롬프트), learned 참고 — 연락 창구로 보냄.
+  PC 부탁: long_click 허용(validate_actions·프롬프트), learned 참고 — 연락 창구 20261222-143748-app-ea7a.
