@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 7,
- "version_name": "1.7",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v7.bin",
- "sha256": "a73232ba38ae1b08770a5552915d5cf90795346025d106005ad1b2a7c1d33c30",
- "size": 525905,
- "notes": "자비스 코치 1.7: 대화 앱 열기, 사진첩 캡처·중복 사진 정리",
- "published_at": "2026-12-22 01:16",
+ "version_code": 8,
+ "version_name": "1.8",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v8.bin",
+ "sha256": "faf8d992291a87d2505ece55a4fd1c49e428bbaed4ca3e326e0e3952e8e0bc25",
+ "size": 534097,
+ "notes": "자비스 코치 1.8: 카톡 채팅방 별명, 채팅방 요약·답장(승인 후 전송)",
+ "published_at": "2026-12-22 01:29",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "d1ba6ca1a6f702815089818ae152c36cf06ac82fbac02bc20898cd792e248e11"
+ "apk_sha256": "e1a5a93eefbc0fe31a171d2d8399ad9c2e8e5aa8cce5dc2cab5c0f899f11b3dc"
 }
