@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 21,
- "version_name": "1.21",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v21.bin",
- "sha256": "fa7f7829d910ca64fea49d03541e7073a952b5d7043f099b0e343999befb7a01",
- "size": 587345,
- "notes": "홈 화면 앱을 폴더에 넣기·폴더별 정리(알아서 고르고, 모르면 물어보고 기억), 같은 버튼 되풀이 막기",
- "published_at": "2026-12-22 08:25",
+ "version_code": 22,
+ "version_name": "1.22",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v22.bin",
+ "sha256": "e016fbff2fd6155e89cb8284edd920b2df4dc2843b141cb3b3026c2badade544",
+ "size": 591441,
+ "notes": "폴더 안 앱 이름 기억(다음부터 바로), 여러 쪽 폴더까지 읽기, 이미 폴더 안이면 알림, 앱 분류로 더 잘 고르기",
+ "published_at": "2026-12-22 09:20",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "aae737d5e18b15e4d8d83a9e871f329ed83942a71f5d97f4b3a9b3e0d5c102c8"
+ "apk_sha256": "38fffbeda455cb6c06125db668fa4777d67716be6f77a3778716ad8b1cf72667"
 }
