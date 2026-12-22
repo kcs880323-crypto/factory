@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 5,
- "version_name": "1.5",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v5.bin",
- "sha256": "3a64541348b48c535a53e001b461b57048ad75eda368d3f9830640f2a57b6b9f",
- "size": 513617,
- "notes": "자비스 코치 1.5: '카톡으로 ○○한테 … 보내 줘'를 카톡 보내기로 알아들음",
- "published_at": "2026-12-22 01:02",
+ "version_code": 6,
+ "version_name": "1.6",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v6.bin",
+ "sha256": "d290e7761324edea2881439b1c088840dc0faa8c544a224eeccb33495200a512",
+ "size": 517713,
+ "notes": "자비스 코치 1.6: 🎙 시키기를 누르면 화면 아래 '듣는 중' 막대로 들음",
+ "published_at": "2026-12-22 01:08",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "3a0442a0957535cd58286aabcd112ce1c6f66dab8181e1874fc68bdd858baf05"
+ "apk_sha256": "b66788186a735e625717f461f8d525e29acfab5b542d6f40a1457f22a2a26a59"
 }
