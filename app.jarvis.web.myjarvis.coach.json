@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 22,
- "version_name": "1.22",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v22.bin",
- "sha256": "e016fbff2fd6155e89cb8284edd920b2df4dc2843b141cb3b3026c2badade544",
- "size": 591441,
- "notes": "폴더 안 앱 이름 기억(다음부터 바로), 여러 쪽 폴더까지 읽기, 이미 폴더 안이면 알림, 앱 분류로 더 잘 고르기",
- "published_at": "2026-12-22 09:20",
+ "version_code": 23,
+ "version_name": "1.23",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v23.bin",
+ "sha256": "06daefa54653f9b6779f9b67b2ee48a0638519cec5553658e7e349cc1b831b02",
+ "size": 599633,
+ "notes": "카톡 화면 읽기 허용(스위치), 중요 카톡 미리보기(폰 안에서만 판단)",
+ "published_at": "2026-12-22 09:35",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "38fffbeda455cb6c06125db668fa4777d67716be6f77a3778716ad8b1cf72667"
+ "apk_sha256": "01514de56cbeb921788d72a289fbebc4a4636a20db2052b41ce5b943332e9927"
 }
