@@ -625,7 +625,7 @@ public class CoachTests {
         boolean[] f3 = CoachPolicy.fileCleanup("중복 파일 지워 줘");
         check("파일 정리 말: 팁의 할 일('구버전 APK … 삭제') → 옛 버전 APK", f1 != null && f1[0] && !f1[1], Arrays.toString(f1));
         check("파일 정리 말: '필요없거나 중복되는 파일 삭제' → 옛 버전 + 복사본", f2 != null && f2[0] && f2[1], Arrays.toString(f2));
-        check("파일 정리 말: '중복 파일 지워 줘' → 복사본 (+같은 APK 옛 버전은 아님)", f3 != null && f3[1] && !f3[0], Arrays.toString(f3));
+        check("파일 정리 말: '중복 파일 지워 줘' → 복사본 + 같은 앱 옛 버전 (1.16 찰스님에게는 버전만 다른 APK 도 중복)", f3 != null && f3[1] && f3[0], Arrays.toString(f3));
         check("파일 정리 아님: 사진 말(1.7 사진 정리 창)·드라이브·지우기 말 없음",
                 CoachPolicy.fileCleanup("중복 사진 지워 줘") == null && CoachPolicy.fileCleanup("드라이브에서 중복 파일 지워 줘") == null
                         && CoachPolicy.fileCleanup("내 파일 열어 줘") == null && CoachPolicy.fileCleanup("유튜브 열어 줘") == null, "");
@@ -674,6 +674,44 @@ public class CoachTests {
         check("확인 카드: 10개까지 이름, 나머지는 '외 N개'", CoachPolicy.cleanupConfirm(many2, new java.util.ArrayList<>()).contains("외 15개"), "");
         check("말만 온 계획에 다시 부탁하는 목표: long_click·confirm_required 안내", CoachPolicy.needActions("파일 지우기").contains("long_click")
                 && CoachPolicy.needActions("파일 지우기").startsWith("파일 지우기"), "");
+
+
+        System.out.println("1.16 '지울 옛 버전·복사본이 없어요' 오판 (찰스님 캡처: jarvis-coach 1.1·1.2·1.3 이 보이는데 '파일 7개 확인 — 없어요')");
+        List<CoachPolicy.FileRow> seen = new java.util.ArrayList<>();
+        for (String fnm2 : new String[]{"1797912182871.png", "download-20261222-123824.json", "jarvis-coach-1.3.apk", "jarvis-coach-1.2.apk",
+                "jarvis-app-keys-backup-2.zip", "jarvis-coach-1.1.apk", "jarvis-1.50.apk"}) seen.add(new CoachPolicy.FileRow(fnm2, "514KB"));
+        boolean[] dupK = CoachPolicy.fileCleanup("중복된 파일 지워줘");
+        List<List<String>> tkd = CoachPolicy.cleanupTargets(seen, dupK[0], dupK[1]);
+        check("캡처 그대로: '중복된 파일 지워줘' → 1.1·1.2 지우고 1.3 남김 (zip·json·png·하나뿐인 자비스 1.50 은 그대로)",
+                tkd.get(0).size() == 2 && tkd.get(0).containsAll(Arrays.asList("jarvis-coach-1.1.apk", "jarvis-coach-1.2.apk"))
+                        && tkd.get(1).contains("jarvis-coach-1.3.apk") && !tkd.get(0).contains("jarvis-1.50.apk")
+                        && !tkd.get(0).contains("jarvis-app-keys-backup-2.zip"), tkd);
+        boolean[] oldK = CoachPolicy.fileCleanup("구버전 APK 지워 줘");
+        check("'구버전 APK 지워 줘' → 옛 버전만 (복사본은 아님)", oldK != null && oldK[0] && !oldK[1], Arrays.toString(oldK));
+        check("'오래된 버전 삭제해 줘'·'구버전 지워 줘'도 파일 정리 (버전이라는 말)", CoachPolicy.fileCleanup("오래된 버전 삭제해 줘") != null
+                && CoachPolicy.fileCleanup("구버전 지워 줘") != null, "");
+        check("'다운로드 파일 지워 줘'·'APK 지워 줘'만으로는 정리 아님 (무엇을 지울지 없음 → 평소 계획·확인)", CoachPolicy.fileCleanup("다운로드 파일 지워 줘") == null
+                && CoachPolicy.fileCleanup("APK 지워 줘") == null, "");
+        check("보이지 않는 방향 글자가 붙은 이름도 파일 (\\u200e·\\u2068…\\u2069)", CoachPolicy.fileName("jarvis-coach-1.3.apk\u200e")
+                && CoachPolicy.fileName("\u2068jarvis-coach-1.3.apk\u2069") && "jarvis-coach-1.3.apk".equals(new CoachPolicy.FileRow("\u200fjarvis-coach-1.3.apk\u200e ", "").name), "");
+        List<CoachPolicy.FileRow> inv = new java.util.ArrayList<>();
+        inv.add(new CoachPolicy.FileRow("\u2068jarvis-coach-1.3.apk\u2069", "514KB"));
+        inv.add(new CoachPolicy.FileRow("\u2068jarvis-coach-1.1.apk\u2069", "514KB"));
+        check("보이지 않는 글자가 붙어도 옛 버전 고르기", CoachPolicy.cleanupTargets(inv, true, false).get(0).equals(Arrays.asList("jarvis-coach-1.1.apk")),
+                CoachPolicy.cleanupTargets(inv, true, false));
+        check("파일 앱 화면에서는 '필요 없는 거 지워 줘'·'여기 정리해 줘'도 파일 정리", Arrays.equals(CoachPolicy.fileCleanupHere("필요 없는 거 지워 줘"), new boolean[]{true, true})
+                && CoachPolicy.fileCleanupHere("여기 정리해 줘") != null && CoachPolicy.fileCleanupHere("중복 지워") != null, "");
+        check("파일 앱이어도 '이거 지워 줘'(무엇인지 말 없음)·사진 말은 정리 아님", CoachPolicy.fileCleanupHere("이거 지워 줘") == null
+                && CoachPolicy.fileCleanupHere("중복 사진 지워 줘") == null && CoachPolicy.fileCleanupHere("구버전 앱 열어 줘") == null, "");
+        check("파일 앱: 삼성 내 파일·구글 Files 는 맞고 카톡·갤러리는 아님", CoachPolicy.fileApp("com.sec.android.app.myfiles")
+                && CoachPolicy.fileApp("com.google.android.apps.nbu.files") && !CoachPolicy.fileApp("com.kakao.talk")
+                && !CoachPolicy.fileApp("com.sec.android.gallery3d") && !CoachPolicy.fileApp(""), "");
+        String sn = CoachPolicy.cleanupSeen(seen, false);
+        check("지울 게 없을 때 폰에만 보일 설명: 본 파일 이름 + 못 넘겼으면 그렇다고", sn.contains("jarvis-coach-1.3.apk") && sn.contains("넘어가지 않아")
+                && !CoachPolicy.cleanupSeen(seen, true).contains("넘어가지"), sn);
+        List<CoachPolicy.FileRow> twelve = new java.util.ArrayList<>();
+        for (int i = 0; i < 12; i++) twelve.add(new CoachPolicy.FileRow("f" + i + ".txt", ""));
+        check("본 파일 이름은 8개까지 + '외 N개'", CoachPolicy.cleanupSeen(twelve, true).contains("외 4개") && !CoachPolicy.cleanupSeen(twelve, true).contains("f8.txt"), "");
 
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");

@@ -117,6 +117,7 @@ public class CoachService extends AccessibilityService {
     private volatile String pendingHint, extraHint;
     private LinearLayout rowTeach, rowOffer, rowDo;
     private volatile long taskEndAt;
+    private volatile String localNote; // 1.16 폰 말풍선에만 보이는 덧말 (파일 이름 등 — 서버로 가는 기록에는 넣지 않음)
     private CoachPolicy.Tip tipShown;
     private TextView bOffer;
     private boolean ttsReady;
@@ -784,6 +785,7 @@ public class CoachService extends AccessibilityService {
         if (CoachPolicy.KIND_KAKAO.equals(cmd.kind)) CoachPolicy.applyAlias(cmd, al); // 1.8: '와이프' → 진짜 방 이름
         cmd.heard = kt;
         boolean[] fc = CoachPolicy.fileCleanup(text); // 1.15 파일 목록 화면에 닿으면 폰 안에서 끝까지
+        if (fc == null && CoachPolicy.fileApp(currentPkg())) fc = CoachPolicy.fileCleanupHere(text); // 1.16 내 파일에서 '필요 없는 거 지워 줘'
         if (fc != null) {
             cmd.fileWanted = true;
             cmd.fileOld = fc[0];
@@ -1156,6 +1158,7 @@ public class CoachService extends AccessibilityService {
         planRunning = true;
         planStop = false;
         String result;
+        localNote = null;
         try {
             result = loop(cmd);
         } catch (RuntimeException e) {
@@ -1182,10 +1185,13 @@ public class CoachService extends AccessibilityService {
             stuckAt = 0;
         }
         final String end = result;
+        final String note = localNote;
+        localNote = null;
+        final String shown = note == null || note.isEmpty() ? end : end + "\n" + note;
         ui(() -> {
             refreshRing();
-            if (stuckNow) showStuck(end);
-            else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : "시키기", end, false);
+            if (stuckNow) showStuck(shown);
+            else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : "시키기", shown, false);
         });
         afterTask(cmd.heard, end);
     }
@@ -2556,10 +2562,10 @@ public class CoachService extends AccessibilityService {
             AccessibilityNodeInfo n = q.poll();
             if (n == null || !n.isVisibleToUser()) continue;
             CharSequence t = n.getText();
-            if (t != null && !n.isEditable() && CoachPolicy.fileName(t.toString().trim())) {
+            if (t != null && !n.isEditable() && CoachPolicy.fileName(t.toString())) {
                 AccessibilityNodeInfo row = n;
                 while (row != null && !row.isClickable()) row = row.getParent();
-                out.add(new CoachPolicy.FileRow(t.toString().trim(), row == null ? "" : CoachPolicy.sizeOf(texts(row))));
+                out.add(new CoachPolicy.FileRow(t.toString(), row == null ? "" : CoachPolicy.sizeOf(texts(row))));
             }
             for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
         }
@@ -2572,7 +2578,7 @@ public class CoachService extends AccessibilityService {
         if (root == null) return null;
         try {
             for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(name)) {
-                if (!n.isVisibleToUser() || !name.contentEquals(str(n.getText()).trim())) continue;
+                if (!n.isVisibleToUser() || !name.equals(CoachPolicy.normName(str(n.getText())))) continue;
                 AccessibilityNodeInfo row = n;
                 while (row != null && !row.isClickable() && !row.isLongClickable()) row = row.getParent();
                 return row == null ? n : row;
@@ -2641,14 +2647,57 @@ public class CoachService extends AccessibilityService {
     }
 
     private void scrollTop() {
-        String last = namesSig();
-        for (int i = 0; i < 10 && !planStop; i++) {
-            scroll("up");
-            if (!sleep(450)) return;
-            String now = namesSig();
-            if (now.equals(last)) return;
-            last = now;
+        for (int i = 0; i < 12 && !planStop; i++) if (!scrollList(false)) return;
+    }
+
+    /** 파일 이름이 들어 있는 목록 (이름 글자의 넘길 수 있는 조상) — 위의 '전체·AJ GA HUB…' 칩 줄이나 바깥 틀이 아니라. */
+    private AccessibilityNodeInfo fileListNode() {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t != null && !n.isEditable() && CoachPolicy.fileName(t.toString())) {
+                for (AccessibilityNodeInfo p = n.getParent(); p != null; p = p.getParent()) if (p.isScrollable()) return p;
+                return null;
+            }
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
         }
+        return null;
+    }
+
+    /**
+     * 1.16 파일 목록 한 쪽 넘기기 (찰스님 캡처: '파일 7개 확인' = 화면에 보이는 수 — 예전 scroll() 은 가장 큰 넘길 거리에 '넘겨'만 보내고
+     * 움직였는지 보지 않았다). 목록 자체에 넘기기 → 이름이 안 바뀌면 그 목록 안에서 손가락으로 밀기. 움직였으면 true.
+     */
+    private boolean scrollList(boolean down) {
+        String before = namesSig();
+        AccessibilityNodeInfo list = fileListNode();
+        if (list != null) {
+            try {
+                list.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+            } catch (RuntimeException ignored) {
+                // 손가락으로
+            }
+            if (!sleep(500)) return false;
+            if (!namesSig().equals(before)) return true;
+        }
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        Rect r = new Rect();
+        if (list != null) list.getBoundsInScreen(r);
+        if (r.height() < dp(160) || r.width() < dp(120)) r.set(0, (int) (m.heightPixels * 0.30f), m.widthPixels, (int) (m.heightPixels * 0.92f));
+        float x = r.left + r.width() * 0.5f;
+        float a = r.top + r.height() * 0.85f, b = r.top + r.height() * 0.25f;
+        Path p = new Path();
+        p.moveTo(x, down ? a : b);
+        p.lineTo(x, down ? b : a);
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 450)).build());
+        if (!sleep(700)) return false;
+        return !namesSig().equals(before);
     }
 
     /**
@@ -2662,18 +2711,20 @@ public class CoachService extends AccessibilityService {
         boolean wasSelect = selectMode();
         scrollTop();
         Map<String, CoachPolicy.FileRow> all = new java.util.LinkedHashMap<>();
-        int still = 0;
-        for (int page = 0; page < 14 && still < 2; page++) {
-            int before = all.size();
+        boolean moved = false;
+        for (int page = 0; page < 20; page++) {
             for (CoachPolicy.FileRow r : fileRows()) all.putIfAbsent(r.name, r);
-            still = all.size() == before ? still + 1 : 0;
-            scroll("down");
-            if (!sleep(450)) return "■ 멈췄어요.";
+            if (planStop) return "■ 멈췄어요.";
+            if (!scrollList(true)) break; // 끝까지 왔거나 넘길 수 없음
+            moved = true;
         }
+        for (CoachPolicy.FileRow r : fileRows()) all.putIfAbsent(r.name, r);
         List<List<String>> tk = CoachPolicy.cleanupTargets(new ArrayList<>(all.values()), cmd.fileOld, cmd.fileCopies);
         List<String> del = tk.get(0), keep = tk.get(1);
-        if (del.isEmpty()) return "✅ 지울 옛 버전·복사본이 없어요 (파일 " + all.size() + "개 확인"
-                + (keep.isEmpty() ? "" : " · 최신: " + String.join(", ", keep.subList(0, Math.min(3, keep.size())))) + ").";
+        if (del.isEmpty()) {
+            localNote = CoachPolicy.cleanupSeen(new ArrayList<>(all.values()), moved);
+            return "✅ 지울 옛 버전·복사본이 없어요 (파일 " + all.size() + "개 확인).";
+        }
         progress("🗂 지울 것 " + del.size() + "개 · 남길 것 " + keep.size() + "개 — 고르는 중…");
         scrollTop();
         java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
@@ -2702,8 +2753,8 @@ public class CoachService extends AccessibilityService {
             }
             if (picked.size() >= del.size()) break;
             idle = any ? 0 : idle + 1;
-            scroll("down");
-            if (!sleep(450)) return "■ 멈췄어요.";
+            if (planStop) return "■ 멈췄어요.";
+            if (!scrollList(true)) idle = 3;
         }
         if (picked.isEmpty()) return "지울 파일을 화면에서 고르지 못했어요 — 남은 건 직접 해 주세요.";
         int shown = CoachPolicy.selectedCount(screenTexts());
@@ -2711,7 +2762,10 @@ public class CoachService extends AccessibilityService {
             return "고른 개수가 맞지 않아(예상 " + picked.size() + "개, 화면 " + shown + "개) 지우지 않았어요 — 화면을 확인해 주세요.";
         for (String k : keep) {
             AccessibilityNodeInfo row = rowOf(k);
-            if (row != null && Boolean.TRUE.equals(checkedOf(row))) return "남길 파일('" + k + "')이 골라져 있어 지우지 않았어요 — 그 파일 체크를 풀어 주세요.";
+            if (row != null && Boolean.TRUE.equals(checkedOf(row))) {
+                localNote = "남길 파일: " + k;
+                return "남길 파일이 골라져 있어 지우지 않았어요 — 그 파일 체크를 풀어 주세요.";
+            }
         }
         AccessibilityNodeInfo delBtn = findButton("삭제", "휴지통으로 이동", "Delete", "Move to trash");
         List<String> pl = new ArrayList<>(picked);
@@ -2732,8 +2786,8 @@ public class CoachService extends AccessibilityService {
             sleep(1200);
             waitSettle();
         }
-        return "✅ 고른 " + pl.size() + "개를 휴지통으로 옮겼어요" + (keep.isEmpty() ? "" : " (남김: " + String.join(", ", keep.subList(0, Math.min(3, keep.size()))) + ")")
-                + ". 내 파일 → 휴지통에서 30일 안에 되살릴 수 있어요.";
+        if (!keep.isEmpty()) localNote = "남김: " + String.join(", ", keep.subList(0, Math.min(4, keep.size()))) + (keep.size() > 4 ? " 외 " + (keep.size() - 4) + "개" : "");
+        return "✅ 고른 " + pl.size() + "개를 휴지통으로 옮겼어요. 내 파일 → 휴지통에서 30일 안에 되살릴 수 있어요.";
     }
 
     // ---------- 1.12 이어서 대화 ----------

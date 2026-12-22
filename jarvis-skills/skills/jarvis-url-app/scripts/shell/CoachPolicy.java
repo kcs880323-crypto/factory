@@ -1364,7 +1364,7 @@ final class CoachPolicy {
         final String name, size;
 
         FileRow(String name, String size) {
-            this.name = name == null ? "" : name;
+            this.name = normName(name);
             this.size = size == null ? "" : size;
         }
     }
@@ -1379,10 +1379,18 @@ final class CoachPolicy {
     private static final Pattern DUPFILE_WORD = Pattern.compile("중복|복사본|겹치는|같은 ?파일|두 ?개씩", Pattern.CASE_INSENSITIVE);
     private static final Pattern NEEDLESS_WORD = Pattern.compile("필요 ?없|안 ?쓰는|쓸모 ?없|불필요|정리", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern INVISIBLE = Pattern.compile("[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]");
+
+    /** 1.16 화면 글자의 보이지 않는 방향 표시(\\u200e·\\u2068 등)를 빼고 다듬은 이름 — 삼성 내 파일이 이름에 붙이면 파일로 못 알아봤다. */
+    static String normName(String s) {
+        return s == null ? "" : INVISIBLE.matcher(s).replaceAll("").trim();
+    }
+
     /** 파일 이름처럼 보이는 글자인지 (확장자에 글자가 하나는 있어야 — '1.9'·'12.40' 은 아님). */
     static boolean fileName(String s) {
         if (s == null) return false;
-        Matcher m = FILE_NAME.matcher(s.trim());
+        s = normName(s);
+        Matcher m = FILE_NAME.matcher(s);
         return m.matches() && m.group(1).matches(".*[A-Za-z].*") && !lower(s).startsWith("http");
     }
 
@@ -1411,17 +1419,56 @@ final class CoachPolicy {
         }
     }
 
-    /** 파일 정리 말이면 {옛 버전 APK 지우기, 복사본 지우기}, 아니면 null. 사진 말은 1.7 사진 정리 창, 다른 앱(드라이브 등) 말은 평소 계획으로. */
+    private static final Pattern CLEAN_FILE_WORD = Pattern.compile("버전|version|폴더|설치 ?파일", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 파일 정리 말이면 {옛 버전 APK 지우기, 복사본 지우기}, 아니면 null. 사진 말은 1.7 사진 정리 창, 다른 앱(드라이브 등) 말은 평소 계획으로.
+     * 1.16 (찰스님 캡처: 1.1·1.2·1.3 이 보이는데 '지울 옛 버전·복사본이 없어요'): '중복'·'필요 없는'에는 같은 앱의 옛 버전도 들어간다
+     * (찰스님에게는 버전만 다른 APK 여러 개가 '중복'). '구버전'만이면 옛 버전만.
+     */
     static boolean[] fileCleanup(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").trim();
         if (!DELETE_WORD.matcher(s).find() || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
-        boolean apk = APK_WORD.matcher(s).find();
-        if (!apk && !FILE_WORD.matcher(s).find()) return null;
+        if (!APK_WORD.matcher(s).find() && !FILE_WORD.matcher(s).find() && !CLEAN_FILE_WORD.matcher(s).find()) return null;
+        return cleanupKinds(s);
+    }
+
+    /** 1.16 지금 화면이 파일 앱(내 파일·Files)이면 '필요 없는 거 지워 줘'·'여기 정리해 줘'처럼 파일이라는 말이 없어도 파일 정리. */
+    static boolean[] fileCleanupHere(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!DELETE_WORD.matcher(s).find() || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
+        return cleanupKinds(s);
+    }
+
+    private static boolean[] cleanupKinds(String s) {
         boolean old = OLD_WORD.matcher(s).find(), dup = DUPFILE_WORD.matcher(s).find(), needless = NEEDLESS_WORD.matcher(s).find();
-        boolean apkOld = (apk && (old || dup || needless)) || needless || (old && !apk);
-        boolean copies = dup || needless;
-        return apkOld || copies ? new boolean[]{apkOld, copies} : null;
+        if (!old && !dup && !needless) return null;
+        return new boolean[]{true, dup || needless};
+    }
+
+    /** 파일 앱인지 (삼성 내 파일·구글 Files·이름에 file manager). */
+    static boolean fileApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String p = lower(pkg);
+        return p.equals(MYFILES) || p.equals(GOOGLE_FILES) || p.contains("filemanager") || p.contains("fileexplorer") || p.endsWith(".files");
+    }
+
+    /** 1.16 지울 것이 없을 때 폰에서만 보여 줄 설명: 본 파일 이름(최대 8개)과 같은 앱의 버전 묶음. 서버로 보내는 기록에는 넣지 않는다. */
+    static String cleanupSeen(List<FileRow> rows, boolean scrolled) {
+        StringBuilder b = new StringBuilder("본 파일: ");
+        int k = 0;
+        for (FileRow r : rows) {
+            if (k == 8) {
+                b.append(" 외 ").append(rows.size() - 8).append("개");
+                break;
+            }
+            b.append(k++ == 0 ? "" : ", ").append(r.name);
+        }
+        if (rows.isEmpty()) b.append("없음");
+        if (!scrolled) b.append("\n(목록이 넘어가지 않아 화면에 보이는 것만 봤어요 — 더 있다면 아래로 내린 뒤 다시 시켜 주세요)");
+        return b.toString();
     }
 
     private static final class Ver {
