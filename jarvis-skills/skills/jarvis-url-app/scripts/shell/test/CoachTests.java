@@ -497,6 +497,119 @@ public class CoachTests {
         check("글자가 같으면 같은 값, 다르면 다른 값", CoachPolicy.signature("p", a1).equals(CoachPolicy.signature("p", new JSONArray().put(n)))
                 && !CoachPolicy.signature("p", a1).equals(CoachPolicy.signature("p", a2)), "");
 
+
+        System.out.println("1.14 길게 누르기·배우기 (찰스님 '내 파일에서 삭제 기능을 못 찾아 — 대화하며, 내가 해 준 걸 기억해서 다음에')");
+        CoachPolicy.Action lc = CoachPolicy.action(new JSONObject().put("type", "long_click").put("target_text", "a.apk"));
+        check("long_click 동작을 읽는다", lc != null && "long_click".equals(lc.type), lc);
+        CoachPolicy.Action lcd = CoachPolicy.action(new JSONObject().put("type", "long_click").put("target_text", "삭제"));
+        check("길게 누르기도 위험 버튼('삭제')이면 확인", CoachPolicy.needsConfirm(lcd, "", "") && !CoachPolicy.needsConfirm(lc, "a.apk", ""), "");
+        check("말로 가르치기: '기억해, …'", "내 파일에서 삭제는 파일을 길게 누르면 나와".equals(CoachPolicy.learnTip("기억해, 내 파일에서 삭제는 파일을 길게 누르면 나와")),
+                CoachPolicy.learnTip("기억해, 내 파일에서 삭제는 파일을 길게 누르면 나와"));
+        check("말로 가르치기: '… 기억해 줘'", "카톡 요약은 세 줄로".equals(CoachPolicy.learnTip("카톡 요약은 세 줄로 기억해 줘")),
+                CoachPolicy.learnTip("카톡 요약은 세 줄로 기억해 줘"));
+        check("말로 가르치기: '… 있다고 기억해 둬' · '…라고 외워 줘'", "삭제는 점 세 개 메뉴에 있다고".equals(CoachPolicy.learnTip("삭제는 점 세 개 메뉴에 있다고 기억해 둬"))
+                && "와이프 생일은 3월 2일".equals(CoachPolicy.learnTip("와이프 생일은 3월 2일이라고 외워 줘")),
+                CoachPolicy.learnTip("삭제는 점 세 개 메뉴에 있다고 기억해 둬") + " / " + CoachPolicy.learnTip("와이프 생일은 3월 2일이라고 외워 줘"));
+        check("말로 가르치기: '다음부터 …'", "유튜브는 소리 끄고 열어 줘".equals(CoachPolicy.learnTip("다음부터는 유튜브는 소리 끄고 열어 줘")),
+                CoachPolicy.learnTip("다음부터는 유튜브는 소리 끄고 열어 줘"));
+        check("내용 없는 '기억해 줘'·'다음부터 이렇게 해' → 빈 글(무엇을 기억할지 묻기)",
+                "".equals(CoachPolicy.learnTip("기억해 줘")) && "".equals(CoachPolicy.learnTip("다음부터 이렇게 해 줘")), "");
+        check("가르치는 말이 아니면 null (평소 명령·'배운 거 보여 줘')", CoachPolicy.learnTip("내 파일 열어서 중복 파일 지워 줘") == null
+                && CoachPolicy.learnTip("배운 거 보여 줘") == null && CoachPolicy.learnTip("유튜브 열어 줘") == null, "");
+        check("'배운 거 보여 줘'·'기억한 거 알려 줘' → 목록", CoachPolicy.learnList("배운 거 보여 줘") && CoachPolicy.learnList("기억한 것 알려 줘")
+                && !CoachPolicy.learnList("유튜브 열어 줘"), "");
+        check("보여 주기 시작: '가르쳐 줄게 중복 파일 지우기' → 목표", "중복 파일 지우기".equals(CoachPolicy.teachStart("가르쳐 줄게 중복 파일 지우기")),
+                CoachPolicy.teachStart("가르쳐 줄게 중복 파일 지우기"));
+        check("보여 주기 시작: '중복 파일 지우는 법 보여 줄게' → '중복 파일 지우'", "중복 파일 지우".equals(CoachPolicy.teachStart("중복 파일 지우는 법 보여 줄게")),
+                CoachPolicy.teachStart("중복 파일 지우는 법 보여 줄게"));
+        check("보여 주기 시작: '내가 보여 줄게' → 빈 목표(막혔던 일)", "".equals(CoachPolicy.teachStart("내가 보여 줄게")), CoachPolicy.teachStart("내가 보여 줄게"));
+        check("'알려 줘'(부탁)는 보여 주기 아님", CoachPolicy.teachStart("날씨 알려 줘") == null && CoachPolicy.teachStart("유튜브 열어 줘") == null, "");
+        check("보여 주기 끝·취소 말", CoachPolicy.teachEnd("다 했어") && CoachPolicy.teachEnd("끝") && CoachPolicy.teachEnd("됐어요")
+                && !CoachPolicy.teachEnd("다 했어 이제 유튜브 열어") && CoachPolicy.teachCancel("취소") && CoachPolicy.teachCancel("배우기 취소"), "");
+        check("막힌 뒤 설명으로 보는 말", CoachPolicy.looksLikeHint("파일을 길게 누르면 아래에 삭제가 나와") && CoachPolicy.looksLikeHint("오른쪽 위 점 세 개 눌러서 편집")
+                && !CoachPolicy.looksLikeHint("유튜브 열어 줘") && !CoachPolicy.looksLikeHint("카톡 와이프한테 곧 간다고 보내 줘"), "");
+        check("다시 시킬 목표에 설명을 붙임", CoachPolicy.retryGoal("중복 파일 지워", "길게 눌러").contains("찰스님 설명: 길게 눌러"), "");
+        check("막힘 판정: 못 찾음·물어봄은 막힘, 끝남·멈춤·보호·로그인·서버 못 닿음·취소는 아님",
+                CoachPolicy.stuck("누를 버튼('삭제')을 찾지 못했어요.") && CoachPolicy.stuck("❓ 어떤 파일인가요?")
+                        && CoachPolicy.stuck("열 번까지 해 봤지만 끝나지 않아 멈췄어요. 남은 건 직접 해 주세요.")
+                        && !CoachPolicy.stuck("✅ 다 했어요.") && !CoachPolicy.stuck("■ 멈췄어요.") && !CoachPolicy.stuck("🔒 보호하는 앱이라 멈췄어요.")
+                        && !CoachPolicy.stuck("🔑 로그인이 필요해요") && !CoachPolicy.stuck("코치 서버에 닿지 못했어요 (x).")
+                        && !CoachPolicy.stuck("취소했어요 — 누르지 않았어요."), "");
+
+        CoachPolicy.Step s1 = CoachPolicy.step(true, "com.sec.android.app.myfiles", "내 파일", "jarvis-coach-1.13 (1).apk 530KB", "", "com.sec.android.app.myfiles:id/name",
+                false, "app.jarvis.web.myjarvis.coach", "com.sec.android.app.launcher");
+        check("보여 주기 단계: 길게 누름·글자·짧은 이름", s1 != null && "long_click".equals(s1.type) && s1.id.equals("name")
+                && s1.text.startsWith("jarvis-coach") && CoachPolicy.stepLabel(s1).startsWith("길게 누름 '"), s1 == null ? "null" : s1.json());
+        check("보여 주기 단계를 적지 않는 곳: 비밀번호 칸·우리 앱·홈 화면·런처·은행 앱·글자 없음",
+                CoachPolicy.step(false, "com.x", "x", "1234", "", "", true, "own", "home") == null
+                        && CoachPolicy.step(false, "own", "자비스 코치", "버튼", "", "", false, "own", "home") == null
+                        && CoachPolicy.step(false, "home", "One UI 홈", "내 파일", "", "", false, "own", "home") == null
+                        && CoachPolicy.step(false, "com.sec.android.app.launcher", "", "내 파일", "", "", false, "own", "") == null
+                        && CoachPolicy.step(false, "com.kbstar.kbbank", "KB스타뱅킹", "이체", "", "", false, "own", "home") == null
+                        && CoachPolicy.step(false, "com.x", "x", "", "", "", false, "own", "home") == null, "");
+        CoachPolicy.Step s2 = CoachPolicy.step(false, "com.x", "x", "카드 1234-5678-9012-3456", "", "", false, "own", "home");
+        check("보여 주기 단계: 긴 숫자(카드 번호)는 가림", s2 != null && s2.text.contains("[숫자]") && !s2.text.contains("9012"), s2 == null ? "null" : s2.text);
+
+        CoachPolicy.Recipe rc = new CoachPolicy.Recipe();
+        rc.goal = "내 파일에서 중복 파일 지우기";
+        rc.label = "내 파일";
+        rc.pkg = "com.sec.android.app.myfiles";
+        rc.at = 1;
+        rc.steps.add(s1);
+        CoachPolicy.Step del = CoachPolicy.step(false, "com.sec.android.app.myfiles", "내 파일", "삭제", "", "", false, "own", "home");
+        rc.steps.add(del);
+        CoachPolicy.Recipe rc2 = CoachPolicy.Recipe.of(new JSONObject(rc.json().toString()));
+        check("배운 방법 저장·읽기 그대로", rc2 != null && rc2.goal.equals(rc.goal) && rc2.steps.size() == 2 && "long_click".equals(rc2.steps.get(0).type)
+                && "삭제".equals(rc2.steps.get(1).text), rc2 == null ? "null" : rc2.json());
+        check("깨진 방법(단계 없음·패키지 이상)은 버림", CoachPolicy.Recipe.of(new JSONObject().put("goal", "x").put("steps", new JSONArray())) == null
+                && CoachPolicy.Step.of(new JSONObject().put("pkg", "a b").put("text", "x")) == null, "");
+        check("참고 글: 목표·단계 순서", rc.hint().contains("내 파일에서 중복 파일 지우기") && rc.hint().contains("1) 길게 누름") && rc.hint().contains("2) 누름 '삭제'")
+                && rc.hint().length() <= 500, rc.hint());
+        List<CoachPolicy.Recipe> rcl = new java.util.ArrayList<>();
+        CoachPolicy.Recipe wifi = new CoachPolicy.Recipe();
+        wifi.goal = "와이파이 꺼 줘";
+        wifi.pkg = "com.android.settings";
+        wifi.steps.add(CoachPolicy.step(false, "com.android.settings", "설정", "Wi-Fi", "", "", false, "own", "home"));
+        rcl.add(wifi);
+        rcl.add(rc);
+        check("비슷한 말이면 배운 방법: '내파일에서 중복된 파일 지워 줘' → 중복 파일 지우기",
+                CoachPolicy.matchRecipe("내파일에서 중복된 파일 지워 줘", rcl) == 1, CoachPolicy.similar("내파일에서 중복된 파일 지워 줘", rc.goal));
+        check("다른 일이면 아님: '내 파일에서 큰 파일 지워 줘'·'와이파이 켜 줘'·'유튜브 열어 줘'",
+                CoachPolicy.matchRecipe("내 파일에서 큰 파일 지워 줘", rcl) == -1 && CoachPolicy.matchRecipe("와이파이 켜 줘", rcl) == -1
+                        && CoachPolicy.matchRecipe("유튜브 열어 줘", rcl) == -1,
+                CoachPolicy.similar("내 파일에서 큰 파일 지워 줘", rc.goal) + " / " + CoachPolicy.similar("와이파이 켜 줘", wifi.goal));
+        check("같은 말이면 1.0", CoachPolicy.similar("와이파이 꺼 줘", "와이파이 꺼 줘") >= 0.99, "");
+
+        List<String[]> apps2 = Arrays.asList(new String[]{"com.sec.android.app.myfiles", "내 파일"}, new String[]{"com.google.android.youtube", "YouTube"},
+                new String[]{"com.x.my", "내"});
+        String[] ma = CoachPolicy.mentionedApp("내 파일에서 삭제는 길게 누르면 나와", apps2);
+        check("말에 나온 앱(가장 긴 이름): '내 파일'", ma != null && ma[0].equals("com.sec.android.app.myfiles"), ma == null ? "null" : ma[0]);
+        check("앱이 안 나오면 null", CoachPolicy.mentionedApp("삭제는 길게 누르면 나와", apps2) == null, "");
+
+        List<CoachPolicy.Tip2> tl = new java.util.ArrayList<>();
+        CoachPolicy.Tip2 tp1 = CoachPolicy.Tip2.of(new JSONObject().put("pkg", "com.sec.android.app.myfiles").put("label", "내 파일").put("text", "길게 누르면 삭제"));
+        CoachPolicy.Tip2 tp2 = CoachPolicy.Tip2.of(new JSONObject().put("pkg", "com.kakao.talk").put("label", "카카오톡").put("text", "요약은 세 줄"));
+        CoachPolicy.Tip2 tp3 = CoachPolicy.Tip2.of(new JSONObject().put("pkg", "").put("text", "존댓말로 답해"));
+        tl.add(tp1);
+        tl.add(tp2);
+        tl.add(tp3);
+        JSONArray lf = CoachPolicy.learnedFor("com.sec.android.app.myfiles", tl, rcl);
+        String lfs = lf.toString();
+        check("계획 참고(learned): 그 앱 메모·그 앱 방법·모든 앱 메모·기본 요령, 다른 앱(카톡) 메모는 빼고",
+                lfs.contains("길게 누르면 삭제") && lfs.contains("중복 파일 지우기") && lfs.contains("존댓말로 답해") && lfs.contains("저장공간 분석")
+                        && !lfs.contains("요약은 세 줄") && !lfs.contains("와이파이"), lfs);
+        int total = 0;
+        for (int i = 0; i < lf.length(); i++) total += lf.optString(i).length();
+        check("계획 참고: 8개·1500자까지", lf.length() <= 8 && total <= 1500, lf.length() + "/" + total);
+        JSONArray lo = CoachPolicy.learnedFor("com.other", tl, rcl);
+        check("다른 앱 화면이면 모든 앱 메모 + 기본 요령(길게 누르기)만", lo.toString().contains("존댓말") && lo.toString().contains("길게 누르면(long_click)")
+                && !lo.toString().contains("길게 누르면 삭제") && !lo.toString().contains("중복 파일 지우기"), lo);
+        JSONArray lc2 = CoachPolicy.learnedForCommand("내 파일 열어서 필요없거나 중복되는 파일 삭제해 줘", tl);
+        check("/command 참고: 파일 정리 말이면 파일 앱 안내 + 말에 나온 앱(내 파일) 메모", lc2.toString().contains(CoachPolicy.MYFILES)
+                && lc2.toString().contains("길게 누르면 삭제") && !lc2.toString().contains("요약은 세 줄"), lc2);
+        check("Tip2 저장·읽기, 빈 내용은 버림", CoachPolicy.Tip2.of(new JSONObject(tp1.json().toString())).text.equals("길게 누르면 삭제")
+                && CoachPolicy.Tip2.of(new JSONObject().put("text", "")) == null, "");
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

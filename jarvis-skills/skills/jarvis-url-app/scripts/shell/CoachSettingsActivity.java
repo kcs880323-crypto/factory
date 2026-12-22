@@ -33,9 +33,14 @@ import java.util.Date;
 import java.util.Locale;
 
 public class CoachSettingsActivity extends Activity {
+    /** 1.14 '배운 거 보여 줘' — 📘 배운 것이 보이게 내려 준다. */
+    static final String EXTRA_LEARNED = "learned";
     private static final int INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139), GREEN = Color.rgb(22, 163, 74),
             RED = Color.rgb(220, 38, 38);
     private LinearLayout panel;
+    private ScrollView scrollView;
+    private TextView learnedTitle;
+    private boolean wantLearned;
     private String server = "확인 중…";
     private int serverColor = GRAY;
     private int seq;
@@ -48,6 +53,8 @@ public class CoachSettingsActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setOnClickListener(v -> finish());
         ScrollView scroll = new ScrollView(this);
+        scrollView = scroll;
+        wantLearned = getIntent() != null && getIntent().getBooleanExtra(EXTRA_LEARNED, false);
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(22), dp(20), dp(22), dp(14));
@@ -65,6 +72,13 @@ public class CoachSettingsActivity extends Activity {
     }
 
     private String crash;
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        if (i != null && i.getBooleanExtra(EXTRA_LEARNED, false)) wantLearned = true;
+    }
 
     @Override
     protected void onResume() {
@@ -217,6 +231,42 @@ public class CoachSettingsActivity extends Activity {
         button("＋ 별명 추가", v -> addAlias());
         text("쓰는 법: 🎙 시키기에서 '와이프 채팅방 요약해서 답장 보내 줘' · '카톡으로 와이프한테 곧 도착 보내 줘'", 12.5f, GRAY, false);
 
+        // 1.14 배운 것 (찰스님 "안 해 본 것도 같이 대화하면서 혹은 내가 대신 해 준 걸 기억해서 다음에 적용")
+        learnedTitle = text("📘 배운 것", 14, INK, true);
+        java.util.List<CoachPolicy.Recipe> rs = CoachService.recipes(this);
+        java.util.List<CoachPolicy.Tip2> ts = CoachService.tips(this);
+        if (rs.isEmpty() && ts.isEmpty())
+            text("아직 없어요. 말로: '기억해, 내 파일에서 삭제는 파일을 길게 누르면 나와'. 보여 주기: '가르쳐 줄게 중복 파일 지우기' → 직접 하고 얼굴 눌러 [✅ 다 했어요]. "
+                    + "코치가 막히면 다음 말로 방법을 알려 주셔도 돼요.", 12.5f, GRAY, false);
+        for (int i = 0; i < rs.size(); i++) {
+            final int k = i;
+            CoachPolicy.Recipe r = rs.get(i);
+            StringBuilder b = new StringBuilder();
+            for (int j = 0; j < r.steps.size() && j < 6; j++) b.append(j == 0 ? "" : " → ").append(CoachPolicy.stepLabel(r.steps.get(j)));
+            if (r.steps.size() > 6) b.append(" …");
+            text("👀 " + r.goal + (r.label.isEmpty() ? "" : " · " + r.label) + "\n" + b, 12.5f, INK, false);
+            button("   ✕ 이 방법 지우기", v -> {
+                CoachService.removeRecipe(this, k);
+                render();
+            });
+        }
+        for (int i = 0; i < ts.size(); i++) {
+            final int k = i;
+            CoachPolicy.Tip2 t = ts.get(i);
+            button("📝 " + (t.label.isEmpty() ? "" : "[" + t.label + "] ") + t.text + "   ✕", v -> {
+                CoachService.removeTip(this, k);
+                render();
+            });
+        }
+        button("＋ 기억할 것 적기", v -> addTipDialog());
+        text("배운 것은 이 폰에만 저장해요. 시킬 때 그 앱 것만 PC 자비스 계획에 참고로 보내요. 보여 주기는 누른 버튼 이름만 적고 "
+                + "입력한 글자·비밀번호 칸·금융/인증 앱은 적지 않아요. 따라 할 때도 삭제·보내기 같은 버튼은 확인을 받아요.", 12.5f, GRAY, false);
+        if (wantLearned && learnedTitle != null) {
+            wantLearned = false;
+            final TextView lt = learnedTitle;
+            scrollView.post(() -> scrollView.smoothScrollTo(0, Math.max(0, lt.getTop() - dp(8))));
+        }
+
         text("🔒 지키는 것", 14, INK, true);
         text("· 은행·증권·카드·간편결제·인증서·비밀번호 앱은 읽지도, 서버로 보내지도, 시키지도 않아요 (0바이트).\n"
                 + "· 카카오톡·메시지(문자)·텔레그램은 평소엔 보지 않아요. 🎙 시키기에서 그 앱 이름을 넣어 직접 시킬 때만(예: '메세지 열어서 안 읽은 거 다 읽음 처리') 그 앱을 읽고 눌러요 — 보내기·삭제는 확인 카드에서 승인해야 해요.\n"
@@ -233,6 +283,44 @@ public class CoachSettingsActivity extends Activity {
             });
         }
         button("닫기", v -> finish());
+    }
+
+    /** 1.14 기억할 것 적기: 모든 앱에 쓰는 요령 (앱 이름을 넣으면 그 앱 것으로). */
+    private void addTipDialog() {
+        android.widget.EditText tip = new android.widget.EditText(this);
+        tip.setHint("예: 내 파일에서 삭제는 파일을 길게 누르면 아래에 나와");
+        tip.setMinLines(2);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(tip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle("📘 기억할 것")
+                .setView(box)
+                .setPositiveButton("저장", (d, w) -> {
+                    String t = tip.getText().toString().trim();
+                    if (t.length() < 4) {
+                        Toast.makeText(this, "조금 더 자세히 써 주세요", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String[] app = CoachPolicy.mentionedApp(t, launcherApps());
+                    CoachService.addTip(this, app == null ? "" : app[0], app == null ? "" : app[1], t);
+                    render();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private java.util.List<String[]> launcherApps() {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0))
+                if (ri.activityInfo != null) out.add(new String[]{ri.activityInfo.packageName, String.valueOf(ri.loadLabel(pm))});
+        } catch (RuntimeException ignored) {
+            // 목록을 못 읽음
+        }
+        return out;
     }
 
     /** 별명 추가 창: 부를 이름 + 카톡 채팅방 이름 (카톡 채팅 목록에 보이는 그대로). */

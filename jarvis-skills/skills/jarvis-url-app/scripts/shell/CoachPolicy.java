@@ -223,7 +223,7 @@ final class CoachPolicy {
     static boolean needsConfirm(Action a, String nodeText, String nodeDesc) {
         if (a == null) return true;
         if (a.confirmRequired) return true;
-        if ("click".equals(a.type)) return danger(a.targetText, a.targetId, nodeText, nodeDesc);
+        if ("click".equals(a.type) || "long_click".equals(a.type)) return danger(a.targetText, a.targetId, nodeText, nodeDesc);
         return false;
     }
 
@@ -259,7 +259,8 @@ final class CoachPolicy {
 
     // ---------- 서버 답 읽기 ----------
 
-    static final String[] TYPES = {"click", "scroll", "type_text", "back", "home", "open_app", "wait", "ask_user", "done"};
+    // 1.14: long_click — 목록에서 여러 개를 고르거나 지우는 메뉴는 대개 항목을 길게 눌러야 나온다 (찰스님 "내 파일에서 삭제 기능을 못 찾아")
+    static final String[] TYPES = {"click", "long_click", "scroll", "type_text", "back", "home", "open_app", "wait", "ask_user", "done"};
 
     static final class Action {
         String type = "", targetId = "", targetText = "", text = "", direction = "down", pkg = "", appName = "", reason = "";
@@ -996,5 +997,359 @@ final class CoachPolicy {
             if (n != null) b.append('|').append(n.optString("text")).append('/').append(n.optString("desc"));
         }
         return Integer.toHexString(b.toString().hashCode()) + ":" + (nodes == null ? 0 : nodes.length());
+    }
+
+    // ---------- 1.14 배우기 (찰스님 "내 파일 열어서 필요 없거나 중복되는 파일 삭제는 못 하네 — 삭제 기능을 못 찾아. 더 똑똑하게,
+    //            안 해 본 것도 같이 대화하면서 혹은 내가 대신 해 준 걸 기억해서 다음에 적용하는 학습 기능") ----------
+    // ① 말로 가르치기: '기억해 …'·'다음부터 …' → 메모(팁)로 폰에 저장.
+    // ② 같이 대화하며: 코치가 막히면 "어떻게 하는지 말로 알려 주세요" — 다음 말이 설명이면 그걸 참고해 다시 하고, 되면 그 앱의 팁으로 저장.
+    // ③ 보여 주기: [👀 보여 줄게요] → 찰스님이 직접 하는 동안 누른 곳(버튼 글자·설명·이름)만 적어 '방법'으로 저장 →
+    //    다음에 비슷한 말을 하면 그대로 따라 한다 (못 찾는 단계부터는 PC 자비스 계획으로, 위험 버튼은 그때도 확인 카드).
+    // 배운 것은 폰에만 저장한다. 시킨 일의 그 앱 것만 PC 자비스 계획에 참고(learned)로 보낸다.
+    // 입력한 글자(TEXT_CHANGED 는 받지 않음)·비밀번호 칸·금융/인증 앱·홈 화면·우리 앱은 적지 않는다.
+
+    static final int LEARN_MAX_TIPS = 40, LEARN_MAX_RECIPES = 30, RECIPE_MAX_STEPS = 30, TIP_MAX = 200;
+
+    private static final Pattern LEARN_LIST = Pattern.compile(
+            "(배운|기억한|기억하는|외운|가르쳐 ?준|학습한)\\s*(거|것|게|내용|방법|목록)");
+    private static final Pattern TIP_PREFIX = Pattern.compile(
+            "^(?:이거\\s*|이건\\s*)?(?:기억해|외워|배워|메모해)\\s*(?:둬요|둬|두세요|줘요|줘|주세요|놔)?\\s*[:,.!]?\\s*(.*)$");
+    private static final Pattern TIP_SUFFIX = Pattern.compile(
+            "^(.+?)\\s*(?:이?라고|는 ?거|걸|것)?\\s*(?:꼭\\s*|잘\\s*)?(?:기억해|외워|배워|메모해)\\s*(?:둬요|둬|두세요|줘요|줘|주세요|놔)?\\s*[.!~]*$");
+    private static final Pattern TIP_NEXT = Pattern.compile("^(?:다음부터|다음번엔|다음번에는|다음엔|다음에는|앞으로)(?:는|도)?\\s*[,]?\\s*(.+)$");
+    private static final Pattern VAGUE = Pattern.compile("^(?:이렇게|그렇게|저렇게|이대로|그대로|방금처럼|아까처럼)\\s*(?:해|하|좀)?.{0,8}$");
+
+    /** 1.14 '배운 거 보여 줘' 같은 말인지 (자비스 코치 화면의 📘 배운 것을 연다). */
+    static boolean learnList(String text) {
+        return text != null && LEARN_LIST.matcher(text).find() && !TIP_PREFIX.matcher(text.trim()).matches();
+    }
+
+    /**
+     * 1.14 말로 가르치기: '기억해, 내 파일에서 삭제는 길게 누르면 나와' · '… 기억해 줘' · '다음부터 카톡 요약은 세 줄로'.
+     * 가르치는 말이 아니면 null, 가르치는 말인데 내용이 없으면(‘기억해 줘’·‘다음부터 이렇게 해’) 빈 글.
+     */
+    static String learnTip(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (s.isEmpty() || learnList(s)) return null;
+        Matcher m = TIP_PREFIX.matcher(s);
+        String body = null;
+        if (m.matches()) body = m.group(1);
+        else if ((m = TIP_SUFFIX.matcher(s)).matches()) body = m.group(1);
+        else if ((m = TIP_NEXT.matcher(s)).matches()) body = m.group(1);
+        if (body == null) return null;
+        body = body.replaceAll("^[\\s:,.!]+|[\\s,]+$", "").trim();
+        if (body.length() < 4 || VAGUE.matcher(body).matches()) return "";
+        return cut(body, TIP_MAX);
+    }
+
+    private static final Pattern TEACH_START = Pattern.compile(
+            "^(.*?)\\s*(?:내가\\s*)?(?:보여\\s*줄[게께]|가르쳐\\s*줄[게께]|알려\\s*줄[게께]|직접\\s*(?:할[게께]|해\\s*볼[게께])|따라\\s*해\\s*봐|잘\\s*봐\\s*봐|잘\\s*봐)"
+                    + "\\s*(?:요)?\\s*[:,.!]?\\s*(.*)$");
+    private static final Pattern TEACH_END = Pattern.compile(
+            "^(?:다\\s*했어|다\\s*됐어|다\\s*했다|끝났어|끝이야|끝|됐어|완료|그만\\s*배워|여기까지)(?:요)?[.!~]*$");
+    private static final Pattern TEACH_CANCEL = Pattern.compile("^(?:배우기\\s*)?(?:취소|안\\s*배워도\\s*돼|배우지\\s*마)(?:해|요|해\\s*줘)?[.!~]*$");
+
+    /** 1.14 보여 주기 시작: '가르쳐 줄게 중복 파일 지우기' → "중복 파일 지우기", '내가 보여 줄게' → "" (막혔던 일). 아니면 null. */
+    static String teachStart(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        Matcher m = TEACH_START.matcher(s);
+        if (!m.matches()) return null;
+        String goal = (m.group(1) + " " + m.group(2)).trim();
+        goal = goal.replaceAll("(?:하는|는)?\\s*(?:법|방법)\\s*(?:을|를)?$", "").replaceAll("^[\\s:,.]+|[\\s:,.]+$", "").trim();
+        return cut(goal, GOAL_MAX);
+    }
+
+    static boolean teachEnd(String text) {
+        return text != null && TEACH_END.matcher(text.trim()).matches();
+    }
+
+    static boolean teachCancel(String text) {
+        return text != null && TEACH_CANCEL.matcher(text.trim()).matches();
+    }
+
+    private static final Pattern HINT_CUE = Pattern.compile(
+            "길게|꾹|누르면|누르고|눌러서|눌러야|눌러 ?봐|들어가서|들어가면|들어가야|있어|있잖아|나와|나오|보여|하면 ?돼|하면 ?되|해야 ?돼|해야 ?되|"
+                    + "옆에|위에|아래|밑에|오른쪽|왼쪽|메뉴|점 ?세 ?개|더 ?보기|⋮|선택하고|선택해서|체크하고|스크롤|내리면|올리면");
+
+    /** 1.14 같이 대화하며 배우기: 코치가 막힌 뒤의 말이 '어떻게 하는지' 설명인지 (예: '파일을 길게 누르면 아래에 삭제가 나와'). */
+    static boolean looksLikeHint(String text) {
+        if (text == null) return false;
+        String s = text.trim();
+        return s.length() >= 4 && s.length() <= 300 && HINT_CUE.matcher(s).find();
+    }
+
+    /** 막힌 일을 찰스님 설명과 함께 다시 시킬 목표. */
+    static String retryGoal(String goal, String hint) {
+        return cut((goal == null ? "" : goal) + " — 찰스님 설명: " + (hint == null ? "" : hint), GOAL_MAX);
+    }
+
+    /** 시킨 일이 막혀서 끝났는지 (찰스님이 멈춤·보호 앱·로그인·서버 못 닿음·취소는 아니고, 못 찾음·더 못 함·물어봄). */
+    static boolean stuck(String result) {
+        if (result == null || result.isEmpty()) return false;
+        for (String p : new String[]{"✅", "🔒", "■", "🔑", "취소", "📝", "💬", "👋"}) if (result.startsWith(p)) return false;
+        if (result.contains("코치 서버에 닿지") || result.contains("PC 자비스가")) return false;
+        return true;
+    }
+
+    /** 누른 곳 하나 (보여 주기에서 적은 것). */
+    static final class Step {
+        String type = "click", pkg = "", label = "", text = "", desc = "", id = "";
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("type", type).put("pkg", pkg).put("label", label).put("text", text).put("desc", desc).put("id", id);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            return o;
+        }
+
+        static Step of(JSONObject o) {
+            if (o == null) return null;
+            Step s = new Step();
+            s.type = "long_click".equals(o.optString("type")) ? "long_click" : "click";
+            s.pkg = cut(o.optString("pkg", ""), 120);
+            if (!s.pkg.matches("[A-Za-z0-9_.]+")) return null;
+            s.label = cut(o.optString("label", ""), 40);
+            s.text = cut(o.optString("text", ""), 60);
+            s.desc = cut(o.optString("desc", ""), 60);
+            s.id = cut(o.optString("id", ""), 60);
+            if (s.text.isEmpty() && s.desc.isEmpty() && s.id.isEmpty()) return null;
+            return s;
+        }
+
+        String target() {
+            return !text.isEmpty() ? text : !desc.isEmpty() ? desc : id;
+        }
+    }
+
+    /**
+     * 보여 주기에서 찰스님이 누른 것 하나를 적을지: 비밀번호 칸·우리 앱·홈 화면·시스템 막대·금융/인증 앱·글자 없는 곳은 적지 않는다.
+     * 글자는 노드 글자와 같은 규칙(긴 숫자 가림)으로 60자까지.
+     */
+    static Step step(boolean longClick, String pkg, String label, String text, String desc, String viewId, boolean password,
+                     String ownPkg, String homePkg) {
+        if (password || pkg == null || pkg.isEmpty() || !pkg.matches("[A-Za-z0-9_.]+")) return null;
+        String p = lower(pkg);
+        if (pkg.equals(ownPkg) || pkg.equals(homePkg) || p.contains("launcher") || p.equals("com.android.systemui")) return null;
+        if (sensitive(pkg, label)) return null;
+        Step s = new Step();
+        s.type = longClick ? "long_click" : "click";
+        s.pkg = pkg;
+        s.label = cut(label, 40);
+        s.text = cut(clean(text, false), 60);
+        s.desc = cut(clean(desc, false), 60);
+        s.id = cut(shortId(viewId), 60);
+        if (s.text.isEmpty() && s.desc.isEmpty() && s.id.isEmpty()) return null;
+        return s;
+    }
+
+    /** 말풍선·참고용 한 줄: "길게 누름 'a.apk'" · "누름 '삭제'". */
+    static String stepLabel(Step s) {
+        return (s == null ? "" : ("long_click".equals(s.type) ? "길게 누름 '" : "누름 '") + s.target() + "'");
+    }
+
+    /** 배운 방법 하나: 목표(찰스님이 한 말) + 누른 곳들. */
+    static final class Recipe {
+        String goal = "", pkg = "", label = "";
+        long at;
+        final List<Step> steps = new ArrayList<>();
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                JSONArray a = new JSONArray();
+                for (Step s : steps) a.put(s.json());
+                o.put("goal", goal).put("pkg", pkg).put("label", label).put("at", at).put("steps", a);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            return o;
+        }
+
+        static Recipe of(JSONObject o) {
+            if (o == null) return null;
+            Recipe r = new Recipe();
+            r.goal = cut(o.optString("goal", ""), GOAL_MAX);
+            r.pkg = cut(o.optString("pkg", ""), 120);
+            r.label = cut(o.optString("label", ""), 40);
+            r.at = o.optLong("at", 0);
+            JSONArray a = o.optJSONArray("steps");
+            if (a != null) for (int i = 0; i < a.length() && r.steps.size() < RECIPE_MAX_STEPS; i++) {
+                Step s = Step.of(a.optJSONObject(i));
+                if (s != null) r.steps.add(s);
+            }
+            if (r.goal.isEmpty() || r.steps.isEmpty()) return null;
+            if (r.pkg.isEmpty()) r.pkg = r.steps.get(0).pkg;
+            return r;
+        }
+
+        /** PC 자비스 계획에 참고로 보내는 한 줄 (500자까지). */
+        String hint() {
+            StringBuilder b = new StringBuilder("찰스님이 직접 보여 준 방법 — '" + goal + "'" + (label.isEmpty() ? "" : " (" + label + ")") + ": ");
+            for (int i = 0; i < steps.size(); i++) b.append(i == 0 ? "" : ", ").append(i + 1).append(") ").append(stepLabel(steps.get(i)));
+            return cut(b.toString(), 500);
+        }
+    }
+
+    /** 배운 메모(팁) 하나: 어느 앱 것인지(없으면 모든 앱) + 내용. */
+    static final class Tip2 {
+        String pkg = "", label = "", text = "";
+        long at;
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("pkg", pkg).put("label", label).put("text", text).put("at", at);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            return o;
+        }
+
+        static Tip2 of(JSONObject o) {
+            if (o == null) return null;
+            Tip2 t = new Tip2();
+            t.pkg = cut(o.optString("pkg", ""), 120);
+            if (!t.pkg.matches("[A-Za-z0-9_.]*")) t.pkg = "";
+            t.label = cut(o.optString("label", ""), 40);
+            t.text = cut(o.optString("text", ""), TIP_MAX);
+            t.at = o.optLong("at", 0);
+            return t.text.isEmpty() ? null : t;
+        }
+    }
+
+    // 말 비교: 한글 음절 모음(조사·어미처럼 자주 붙는 음절은 뺌) Jaccard 와 두 글자 묶음 Dice 중 큰 값.
+    private static final String SOFT = "줘해요에서를을은는이가좀하기고된거도로으한께게것";
+
+    private static java.util.Set<Character> syllables(String s) {
+        java.util.Set<Character> out = new java.util.HashSet<>();
+        for (char ch : norm(s).toCharArray()) if (Character.isLetterOrDigit(ch) && SOFT.indexOf(ch) < 0) out.add(ch);
+        return out;
+    }
+
+    static double similar(String a, String b) {
+        java.util.Set<Character> x = syllables(a), y = syllables(b);
+        double jac = 0;
+        if (x.size() >= 2 && y.size() >= 2) {
+            java.util.Set<Character> inter = new java.util.HashSet<>(x);
+            inter.retainAll(y);
+            java.util.Set<Character> uni = new java.util.HashSet<>(x);
+            uni.addAll(y);
+            jac = uni.isEmpty() ? 0 : (double) inter.size() / uni.size();
+        }
+        String p = norm(a), q = norm(b);
+        double dice = 0;
+        if (p.length() >= 3 && q.length() >= 3) {
+            java.util.Map<String, Integer> bg = new java.util.HashMap<>();
+            for (int i = 0; i + 1 < p.length(); i++) bg.merge(p.substring(i, i + 2), 1, Integer::sum);
+            int common = 0;
+            for (int i = 0; i + 1 < q.length(); i++) {
+                String k = q.substring(i, i + 2);
+                Integer c = bg.get(k);
+                if (c != null && c > 0) {
+                    common++;
+                    bg.put(k, c - 1);
+                }
+            }
+            dice = 2.0 * common / ((p.length() - 1) + (q.length() - 1));
+        }
+        return Math.max(jac, dice);
+    }
+
+    static final double RECIPE_MATCH = 0.7;
+
+    /** 시킨 말과 가장 비슷한 배운 방법 (0.7 이상) — 없으면 -1. */
+    static int matchRecipe(String text, List<Recipe> recipes) {
+        if (text == null || recipes == null) return -1;
+        int best = -1;
+        double bestScore = RECIPE_MATCH;
+        for (int i = 0; i < recipes.size(); i++) {
+            Recipe r = recipes.get(i);
+            if (r == null) continue;
+            double sc = similar(text, r.goal);
+            if (sc >= bestScore) {
+                best = i;
+                bestScore = sc;
+            }
+        }
+        return best;
+    }
+
+    /** 말에 나온 설치된 앱 ({패키지, 이름} 중 이름이 2글자 이상이고 가장 긴 것). 없으면 null. */
+    static String[] mentionedApp(String text, List<String[]> apps) {
+        if (text == null || apps == null) return null;
+        String t = norm(text);
+        String[] best = null;
+        for (String[] a : apps) {
+            String l = norm(a[1]);
+            if (l.length() >= 2 && t.contains(l) && (best == null || l.length() > norm(best[1]).length())) best = a;
+        }
+        return best;
+    }
+
+    // 기본으로 아는 요령 (기기·버전마다 이름이 조금 다를 수 있어 '보통'으로 적는다 — 계획이 지금 화면을 보고 고른다)
+    static final String SEED_ANY = "목록에서 여러 개를 고르거나 지우는 메뉴는 보통 항목을 길게 누르면(long_click) 나와요. "
+            + "오른쪽 위 ⋮(더보기)에 '편집'·'선택'이 있기도 해요.";
+    static final String MYFILES = "com.sec.android.app.myfiles", GOOGLE_FILES = "com.google.android.apps.nbu.files";
+
+    static List<String> seedTips(String pkg) {
+        List<String> out = new ArrayList<>();
+        if (MYFILES.equals(pkg)) {
+            out.add("삼성 '내 파일': 지우려면 파일을 길게 눌러(long_click) 고른 뒤 아래 '삭제' → '휴지통으로 이동'. 여러 개는 고른 상태에서 하나씩 더 누르거나 위 '전체'.");
+            out.add("삼성 '내 파일': 중복·큰·안 쓰는 파일은 보통 첫 화면 아래쪽 '저장공간 분석'(기기에 따라 '저장공간 관리')에 있어요 — '중복 파일'은 묶음마다 한 개는 남겨요.");
+        } else if (GOOGLE_FILES.equals(pkg)) {
+            out.add("구글 'Files': 첫 화면 '정리' 탭에 '중복 파일'·'큰 파일'·'오래된 다운로드' 추천이 있어요 — 고른 뒤 '삭제'. 하나만 지우려면 파일 옆 ⋮ → '삭제'.");
+        }
+        out.add(SEED_ANY);
+        return out;
+    }
+
+    private static final Pattern FILE_WORD = Pattern.compile("파일|다운로드|문서|apk|저장 ?공간|용량", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * PC 자비스 /plan 에 보내는 참고(learned): 기본 요령 → 그 앱의 메모 → 모든 앱 메모 → 그 앱에서 보여 준 방법.
+     * 8개·1500자까지. 다른 앱의 메모·방법은 보내지 않는다.
+     */
+    static JSONArray learnedFor(String pkg, List<Tip2> tips, List<Recipe> recipes) {
+        List<String> out = new ArrayList<>();
+        if (tips != null) for (Tip2 t : tips) if (!t.pkg.isEmpty() && t.pkg.equals(pkg)) out.add("찰스님이 알려 준 요령" + (t.label.isEmpty() ? "" : " (" + t.label + ")") + ": " + t.text);
+        if (recipes != null) for (Recipe r : recipes) {
+            boolean here = r.pkg.equals(pkg);
+            for (Step s : r.steps) if (s.pkg.equals(pkg)) here = true;
+            if (here) out.add(r.hint());
+        }
+        if (tips != null) for (Tip2 t : tips) if (t.pkg.isEmpty()) out.add("찰스님이 알려 준 요령: " + t.text);
+        out.addAll(seedTips(pkg));
+        return capped(out);
+    }
+
+    /** /command 에 보내는 참고: 모든 앱 메모 + 말에 이름이 나온 앱의 메모 (+ 파일 정리 말이면 파일 앱 안내). */
+    static JSONArray learnedForCommand(String text, List<Tip2> tips) {
+        List<String> out = new ArrayList<>();
+        String t = norm(text);
+        if (tips != null) for (Tip2 x : tips) {
+            if (x.pkg.isEmpty()) out.add("찰스님이 알려 준 요령: " + x.text);
+            else if (norm(x.label).length() >= 2 && t.contains(norm(x.label))) out.add("찰스님이 알려 준 요령 (" + x.label + "): " + x.text);
+        }
+        if (text != null && FILE_WORD.matcher(text).find() && DELETE_WORD.matcher(text).find())
+            out.add("파일 정리·삭제는 삼성 '내 파일'(" + MYFILES + ") 또는 구글 'Files'(" + GOOGLE_FILES + ") 앱에서 해요.");
+        return capped(out);
+    }
+
+    private static JSONArray capped(List<String> items) {
+        JSONArray a = new JSONArray();
+        int total = 0;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String s : items) {
+            if (a.length() >= 8 || s == null || s.isEmpty() || !seen.add(s)) continue;
+            if (total + s.length() > 1500) break;
+            a.put(s);
+            total += s.length();
+        }
+        return a;
     }
 }

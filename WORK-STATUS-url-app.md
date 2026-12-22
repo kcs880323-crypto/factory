@@ -227,3 +227,7 @@
   CoachTests 207. 연락 창구 f30b(PC 부탁 4가지 정리 — 찰스님이 직접도 전달). coach-v13.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(요약·답장 승인 카드·이어서 대화)와 f30b 답 기다림.
 - 연락 창구 12-22 14:10 PC 답 56bf: summarize_reply·open_room·대화 앱 비차단·502(서버 재기동 틈)·history·액션 필드 호환 모두 반영, 서버 재기동 완료.
   → 코치 1.13 은 /plan summary·reply 를 우선 사용(우회로는 칸 없을 때만). 7a4a 로 답, 56bf·5577 done. 남은 것: 찰스님 실기.
+- [ ] **1.14** (찰스님 "내 파일에서 중복·필요 없는 파일 삭제를 못 해 — 삭제 기능을 못 찾아, 대화하며·내가 해 준 걸 기억해서 다음에 적용하는 학습"):
+  long_click 동작, 기본 요령(삼성 내 파일·구글 Files·모든 앱 길게 누르기), 배우기(말로 '기억해'·막히면 다음 말 설명으로 다시 하고 되면 저장·[👀 보여 줄게요]로 누른 곳 기록 → 비슷한 말이면 따라 하기),
+  /plan·/command 에 learned, 코치 화면 📘 배운 것. 새 권한 없음. CoachTests 240. coach-v14.apk 전달. selftest 진행 중($SP/selftestcoach14.log) → 통과하면 publish.
+  PC 부탁: long_click 허용(validate_actions·프롬프트), learned 참고 — 연락 창구로 보냄.
