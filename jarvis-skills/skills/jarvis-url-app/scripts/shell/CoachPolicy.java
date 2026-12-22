@@ -343,6 +343,7 @@ final class CoachPolicy {
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
         boolean fileWanted, fileOld, fileCopies, fileTried; // 1.15 파일 정리 (구버전 APK·복사본)
+        List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
     }
 
@@ -1580,5 +1581,60 @@ final class CoachPolicy {
     /** 1.15 계획이 동작 없이 말만 돌려줄 때 한 번 더 부탁하는 목표 꼬리. */
     static String needActions(String goal) {
         return cut(goal + " (방법 설명만 하지 말고 지금 화면에서 할 동작을 actions 로 주세요 — 길게 누르기는 long_click, 삭제 같은 버튼은 confirm_required)", GOAL_MAX + 120);
+    }
+
+    // ---------- 1.16 기록 한 줄 (CoachLog) ----------
+
+    /** "15:07:42 [파일] 쪽 3: 새 파일 8개" — 줄바꿈은 ' ⏎ ', 300자까지. */
+    static String logLine(long t, String tag, String msg) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(t);
+        String m = msg == null ? "" : msg.replace("\r", "").replace("\n", " ⏎ ");
+        return String.format(Locale.ROOT, "%02d:%02d:%02d [%s] %s", c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE),
+                c.get(java.util.Calendar.SECOND), tag == null ? "" : tag, cut(m, 300));
+    }
+
+    /** 계획 동작을 기록용 한 줄로: "click '삭제'", "type (12자)" — 넣을 글자는 적지 않는다. */
+    static String logAction(Action a) {
+        if (a == null) return "";
+        if ("type_text".equals(a.type)) return "type_text (" + (a.text == null ? 0 : a.text.length()) + "자)";
+        String t = a.targetText == null || a.targetText.isEmpty() ? "" : " '" + cut(a.targetText, 40) + "'";
+        return a.type + t + (a.confirmRequired ? " ⚠확인" : "");
+    }
+
+    /** 배운 방법 단계 중 파일 이름이 아닌 버튼(삭제·휴지통으로 이동 등) — 파일 정리에서 그 이름부터 찾는다. */
+    static List<String> recipeButtons(Recipe r) {
+        List<String> out = new ArrayList<>();
+        if (r == null) return out;
+        for (Step st : r.steps) {
+            String t = st.target();
+            if (t.isEmpty() || fileName(t) || t.length() > 20 || out.contains(t)) continue;
+            out.add(t);
+        }
+        return out;
+    }
+
+    /** 배운 방법에 파일 이름을 누른 단계가 있는지 (그때의 파일은 이미 지워져 그대로 따라 할 수 없다). */
+    static boolean recipeHasFiles(Recipe r) {
+        if (r != null) for (Step st : r.steps) if (fileName(st.target())) return true;
+        return false;
+    }
+
+    private static final Pattern DELETE_BTN = Pattern.compile("삭제|휴지통|지우|delete|trash|bin", Pattern.CASE_INSENSITIVE);
+
+    /** 삭제 버튼 이름: 배운 방법에서 찰스님이 누른 삭제 비슷한 버튼부터, 그다음 기본. ('이동'만은 '옮기기'라 넣지 않는다) */
+    static List<String> deleteButtons(List<String> learned) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        if (learned != null) for (String l : learned) if (l != null && DELETE_BTN.matcher(l).find()) out.add(l.trim());
+        out.addAll(java.util.Arrays.asList("삭제", "휴지통으로 이동", "Delete", "Move to trash"));
+        return new ArrayList<>(out);
+    }
+
+    /** 삭제를 누른 뒤 뜨는 확인 창의 버튼 이름 (휴지통 쪽 먼저). */
+    static List<String> confirmButtons(List<String> learned) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        if (learned != null) for (String l : learned) if (l != null && l.contains("휴지통")) out.add(l.trim());
+        out.addAll(java.util.Arrays.asList("휴지통으로 이동", "삭제", "Move to Trash", "Move to trash", "Delete"));
+        return new ArrayList<>(out);
     }
 }

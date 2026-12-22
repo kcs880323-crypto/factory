@@ -713,6 +713,42 @@ public class CoachTests {
         for (int i = 0; i < 12; i++) twelve.add(new CoachPolicy.FileRow("f" + i + ".txt", ""));
         check("본 파일 이름은 8개까지 + '외 N개'", CoachPolicy.cleanupSeen(twelve, true).contains("외 4개") && !CoachPolicy.cleanupSeen(twelve, true).contains("f8.txt"), "");
 
+
+        System.out.println("1.17 🧾 기록 보기 + 파일 고르기 (찰스님 '학습을 시켜도 못하네??' + '로그 기록 보는 장치 — 어디서 왜 실패하는지')");
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(2026, 11, 22, 15, 7, 42);
+        String ll = CoachPolicy.logLine(cal.getTimeInMillis(), "파일", "쪽 3: 새 파일 8개\n다음 줄");
+        check("기록 한 줄: 시각 [표시] 내용, 줄바꿈은 ⏎", ll.startsWith("15:07:42 [파일] 쪽 3") && ll.contains(" ⏎ 다음 줄") && !ll.contains("\n"), ll);
+        StringBuilder longMsg = new StringBuilder();
+        for (int i = 0; i < 100; i++) longMsg.append("가나다라마");
+        check("기록 한 줄은 300자까지", CoachPolicy.logLine(0, "x", longMsg.toString()).length() < 330, "");
+        CoachPolicy.Action la1 = new CoachPolicy.Action();
+        la1.type = "type_text";
+        la1.text = "비밀 메모 내용";
+        CoachPolicy.Action la2 = new CoachPolicy.Action();
+        la2.type = "long_click";
+        la2.targetText = "jarvis-coach-1.1.apk";
+        la2.confirmRequired = true;
+        check("기록의 동작: 넣는 글자는 적지 않고 글자 수만", "type_text (8자)".equals(CoachPolicy.logAction(la1))
+                && !CoachPolicy.logAction(la1).contains("비밀"), CoachPolicy.logAction(la1));
+        check("기록의 동작: 누를 곳 + ⚠확인", "long_click 'jarvis-coach-1.1.apk' ⚠확인".equals(CoachPolicy.logAction(la2)), CoachPolicy.logAction(la2));
+        CoachPolicy.Recipe tr = new CoachPolicy.Recipe();
+        tr.goal = "중복 파일 지우기";
+        tr.steps.add(CoachPolicy.step(true, "com.sec.android.app.myfiles", "내 파일", "jarvis-coach-1.2.apk", "", "", false, "app.jarvis.web.myjarvis.coach", "launcher"));
+        tr.steps.add(CoachPolicy.step(false, "com.sec.android.app.myfiles", "내 파일", "삭제", "", "", false, "app.jarvis.web.myjarvis.coach", "launcher"));
+        tr.steps.add(CoachPolicy.step(false, "com.sec.android.app.myfiles", "내 파일", "휴지통으로 이동", "", "", false, "app.jarvis.web.myjarvis.coach", "launcher"));
+        check("보여 준 방법에 파일 이름 단계가 있으면 '그대로 따라 하기' 대신 파일 정리 (그 파일은 이미 지워졌다)", CoachPolicy.recipeHasFiles(tr), "");
+        check("보여 준 방법의 버튼 이름: 파일 이름은 빼고 '삭제'·'휴지통으로 이동'", CoachPolicy.recipeButtons(tr).equals(Arrays.asList("삭제", "휴지통으로 이동")),
+                CoachPolicy.recipeButtons(tr));
+        CoachPolicy.Recipe nav = new CoachPolicy.Recipe();
+        nav.steps.add(CoachPolicy.step(false, "com.sec.android.app.myfiles", "내 파일", "다운로드", "", "", false, "x", "launcher"));
+        check("파일 이름이 없는 방법(가는 길만)은 그대로 따라 하기", !CoachPolicy.recipeHasFiles(nav), "");
+        List<String> dbt = CoachPolicy.deleteButtons(Arrays.asList("다운로드", "완전 삭제", "이동"));
+        check("삭제 버튼 이름: 배운 삭제 비슷한 것 먼저, '다운로드'·'이동'(옮기기)은 넣지 않음", dbt.get(0).equals("완전 삭제") && dbt.contains("삭제")
+                && !dbt.contains("다운로드") && !dbt.contains("이동"), dbt);
+        List<String> cbt = CoachPolicy.confirmButtons(Arrays.asList("삭제", "휴지통으로 이동"));
+        check("확인 창 버튼: 휴지통 쪽 먼저, '이동'만은 없음", cbt.get(0).equals("휴지통으로 이동") && cbt.contains("삭제") && !cbt.contains("이동"), cbt);
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

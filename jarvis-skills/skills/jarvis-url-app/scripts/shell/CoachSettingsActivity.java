@@ -35,12 +35,14 @@ import java.util.Locale;
 public class CoachSettingsActivity extends Activity {
     /** 1.14 '배운 거 보여 줘' — 📘 배운 것이 보이게 내려 준다. */
     static final String EXTRA_LEARNED = "learned";
+    /** 1.17 🧾 기록 보기 (찰스님 "로그 기록 보는 장치 — 어디서 왜 실패하는지"). */
+    static final String EXTRA_LOG = "log";
     private static final int INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139), GREEN = Color.rgb(22, 163, 74),
             RED = Color.rgb(220, 38, 38);
     private LinearLayout panel;
     private ScrollView scrollView;
     private TextView learnedTitle;
-    private boolean wantLearned;
+    private boolean wantLearned, showLog;
     private String server = "확인 중…";
     private int serverColor = GRAY;
     private int seq;
@@ -55,6 +57,7 @@ public class CoachSettingsActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scrollView = scroll;
         wantLearned = getIntent() != null && getIntent().getBooleanExtra(EXTRA_LEARNED, false);
+        showLog = getIntent() != null && getIntent().getBooleanExtra(EXTRA_LOG, false);
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(22), dp(20), dp(22), dp(14));
@@ -78,6 +81,7 @@ public class CoachSettingsActivity extends Activity {
         super.onNewIntent(i);
         setIntent(i);
         if (i != null && i.getBooleanExtra(EXTRA_LEARNED, false)) wantLearned = true;
+        showLog = i != null && i.getBooleanExtra(EXTRA_LOG, false); // 아이콘으로 다시 열면 평소 화면
     }
 
     @Override
@@ -132,6 +136,10 @@ public class CoachSettingsActivity extends Activity {
 
     private void render() {
         panel.removeAllViews();
+        if (showLog) {
+            renderLog();
+            return;
+        }
         boolean on = CoachService.on(this), acc = CoachService.accessibilityOn(this);
         CoachService svc = CoachService.instance;
         boolean linked = svc != null, shown = linked && svc.faceShown();
@@ -276,6 +284,13 @@ public class CoachSettingsActivity extends Activity {
             scrollView.post(() -> scrollView.smoothScrollTo(0, Math.max(0, lt.getTop() - dp(8))));
         }
 
+        // 1.17 기록 보기
+        text("🧾 기록", 14, INK, true);
+        button("🧾 기록 보기 — 시킨 일이 어디서 왜 막혔는지", v -> {
+            showLog = true;
+            render();
+        });
+
         text("🔒 지키는 것", 14, INK, true);
         text("· 은행·증권·카드·간편결제·인증서·비밀번호 앱은 읽지도, 서버로 보내지도, 시키지도 않아요 (0바이트).\n"
                 + "· 카카오톡·메시지(문자)·텔레그램은 평소엔 보지 않아요. 🎙 시키기에서 그 앱 이름을 넣어 직접 시킬 때만(예: '메세지 열어서 안 읽은 거 다 읽음 처리') 그 앱을 읽고 눌러요 — 보내기·삭제는 확인 카드에서 승인해야 해요.\n"
@@ -292,6 +307,69 @@ public class CoachSettingsActivity extends Activity {
             });
         }
         button("닫기", v -> finish());
+    }
+
+    /** 1.17 🧾 기록: 시킨 일마다 어느 길로 갔고(배운 방법·파일 정리·PC 계획) 무엇을 눌렀고 무엇을 못 찾았는지. 최근 것이 위. */
+    private void renderLog() {
+        java.util.List<String> all = CoachLog.all(this);
+        text("🧾 코치 기록", 19, INK, true);
+        text("시킨 일마다 '━━━━' 줄로 시작해요. [길] 어느 방법으로 했는지 · [화면] 그때 앱 · [PC] 계획 · [동작]/[파일]/[배운] 누른 것과 못 찾은 것 · [끝] 결과. "
+                + "이 폰에만 있고 서버로 보내지 않아요 (입력한 글자·비밀번호·금융 앱은 적지 않아요). 막힌 곳을 캡처하거나 [복사]해서 보내 주시면 고치기 쉬워요.", 12.5f, GRAY, false);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.addView(smallButton("← 뒤로", v -> {
+            showLog = false;
+            render();
+        }));
+        bar.addView(smallButton("📋 복사", v -> {
+            java.util.List<String> cp = CoachLog.all(this);
+            int from = Math.max(0, cp.size() - 150); // 최근 150줄
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("자비스 코치 기록", String.join("\n", cp.subList(from, cp.size()))));
+            Toast.makeText(this, "최근 " + (cp.size() - from) + "줄을 복사했어요", Toast.LENGTH_SHORT).show();
+        }));
+        bar.addView(smallButton("🗑 지우기", v -> {
+            CoachLog.clear(this);
+            render();
+        }));
+        panel.addView(bar);
+        if (all.isEmpty()) {
+            text("아직 기록이 없어요. 🎙 시키기로 한 번 시켜 보세요.", 13, GRAY, false);
+            return;
+        }
+        // 최근 시킨 일부터 (시작 줄 단위로 묶어 거꾸로)
+        java.util.List<java.util.List<String>> runs = new java.util.ArrayList<>();
+        for (String l : all) {
+            if (l.contains("[시작]") || runs.isEmpty()) runs.add(new java.util.ArrayList<>());
+            runs.get(runs.size() - 1).add(l);
+        }
+        int shownRuns = 0;
+        for (int i = runs.size() - 1; i >= 0 && shownRuns < 15; i--, shownRuns++) {
+            StringBuilder b = new StringBuilder();
+            for (String l : runs.get(i)) b.append(b.length() == 0 ? "" : "\n").append(l);
+            TextView t = text(b.toString(), 11.5f, INK, false);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setTextIsSelectable(true);
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(Color.rgb(248, 250, 252));
+            g.setCornerRadius(dp(10));
+            t.setBackground(g);
+            t.setPadding(dp(8), dp(6), dp(8), dp(6));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, dp(6), 0, 0);
+            t.setLayoutParams(lp);
+        }
+        if (runs.size() > 15) text("… 더 오래된 " + (runs.size() - 15) + "건은 [복사]로 볼 수 있어요.", 12, GRAY, false);
+        scrollView.post(() -> scrollView.scrollTo(0, 0));
+    }
+
+    private Button smallButton(String s, android.view.View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setOnClickListener(l);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return b;
     }
 
     /** 1.14 기억할 것 적기: 모든 앱에 쓰는 요령 (앱 이름을 넣으면 그 앱 것으로). */
