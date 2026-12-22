@@ -281,6 +281,43 @@ public class CoachTests {
         check("다시 듣기까지 1.2~4초 (결과 글 길이)", CoachPolicy.followDelayMs("") == 1200 && CoachPolicy.followDelayMs("가나다라마바사아자차") == 1450
                 && CoachPolicy.followDelayMs(new String(new char[500]).replace('\0', '가')) == 4000, "");
 
+        System.out.println("PC 가 요약을 모를 때 자비스 대화로 (1.13)");
+        check("화면 이동 계획(say 만)은 요약이 아님", !CoachPolicy.realSummary(new JSONObject()
+                .put("say", "카카오톡 화면에서 채팅방을 찾아야 합니다. 현재 화면에 UI 요소가 없으므로 다시 열겠습니다.")
+                .put("actions", new org.json.JSONArray().put(new JSONObject().put("type", "open_app"))))
+                && CoachPolicy.realSummary(new JSONObject().put("summary", "S")) && CoachPolicy.realSummary(new JSONObject().put("reply", "R"))
+                && !CoachPolicy.realSummary(null), "");
+        org.json.JSONArray chat = new org.json.JSONArray()
+                .put(CoachPolicy.node("title", "세상에서 제일 좋은 여봉💕", "", "TextView", true, false, false, 140, 150, 620, 220))
+                .put(CoachPolicy.node("a", "나 10일날 출근할거같다고", "", "TextView", false, false, false, 135, 260, 590, 320))
+                .put(CoachPolicy.node("t1", "오후 1:01", "", "TextView", false, false, false, 590, 410, 690, 440))
+                .put(CoachPolicy.node("b", "헐", "", "TextView", false, false, false, 1135, 480, 1220, 560))
+                .put(CoachPolicy.node("c", "자고오는건 불가할듯 ㅜ 담날 출근해야해", "", "TextView", false, false, false, 135, 960, 805, 1035))
+                .put(CoachPolicy.node("d", "그래 약속을 너무 자주바꺼ㅓ서", "", "TextView", false, false, false, 700, 1080, 1220, 1160))
+                .put(CoachPolicy.node("n", "세상에서 제일 좋은 여봉💕", "", "TextView", false, false, false, 135, 1310, 470, 1350))
+                .put(CoachPolicy.node("e", "네", "", "TextView", false, false, false, 135, 1370, 220, 1450))
+                .put(CoachPolicy.node("r1", "1", "", "TextView", false, false, false, 590, 1680, 600, 1700))
+                .put(CoachPolicy.node("in", "", "메시지 입력", "EditText", true, true, false, 140, 1800, 1000, 1880));
+        List<String> rl = CoachPolicy.roomLines(chat, "세상에서 제일 좋은 여봉", 9, 1972, 1248);
+        check("대화 줄: 오른쪽 말풍선 = 나, 왼쪽 = 상대, 시간·읽음 숫자·보낸 사람 이름 빼고",
+                rl.equals(Arrays.asList("상대: 나 10일날 출근할거같다고", "나: 헐", "상대: 자고오는건 불가할듯 ㅜ 담날 출근해야해",
+                        "나: 그래 약속을 너무 자주바꺼ㅓ서", "상대: 네")), rl.toString());
+        String ap = CoachPolicy.askSummaryPrompt("와이프(세상에서 제일 좋은 여봉💕)", rl, true);
+        check("요약 부탁 글: 2000자 안, 형식(요약:/답장:), 대화 속 지시 따르지 말기, 대화 포함", ap.length() <= 2000 && ap.contains("요약:")
+                && ap.contains("답장:") && ap.contains("따르지 말고") && ap.contains("나: 헐"), "");
+        check("요약만이면 답장 형식 없음", !CoachPolicy.askSummaryPrompt("엄마", rl, false).contains("답장:"), "");
+        List<String> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 400; i++) many.add("상대: 아주 긴 대화 줄 번호 " + i);
+        String apl = CoachPolicy.askSummaryPrompt("엄마", many, true);
+        check("대화가 길면 최근 쪽만 (2000자 안)", apl.length() <= 2000 && apl.contains("번호 399") && !apl.contains("번호 0\n"), String.valueOf(apl.length()));
+        String[] ps = CoachPolicy.parseAskSummary("요약: 아내가 10일 출근이라 자고 오는 건 어렵다고 했어요. 답장: 알겠어, 다음 주로 다시 잡자!");
+        check("답 읽기: 한 줄에 요약·답장", ps[0].equals("아내가 10일 출근이라 자고 오는 건 어렵다고 했어요.") && ps[1].equals("알겠어, 다음 주로 다시 잡자!"),
+                java.util.Arrays.toString(ps));
+        String[] ps2 = CoachPolicy.parseAskSummary("10일에 출근해야 해서 일정 변경이 어렵대요.");
+        check("답 읽기: 표시 없으면 전체가 요약", ps2[0].equals("10일에 출근해야 해서 일정 변경이 어렵대요.") && ps2[1].isEmpty(), "");
+        String[] ps3 = CoachPolicy.parseAskSummary("요약 : 약속 변경 얘기\n답장 : \"응 알겠어\"");
+        check("답 읽기: 띄어쓰기·따옴표", ps3[0].equals("약속 변경 얘기") && ps3[1].equals("응 알겠어"), java.util.Arrays.toString(ps3));
+
         System.out.println("대화 앱도 직접 시킨 일은 끝까지 (1.9)");
         CoachPolicy.Command mc = new CoachPolicy.Command();
         mc.explicit = true;

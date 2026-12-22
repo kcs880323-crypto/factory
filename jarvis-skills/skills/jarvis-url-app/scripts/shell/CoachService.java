@@ -763,10 +763,25 @@ public class CoachService extends AccessibilityService {
         CoachApi.Res res = postRetry("/api/mobile_coach/plan", body, 60_000);
         if (planStop) return "■ 멈췄어요.";
         if (res.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
-        if (!res.ok()) return "코치 서버에 닿지 못했어요 (" + res.why + ").";
-        if (res.body.optBoolean("private", false) || res.body.optBoolean("blocked", false)) return "🔒 서버가 이 채팅방 요약을 막았어요.";
-        String[] sr = CoachPolicy.summaryReply(res.body);
-        if (sr[0].isEmpty()) return "요약을 받지 못했어요 — PC 자비스가 아직 채팅방 요약을 모르는 것 같아요. 잠시 뒤 다시 시켜 주세요.";
+        String[] sr;
+        if (res.ok() && CoachPolicy.realSummary(res.body)) {
+            sr = CoachPolicy.summaryReply(res.body);
+        } else {
+            // 1.13: PC 서버 /plan 이 아직 채팅방 요약을 모르면(화면 이동 계획·5xx) → 자비스 대화(/api/urlapp/ask)에 요약을 부탁
+            progress("📝 자비스에게 요약 부탁하는 중…");
+            CoachApi.Res a;
+            try {
+                a = CoachApi.post(this, "/api/urlapp/ask",
+                        new JSONObject().put("text", CoachPolicy.askSummaryPrompt(shown, log, wantReply)), 95_000);
+            } catch (Exception e) {
+                return "요약을 부탁하지 못했어요 (" + e.getClass().getSimpleName() + ").";
+            }
+            if (planStop) return "■ 멈췄어요.";
+            if (a.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
+            if (!a.ok()) return "요약을 받지 못했어요 (" + a.why + ") — PC 자비스가 켜져 있는지 봐 주세요.";
+            sr = CoachPolicy.parseAskSummary(a.body.optString("text", ""));
+        }
+        if (sr[0].isEmpty()) return "요약을 받지 못했어요 — 잠시 뒤 다시 시켜 주세요.";
         if (!wantReply) return "📝 '" + shown + "' 채팅방 요약\n" + sr[0];
         if (sr[1].isEmpty()) return "📝 '" + shown + "' 채팅방 요약\n" + sr[0] + "\n\n(답장 초안은 받지 못했어요 — 보낼 말을 직접 말해 주세요)";
         if (!confirm(CoachPolicy.replyConfirmText(shown, sr[0], sr[1]), true)) return "취소했어요 — 보내지 않았어요.\n📝 요약: " + sr[0];
@@ -981,11 +996,7 @@ public class CoachService extends AccessibilityService {
         int h = getResources().getDisplayMetrics().heightPixels;
         int in = CoachPolicy.roomInput(f.nodes, room, h);
         if (in < 0) return out;
-        for (int i : CoachPolicy.roomTextIdx(f.nodes, room, in, h)) {
-            CharSequence t = f.refs.get(i).getText();
-            if (t != null && t.length() > 0) out.add(t.toString());
-        }
-        return out;
+        return CoachPolicy.roomLines(f.nodes, room, in, h, getResources().getDisplayMetrics().widthPixels); // 1.13: '나:'·'상대:' 줄
     }
 
     /** 승인받은 답장을 그 채팅방 글 쓰는 칸에 넣고 전송을 누른다. 못 하면 그 이유. */
