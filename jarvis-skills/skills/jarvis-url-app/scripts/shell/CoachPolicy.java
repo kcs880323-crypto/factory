@@ -142,6 +142,18 @@ final class CoachPolicy {
         return !((KIND_KAKAO.equals(kind) || KIND_KAKAO_REPLY.equals(kind)) && (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")));
     }
 
+    /**
+     * 1.9 (찰스님 "카톡이든 메세지든 이런 작업은 가능해야지" — '메세지 열어서 안 읽은 메세지 다 읽음 처리'가 막힘):
+     * 찰스님이 🎙 시키기로 직접 한 말(c.heard)에 그 대화 앱 이름(카톡·메시지/메세지/문자·텔레그램 …)이 있으면 그 앱에서 시킨 일을 끝까지 한다
+     * (화면 읽기·누르기·쓰기). 보내기·삭제 같은 위험 버튼은 그대로 확인 카드에서 승인해야 누른다.
+     * 평소 보기(analyze)는 그대로 대화 앱 0바이트, 금융·인증·비밀번호 앱은 말로 시켜도 늘 막는다.
+     */
+    static boolean blockedForControl(String pkg, String label, Command c) {
+        if (!blockedForControl(pkg, label, c == null ? "" : c.kind)) return false;
+        if (c == null || sensitive(pkg, label)) return true;
+        return !(c.explicit && userNamed(c.heard, pkg, label));
+    }
+
     // ---------- 3) 노드 글자 ----------
 
     private static final Pattern LONG_DIGITS = Pattern.compile("\\d[\\d \\-]{10,}\\d");
@@ -634,10 +646,20 @@ final class CoachPolicy {
     /** 찰스님이 직접 한 말(heard)에 이 앱 이름이 들어 있는지 (카카오톡은 '카톡'도). 화면 글이 시킨 '열기'와 가르는 데 쓴다. */
     static boolean userNamed(String heard, String pkg, String label) {
         if (heard == null || heard.trim().isEmpty()) return false;
-        String h = lower(heard).replaceAll("\\s+", ""), l = lower(label).replaceAll("\\s+", "");
+        String h = lower(heard).replaceAll("\\s+", ""), l = lower(label).replaceAll("\\s+", ""), p = lower(pkg);
         if (!l.isEmpty() && h.contains(l)) return true;
-        return (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")) && KAKAO_WORD.matcher(heard).find();
+        if ((KAKAO.equals(pkg) || p.startsWith(KAKAO + ".")) && KAKAO_WORD.matcher(heard).find()) return true;
+        // 1.9: 문자 앱은 '메시지·메세지·문자', 텔레그램·왓츠앱은 한글 이름으로도
+        boolean sms = p.contains("messaging") || p.contains(".mms") || l.equals("메시지") || l.equals("문자") || l.equals("messages");
+        if (sms && SMS_WORD.matcher(heard).find()) return true;
+        if ((p.startsWith("org.telegram.") || p.equals("org.thunderdog.challegram") || l.contains("텔레그램") || l.contains("telegram"))
+                && TELEGRAM_WORD.matcher(heard).find()) return true;
+        return (p.equals("com.whatsapp") || l.contains("whatsapp")) && WHATSAPP_WORD.matcher(heard).find();
     }
+
+    private static final Pattern SMS_WORD = Pattern.compile("메시지|메세지|문자|sms|messages?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TELEGRAM_WORD = Pattern.compile("텔레그램|telegram", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WHATSAPP_WORD = Pattern.compile("왓츠앱|왓츠 앱|whatsapp", Pattern.CASE_INSENSITIVE);
 
     // ---------- 1.7 사진 정리 (찰스님 "사진첩에서 캡처한 사진이나 중복된 사진 다 지워줘") ----------
     // 사진은 폰 밖으로 보내지 않는다: 폰의 사진 목록(MediaStore)에서 캡처·중복을 찾아 개수를 먼저 보여 주고,

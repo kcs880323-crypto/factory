@@ -440,6 +440,11 @@ public class CoachService extends AccessibilityService {
      * 막는 앱이면 노드는 하나도 읽지 않는다 (blocked=true).
      */
     Screen capture(String kind, boolean forControl) {
+        return capture(kind, forControl, null);
+    }
+
+    /** cmd 가 있으면 1.9 규칙(찰스님이 말로 이름을 부른 대화 앱은 시킬 수 있음)으로 막을지 정한다. */
+    Screen capture(String kind, boolean forControl, CoachPolicy.Command cmd) {
         AccessibilityNodeInfo root = appRoot();
         if (root == null) return null;
         Screen s = new Screen();
@@ -449,7 +454,8 @@ public class CoachService extends AccessibilityService {
             s.own = true;
             return s;
         }
-        s.blocked = forControl ? CoachPolicy.blockedForControl(s.pkg, s.label, kind) : CoachPolicy.blockedForWatch(s.pkg, s.label);
+        s.blocked = !forControl ? CoachPolicy.blockedForWatch(s.pkg, s.label)
+                : cmd != null ? CoachPolicy.blockedForControl(s.pkg, s.label, cmd) : CoachPolicy.blockedForControl(s.pkg, s.label, kind);
         if (s.blocked) return s;
         try {
             AccessibilityWindowInfo w = root.getWindow();
@@ -910,7 +916,7 @@ public class CoachService extends AccessibilityService {
         for (int step = 1; step <= CoachPolicy.MAX_STEPS; step++) {
             if (planStop) return "■ 멈췄어요.";
             waitSettle();
-            Screen s = capture(cmd.kind, true);
+            Screen s = capture(cmd.kind, true, cmd);
             if (s == null) return "화면을 읽지 못해 멈췄어요.";
             if (s.own) return "다른 앱 화면에서 시켜 주세요 (예: 쿠팡을 연 뒤 🎙 시키기).";
             if (s.blocked) return "🔒 '" + (s.label.isEmpty() ? s.pkg : s.label) + "'은(는) 보호하는 앱이라 멈췄어요.";
@@ -927,7 +933,10 @@ public class CoachService extends AccessibilityService {
             if (r.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
             if (!r.ok()) return "코치 서버에 닿지 못했어요 (" + r.why + ").";
             JSONObject o = r.body;
-            if (o.optBoolean("private", false) || o.optBoolean("blocked", false)) return "🔒 보호하는 화면이라 멈췄어요.";
+            if (o.optBoolean("private", false) || o.optBoolean("blocked", false)) {
+                return CoachPolicy.messenger(s.pkg, s.label) ? "🔒 PC 자비스가 이 대화 앱 화면을 아직 막고 있어요 — 풀어 달라고 부탁해 뒀어요."
+                        : "🔒 보호하는 화면이라 멈췄어요.";
+            }
             String say = o.optString("say", "");
             if (!o.optBoolean("ok", true)) return say.isEmpty() ? "이 일은 할 수 없다고 해요." : say;
             if (!say.isEmpty()) progress(say);
@@ -981,7 +990,7 @@ public class CoachService extends AccessibilityService {
         String label = label(pkg);
         String shown = label.isEmpty() ? pkg : label;
         boolean launchOnly = false;
-        if (CoachPolicy.blockedForControl(pkg, label, cmd.kind)) {
+        if (CoachPolicy.blockedForControl(pkg, label, cmd)) {
             // 1.7 (찰스님 "여전히 카톡은 못 열어"): 찰스님이 직접 '카톡 열어 줘' 하면 대화 앱도 열기만 한다 — 그 안의 화면은 읽지도 누르지도 않고 멈춘다.
             // 화면 글을 보고 받은 계획이 스스로 대화 앱을 열려는 것은 찰스님 말에 그 앱 이름이 있을 때만. 금융·인증 앱은 늘 막는다.
             launchOnly = CoachPolicy.launchOnly(pkg, label, cmd.kind, cmd.explicit) && (initial || CoachPolicy.userNamed(cmd.heard, pkg, label));
@@ -999,7 +1008,7 @@ public class CoachService extends AccessibilityService {
         }
         progress("📱 " + shown + " 여는 중…");
         if (launchOnly) {
-            return "✅ '" + shown + "'을(를) 열었어요. 대화 앱이라 그 안의 화면은 읽지도 누르지도 않아요."
+            return "✅ '" + shown + "'을(를) 열었어요. 그 앱에서 더 시키려면 말에 앱 이름을 넣어 주세요 (예: '" + shown + " 열어서 안 읽은 거 다 읽음 처리해 줘')."
                     + (CoachPolicy.KAKAO.equals(pkg) ? "\n보낼 땐 '카톡으로 엄마한테 곧 도착 보내 줘'처럼 말해 주세요 (전송은 [보내기 승인]에서)." : "");
         }
         return sleep(1800) ? null : "■ 멈췄어요.";
@@ -1121,7 +1130,7 @@ public class CoachService extends AccessibilityService {
         // 누를 곳이 보호하는 앱으로 바뀌었으면 멈춘다
         if (n != null && n.getPackageName() != null) {
             String p = n.getPackageName().toString();
-            if (CoachPolicy.blockedForControl(p, label(p), cmd.kind)) return "🔒 보호하는 앱이라 멈췄어요.";
+            if (CoachPolicy.blockedForControl(p, label(p), cmd)) return "🔒 보호하는 앱이라 멈췄어요.";
         }
         // 위험 버튼: 서버가 요구했거나 글자가 위험해 보이면 찰스님이 직접 승인할 때만
         AccessibilityNodeInfo clickable = n;

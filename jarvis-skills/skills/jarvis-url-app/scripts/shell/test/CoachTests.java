@@ -182,6 +182,38 @@ public class CoachTests {
         check("텔레그램·문자는 그대로 막힘", !CoachPolicy.explicitKakao(tg, tg.goal)
                 && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", CoachPolicy.KIND_KAKAO), "");
 
+        System.out.println("대화 앱도 직접 시킨 일은 끝까지 (1.9)");
+        CoachPolicy.Command mc = new CoachPolicy.Command();
+        mc.explicit = true;
+        mc.heard = "메세지 열어서 안읽은 메세지 다읽음처리";
+        check("'메세지 열어서 안 읽은 메세지 다 읽음 처리' → 삼성 메시지·구글 메시지 시킬 수 있음",
+                !CoachPolicy.blockedForControl("com.samsung.android.messaging", "메시지", mc)
+                        && !CoachPolicy.blockedForControl("com.google.android.apps.messaging", "Messages", mc), "");
+        check("그 말에 이름이 없는 다른 대화 앱(카톡·텔레그램)은 그대로 막힘",
+                CoachPolicy.blockedForControl(CoachPolicy.KAKAO, "카카오톡", mc)
+                        && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", mc), "");
+        CoachPolicy.Command kc = new CoachPolicy.Command();
+        kc.explicit = true;
+        kc.heard = "카톡에서 안 읽은 거 다 읽음 처리해 줘";
+        check("'카톡에서 안 읽은 거 다 읽음 처리해 줘' → 카카오톡 시킬 수 있음", !CoachPolicy.blockedForControl(CoachPolicy.KAKAO, "카카오톡", kc), "");
+        CoachPolicy.Command tc = new CoachPolicy.Command();
+        tc.explicit = true;
+        tc.heard = "텔레그램 열어서 공지방 읽음 처리";
+        check("'텔레그램 …' → 텔레그램", !CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", tc), "");
+        CoachPolicy.Command bc = new CoachPolicy.Command();
+        bc.explicit = true;
+        bc.heard = "KB스타뱅킹 열어서 문자 인증해 줘";
+        check("금융 앱은 이름을 말해도 늘 막힘 (문자라는 말이 있어도)", CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", bc), "");
+        CoachPolicy.Command nc = new CoachPolicy.Command();
+        nc.heard = "메세지 열어 줘";
+        nc.explicit = false;
+        check("직접 시킨 게 아니거나(사이트·화면) 들은 말이 없으면 대화 앱은 막힘", CoachPolicy.blockedForControl("com.samsung.android.messaging", "메시지", nc)
+                && CoachPolicy.blockedForControl("com.samsung.android.messaging", "메시지", new CoachPolicy.Command())
+                && CoachPolicy.blockedForControl("com.samsung.android.messaging", "메시지", (CoachPolicy.Command) null), "");
+        check("평소 보기는 대화 앱 그대로 막힘 (0바이트)", CoachPolicy.blockedForWatch("com.samsung.android.messaging", "메시지")
+                && CoachPolicy.blockedForWatch(CoachPolicy.KAKAO, "카카오톡"), "");
+        check("보통 앱은 들은 말과 상관없이 시킬 수 있음", !CoachPolicy.blockedForControl("com.google.android.youtube", "YouTube", nc), "");
+
         System.out.println("카톡 채팅방 별명 (1.8)");
         String[] al = CoachPolicy.aliasCommand("카톡 채팅방 세상에서 제일 좋은 여봉을 와이프로 저장해 줘");
         check("'카톡 채팅방 ○○을 와이프로 저장해 줘' → {방, 별명}", al != null && al[0].equals("세상에서 제일 좋은 여봉") && al[1].equals("와이프"),
@@ -288,7 +320,9 @@ public class CoachTests {
         check("다른 앱 일은 사진 정리가 아님 ('인스타에서 내 사진 삭제해 줘')", CoachPolicy.photoCleanup("인스타에서 내 사진 삭제해 줘") == null
                 && CoachPolicy.photoCleanup("카톡 사진 지워 줘") == null, "");
         check("직접 말에 앱 이름: '카톡 열어 줘' → 카카오톡", CoachPolicy.userNamed("카톡 열어 줘", CoachPolicy.KAKAO, "카카오톡")
-                && CoachPolicy.userNamed("텔레그램 켜 줘", "org.telegram.messenger", "Telegram") == false
+                && CoachPolicy.userNamed("텔레그램 켜 줘", "org.telegram.messenger", "Telegram") // 1.9: 한글 이름으로도
+                && CoachPolicy.userNamed("메세지 열어 줘", "com.samsung.android.messaging", "메시지")
+                && !CoachPolicy.userNamed("유튜브 열어 줘", "com.samsung.android.messaging", "메시지")
                 && CoachPolicy.userNamed("텔레그램 켜 줘", "org.telegram.messenger", "텔레그램")
                 && !CoachPolicy.userNamed("유튜브 열어 줘", CoachPolicy.KAKAO, "카카오톡") && !CoachPolicy.userNamed("", CoachPolicy.KAKAO, "카카오톡"), "");
         check("캡처 사진 알아보기: 폴더·이름", CoachPolicy.isScreenshot("DCIM/Screenshots/", "Screenshots", "a.jpg")
