@@ -1,0 +1,12 @@
+{
+ "package": "app.jarvis.web.myjarvis.coach",
+ "version_code": 1,
+ "version_name": "1.1",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v1.bin",
+ "sha256": "6ef9ca6c98211f9b1017e3b1c8480d5c7a3b0a06620b3c1c079a7c1fdc1f37b6",
+ "size": 513617,
+ "notes": "자비스 코치 1.1: 첫 버전 (모바일 라이브 코치)",
+ "published_at": "2026-12-22 00:23",
+ "encrypted": "aes-256-gcm",
+ "apk_sha256": "03f6e0125cc41b81652567af1d4d76fb7a20a0e503b114c4779b0b0e6a2744c9"
+}
