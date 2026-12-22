@@ -1590,6 +1590,13 @@ final class CoachPolicy {
         return del && own >= 2;
     }
 
+    /** 여러 개를 지운 뒤의 말 — 화면에 아직 보이면 '옮겼어요'라고 하지 않는다. left = 지울 것 중 아직 보이는 수, asking = 확인 창이 남아 있음. */
+    static String trashResult(int total, int left, boolean asking) {
+        if (asking) return "휴지통 확인 창에서 멈췄어요 — 뒤 화면에서 직접 눌러 주세요.";
+        if (total > 0 && left >= total) return "'삭제'를 눌렀는데 파일이 아직 보여요 — 뒤 화면을 봐 주세요. 🧾 기록 보기에서 자세히 볼 수 있어요.";
+        return "✅ 고른 " + total + "개를 휴지통으로 옮겼어요." + (left > 0 ? " 그중 " + left + "개는 같은 이름이 아직 보이니 한 번 봐 주세요." : "") + " 내 파일 → 휴지통에서 30일 안에 되살릴 수 있어요.";
+    }
+
     /** 지우거나 정리해 달라는 말인지. */
     static boolean wantsDelete(String text) {
         return text != null && DELETE_WORD.matcher(text).find();

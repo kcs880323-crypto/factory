@@ -4490,11 +4490,16 @@ public class CoachService extends AccessibilityService {
             sleep(1200);
             waitSettle();
         }
+        boolean asking = stillAsking();
         int left = 0;
-        for (String n : pl) if (rowOf(n) != null) left++;
-        log("파일", "지운 뒤 화면에 남은 지울 파일 " + left + "개 (보이는 범위에서)");
+        for (int w = 0; w < 4; w++) { // 목록이 다시 그려지는 동안은 지운 줄이 잠깐 남아 보일 수 있다
+            left = 0;
+            for (String n : pl) if (rowOf(n) != null) left++;
+            if (left == 0 || asking || !sleep(500)) break;
+        }
+        log("파일", "지운 뒤 화면에 남은 지울 파일 " + left + "개 (보이는 범위에서)" + (asking ? " · 확인 창이 아직 떠 있음 — " + screenDiag() : ""));
         if (!keep.isEmpty()) localNote = "남김: " + String.join(", ", keep.subList(0, Math.min(4, keep.size()))) + (keep.size() > 4 ? " 외 " + (keep.size() - 4) + "개" : "");
-        return "✅ 고른 " + pl.size() + "개를 휴지통으로 옮겼어요. 내 파일 → 휴지통에서 30일 안에 되살릴 수 있어요.";
+        return CoachPolicy.trashResult(pl.size(), left, asking);
     }
 
     /** 전에 골라 둔 채 남은 파일을 보이는 것부터 푼다. 하나라도 눌렀으면 true. */

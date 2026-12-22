@@ -80,6 +80,8 @@ public class CoachTests {
         }
         { // 파일 메뉴
             List<String> menu = java.util.Arrays.asList("즐겨찾기에 추가", "이동", "복사", "공유", "삭제", "클립보드에 복사", "상세정보", "이름 변경");
+            check("지운 뒤: 다 없어졌을 때만 옮겼다고 함", CoachPolicy.trashResult(3, 0, false).startsWith("✅ 고른 3개를 휴지통으로 옮겼어요. 내 파일") && !CoachPolicy.trashResult(3, 3, false).contains("옮겼어요")
+                    && !CoachPolicy.trashResult(3, 0, true).contains("옮겼어요") && CoachPolicy.trashResult(3, 1, false).contains("1개는 같은 이름이 아직 보이니"), "");
             check("찰스님 캡처의 메뉴를 알아봄", CoachPolicy.itemMenu(menu), "");
             check("고르는 화면·목록·⋮ 메뉴·확인 창은 메뉴가 아님", !CoachPolicy.itemMenu(java.util.Arrays.asList("전체", "취소", "a-1.2.apk", "이동", "복사", "공유", "삭제", "더보기"))
                     && !CoachPolicy.itemMenu(java.util.Arrays.asList("1개 선택됨", "이동", "복사", "공유", "삭제", "상세정보", "이름 변경")) && !CoachPolicy.itemMenu(java.util.Arrays.asList("편집", "정렬", "상세정보"))
