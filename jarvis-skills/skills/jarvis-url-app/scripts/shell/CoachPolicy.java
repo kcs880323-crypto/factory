@@ -553,30 +553,128 @@ final class CoachPolicy {
 
     /** 그 채팅방 안인지: 글 쓰는 칸이 있고, 화면 위쪽(높이의 20% 안)에 방 이름이 있다. */
     static boolean inRoom(JSONArray nodes, String room, int screenH) {
+        return roomInput(nodes, room, screenH) >= 0;
+    }
+
+    // ---------- 1.11 폴드·태블릿 두 칸 화면 (왼쪽 채팅 목록 + 오른쪽 채팅방) ----------
+    // 화면 전체 노드(scanAll — 서버로 보내지 않음)에 'pl'·'pr'(그 노드가 든 칸의 좌우 범위)와 'row'(누를 수 있는 낮은 줄 안인지)가 붙는다.
+    // 칸 정보가 없으면(옛 화면·시험) 화면 전체를 한 칸으로 본다.
+    private static int cx(JSONObject n) {
+        JSONArray b = n.optJSONArray("bounds");
+        return b == null || b.length() < 4 ? 0 : (b.optInt(0) + b.optInt(2)) / 2;
+    }
+
+    /** n 의 가운데가 paneOf 가 든 칸 안에 있나. */
+    private static boolean inPane(JSONObject n, JSONObject paneOf) {
+        if (!paneOf.has("pl") || !paneOf.has("pr")) return true;
+        int c = cx(n);
+        return c >= paneOf.optInt("pl") && c <= paneOf.optInt("pr");
+    }
+
+    private static boolean matchesRoom(JSONObject n, String room) {
+        return roomMatch(n.optString("text"), room) || roomMatch(n.optString("desc"), room);
+    }
+
+    /** 열린 채팅방의 글 쓰는 칸 번호 (없으면 -1): 화면 아래쪽(위에서 35% 아래)의 쓰기 칸 + 같은 칸 위쪽(20% 안)에 방 이름.
+     *  두 칸 화면에서 왼쪽 목록의 방 이름은 칸이 달라 세지 않는다. 한 칸에 쓰기 칸이 여럿이면 가장 아래 것. */
+    static int roomInput(JSONArray nodes, String room, int screenH) {
+        if (nodes == null) return -1;
+        int best = -1;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject e = nodes.optJSONObject(i);
+            if (e == null || !e.optBoolean("editable") || e.optBoolean("is_password") || top(e) < screenH * 0.35) continue;
+            boolean title = false;
+            for (int j = 0; j < nodes.length() && !title; j++) {
+                JSONObject t = nodes.optJSONObject(j);
+                if (t == null || t.optBoolean("editable") || top(t) < 0 || top(t) >= screenH * 0.2 || !inPane(t, e)) continue;
+                title = matchesRoom(t, room);
+            }
+            if (title && (best < 0 || top(e) > top(nodes.optJSONObject(best)))) best = i;
+        }
+        return best;
+    }
+
+    /** 채팅방 칸 안의 대화 글 노드 번호를 위에서 아래로 (다른 칸·맨 위 10%·제목줄 방 이름·글 쓰는 칸 아래·쓰기 칸·비밀번호 칸은 빼고). */
+    static List<Integer> roomTextIdx(JSONArray nodes, String room, int inputIdx, int screenH) {
+        List<Integer> out = new ArrayList<>();
+        JSONObject in = nodes == null ? null : nodes.optJSONObject(inputIdx);
+        if (in == null) return out;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || n.optBoolean("editable") || n.optBoolean("is_password") || n.optString("text").trim().isEmpty()) continue;
+            if (top(n) < screenH * 0.1 || top(n) >= top(in) || !inPane(n, in) || roomMatch(n.optString("text"), room)) continue;
+            out.add(i);
+        }
+        out.sort((a, b) -> {
+            JSONObject x = nodes.optJSONObject(a), y = nodes.optJSONObject(b);
+            return top(x) != top(y) ? Integer.compare(top(x), top(y)) : Integer.compare(cx(x), cx(y));
+        });
+        return out;
+    }
+
+    /** 글 쓰는 칸과 같은 칸의 전송 버튼 번호 (없으면 -1, 여럿이면 가장 아래). */
+    static int sendButton(JSONArray nodes, int inputIdx) {
+        JSONObject in = nodes == null ? null : nodes.optJSONObject(inputIdx);
+        if (in == null) return -1;
+        int best = -1;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || n.optBoolean("editable") || !inPane(n, in) || !isSendButton(n.optString("text"), n.optString("desc"))) continue;
+            if (best < 0 || top(n) > top(nodes.optJSONObject(best))) best = i;
+        }
+        return best;
+    }
+
+    private static final String[] ROOM_MENU = {"사진동영상", "파일", "링크", "일정", "톡보드", "톡게시판", "공지", "투표", "채팅방서랍"};
+
+    /** 채팅방 메뉴(☰ — 사진/동영상·파일·링크·일정·톡보드…)가 떠 있나 (찰스님 폴드 화면 12-22). 네 가지 이상 보이면. */
+    static boolean roomMenuOpen(JSONArray nodes) {
         if (nodes == null) return false;
-        boolean input = false, title = false;
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject n = nodes.optJSONObject(i);
             if (n == null) continue;
-            if (n.optBoolean("editable") && !n.optBoolean("is_password")) input = true;
-            else if ((roomMatch(n.optString("text"), room) || roomMatch(n.optString("desc"), room))
-                    && top(n) >= 0 && top(n) < screenH * 0.2) title = true;
+            String t = rnorm(n.optString("text"));
+            for (String m : ROOM_MENU) if (t.equals(m)) seen.add(m);
         }
-        return input && title;
+        return seen.size() >= 4;
     }
 
-    /** 채팅 목록에서 그 방 줄의 노드 번호 (맨 위 제목줄은 빼고), 없으면 -1. */
+    /** 방을 못 열었을 때 덧붙이는 짧은 진단 (방 이름·글 쓰는 칸을 몇 군데서 봤는지 — 대화 내용은 넣지 않음). */
+    static String roomDiag(JSONArray nodes, String room, int screenH) {
+        int match = 0, upper = 0, input = 0, rows = 0;
+        boolean panes = false;
+        for (int i = 0; nodes != null && i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null) continue;
+            if (n.has("pl") && n.optInt("pl") > 0) panes = true;
+            if (n.optBoolean("editable") && !n.optBoolean("is_password")) {
+                if (top(n) >= screenH * 0.35) input++;
+            } else if (matchesRoom(n, room)) {
+                match++;
+                if (top(n) >= 0 && top(n) < screenH * 0.2) upper++;
+                if (n.optBoolean("row")) rows++;
+            }
+        }
+        return "본 것: 방 이름 " + match + "곳(위쪽 " + upper + "·목록 줄 " + rows + ") · 글 쓰는 칸 " + input + "개"
+                + (panes ? " · 두 칸 화면" : "") + " · 노드 " + (nodes == null ? 0 : nodes.length()) + "개";
+    }
+
+    /** 채팅 목록에서 방 줄 찾기: 위 10% 아래의 방 이름. 1.11: 누를 수 있는 낮은 줄(row) 안의 것을 먼저 (방 메뉴의 큰 방 이름보다 목록 줄). */
     static int findRoom(JSONArray nodes, String room, int screenH) {
         if (nodes == null) return -1;
+        int any = -1;
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject n = nodes.optJSONObject(i);
             if (n == null || n.optBoolean("editable")) continue;
-            if ((roomMatch(n.optString("text"), room) || roomMatch(n.optString("desc"), room)) && top(n) > screenH * 0.1) return i;
+            if (matchesRoom(n, room) && top(n) > screenH * 0.1) {
+                if (n.optBoolean("row")) return i;
+                if (any < 0) any = i;
+            }
         }
-        return -1;
+        return any;
     }
 
-    /** 카톡 채팅방의 전송 버튼인지. */
     static boolean isSendButton(String text, String desc) {
         String t = rnorm(text), d = rnorm(desc);
         return t.equals("전송") || d.equals("전송") || t.equals("보내기") || d.equals("보내기") || t.equals("send") || d.equals("send");

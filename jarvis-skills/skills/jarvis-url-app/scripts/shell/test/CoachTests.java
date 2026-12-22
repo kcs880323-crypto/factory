@@ -13,6 +13,10 @@ import java.util.List;
 public class CoachTests {
     static int ok = 0, fail = 0;
 
+    static org.json.JSONObject pane(org.json.JSONObject n, int pl, int pr, boolean row) throws Exception {
+        return n.put("pl", pl).put("pr", pr).put("row", row);
+    }
+
     static void check(String label, boolean cond, Object detail) {
         if (cond) ok++;
         else fail++;
@@ -193,6 +197,40 @@ public class CoachTests {
         java.util.Map<String, String> em = new java.util.LinkedHashMap<>();
         em.put("와이프", "세상에서 제일 좋은 여봉");
         check("별명 찾기도 이모지·기호 무시 ('와이프!')", CoachPolicy.resolveAlias(em, "와이프!").equals("세상에서 제일 좋은 여봉"), "");
+
+        System.out.println("폴드·태블릿 두 칸 화면 (1.11)");
+        // 찰스님 폴드 화면(12-22): 왼쪽 채팅 목록 [150,1050], 오른쪽 채팅방 [1080,2200], 높이 1800
+        org.json.JSONArray two = new org.json.JSONArray();
+        two.put(pane(CoachPolicy.node("nav", "22", "", "TextView", false, false, false, 60, 600, 120, 640), 0, 2200, false));
+        two.put(pane(CoachPolicy.node("pay", "카카오페이", "", "TextView", false, false, false, 330, 560, 700, 610), 150, 1050, true));
+        two.put(pane(CoachPolicy.node("rname", "세상에서 제일 좋은 여봉💕", "", "TextView", false, false, false, 330, 940, 900, 990), 150, 1050, true));
+        two.put(pane(CoachPolicy.node("rprev", "딘짜숏츠같은데", "", "TextView", false, false, false, 330, 1000, 700, 1040), 150, 1050, true));
+        two.put(pane(CoachPolicy.node("rtime", "오후 12:26", "", "TextView", false, false, false, 950, 940, 1040, 980), 150, 1050, true));
+        two.put(pane(CoachPolicy.node("title", "세상에서 제일 좋은 여봉💕", "", "TextView", true, false, false, 1200, 120, 1700, 180), 1080, 2200, true));
+        two.put(pane(CoachPolicy.node("m1", "오늘 몇 시에 와?", "", "TextView", false, false, false, 1300, 800, 1800, 850), 1080, 2200, false));
+        two.put(pane(CoachPolicy.node("m0", "딘짜숏츠같은데", "", "TextView", false, false, false, 1300, 700, 1800, 750), 1080, 2200, false));
+        two.put(pane(CoachPolicy.node("input", "", "메시지 입력", "EditText", true, true, false, 1200, 1650, 2000, 1720), 1080, 2200, false));
+        two.put(pane(CoachPolicy.node("send", "", "전송", "Button", true, false, false, 2050, 1650, 2150, 1720), 1080, 2200, false));
+        check("두 칸 화면: 오른쪽 칸에 방이 열린 걸 알아본다", CoachPolicy.inRoom(two, "세상에서 제일 좋은 여봉", 1800)
+                && CoachPolicy.roomInput(two, "세상에서 제일 좋은 여봉", 1800) == 8, "");
+        List<Integer> ti = CoachPolicy.roomTextIdx(two, "세상에서 제일 좋은 여봉", 8, 1800);
+        check("두 칸 화면: 대화 글은 오른쪽 방 칸만 (왼쪽 목록·카카오페이·시간·배지·제목 빼고)", ti.equals(Arrays.asList(7, 6)), ti.toString());
+        check("두 칸 화면: 전송 버튼도 방 칸에서", CoachPolicy.sendButton(two, 8) == 9, "");
+        org.json.JSONArray menu = new org.json.JSONArray();
+        menu.put(pane(CoachPolicy.node("rname", "세상에서 제일 좋은 여봉💕", "", "TextView", false, false, false, 330, 940, 900, 990), 150, 1050, true));
+        menu.put(pane(CoachPolicy.node("back", "", "뒤로", "ImageButton", true, false, false, 1100, 110, 1180, 190), 1080, 2200, true));
+        menu.put(pane(CoachPolicy.node("big", "세상에서 제일 좋은 여봉💕", "", "TextView", false, false, false, 1260, 440, 1700, 510), 1080, 2200, false));
+        for (String m : new String[]{"사진/동영상", "파일", "링크", "일정", "톡보드", "공지", "투표", "통화"})
+            menu.put(pane(CoachPolicy.node("m", m, "", "TextView", true, false, false, 1110, 600, 1400, 650), 1080, 2200, true));
+        check("채팅방 메뉴(사진/동영상·파일·링크…)가 떠 있으면 방 안 아님 + 메뉴로 알아봄", !CoachPolicy.inRoom(menu, "세상에서 제일 좋은 여봉", 1800)
+                && CoachPolicy.roomMenuOpen(menu) && !CoachPolicy.roomMenuOpen(two), "");
+        check("방 찾기는 메뉴의 큰 방 이름보다 목록 줄 먼저", CoachPolicy.findRoom(menu, "세상에서 제일 좋은 여봉", 1800) == 0, "");
+        org.json.JSONArray search = new org.json.JSONArray()
+                .put(CoachPolicy.node("q", "세상에서 제일 좋은 여봉", "", "EditText", true, true, false, 200, 120, 900, 180))
+                .put(CoachPolicy.node("res", "세상에서 제일 좋은 여봉💕", "", "TextView", true, false, false, 200, 300, 900, 350));
+        check("카톡 검색 화면(위쪽 검색 칸)은 방 안이 아님", !CoachPolicy.inRoom(search, "세상에서 제일 좋은 여봉", 2400), "");
+        String dg = CoachPolicy.roomDiag(two, "세상에서 제일 좋은 여봉", 1800);
+        check("진단 글: 숫자만, 대화 내용 없음", dg.contains("글 쓰는 칸 1개") && dg.contains("두 칸 화면") && !dg.contains("숏츠"), dg);
 
         System.out.println("대화 앱도 직접 시킨 일은 끝까지 (1.9)");
         CoachPolicy.Command mc = new CoachPolicy.Command();

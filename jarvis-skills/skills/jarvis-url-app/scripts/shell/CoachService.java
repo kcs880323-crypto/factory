@@ -708,7 +708,7 @@ public class CoachService extends AccessibilityService {
         if (planStop) return "■ 멈췄어요.";
         if (s == null) return why[0].isEmpty() ? "카톡에서 '" + room + "' 채팅방을 찾지 못했어요. 그 방을 직접 연 뒤 다시 시켜 주세요." : why[0];
         // 화면에 보이는 대화만 읽는다 (비밀번호 칸·글 쓰는 칸·맨 위 제목줄은 빼고, 긴 숫자는 [숫자])
-        List<String> log = CoachPolicy.chatLog(chatTexts(), 3000);
+        List<String> log = CoachPolicy.chatLog(roomTexts(room), 3000);
         if (log.isEmpty()) return "'" + shown + "' 채팅방에서 읽을 대화가 보이지 않아요.";
         progress("📝 대화 " + log.size() + "줄 요약하는 중…");
         JSONObject body = new JSONObject();
@@ -743,6 +743,8 @@ public class CoachService extends AccessibilityService {
     private Screen openRoom(String room, CoachPolicy.Command cmd, String[] why) {
         int h = getResources().getDisplayMetrics().heightPixels;
         boolean searched = false;
+        int clicks = 0, menuBacks = 0;
+        String diag = "";
         for (int step = 1; step <= 8; step++) {
             if (planStop) return null;
             waitSettle();
@@ -753,10 +755,25 @@ public class CoachService extends AccessibilityService {
                 return null;
             }
             if (s.blocked) return null;
-            if (CoachPolicy.inRoom(s.nodes, room, h)) return s;
-            int i = CoachPolicy.findRoom(s.nodes, room, h);
-            if (i >= 0 && i < s.refs.size()) {
-                AccessibilityNodeInfo n = s.refs.get(i);
+            // 1.11: 방 찾기는 화면 전체(서버로 보내지 않음)로 — 폴드·태블릿의 두 칸 화면(왼쪽 목록 + 오른쪽 방)도
+            Screen f = scanAll();
+            if (f == null) f = s;
+            diag = CoachPolicy.roomDiag(f.nodes, room, h);
+            if (CoachPolicy.inRoom(f.nodes, room, h)) return f;
+            if (CoachPolicy.roomMenuOpen(f.nodes) && menuBacks < 2) {
+                menuBacks++;
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                progress("↩ 채팅방 메뉴를 닫는 중…");
+                if (!sleep(800)) return null;
+                continue;
+            }
+            int i = CoachPolicy.findRoom(f.nodes, room, h);
+            if (i >= 0 && i < f.refs.size()) {
+                if (++clicks > 3) {
+                    why[0] = "카톡에서 '" + room + "' 방을 눌렀는데 열린 걸 확인하지 못했어요 (" + diag + "). 이 화면을 캡처해 보내 주세요.";
+                    return null;
+                }
+                AccessibilityNodeInfo n = f.refs.get(i);
                 AccessibilityNodeInfo c = n;
                 while (c != null && !c.isClickable()) c = c.getParent();
                 boolean done = false;
@@ -777,7 +794,7 @@ public class CoachService extends AccessibilityService {
             // 1.10: 목록에 없으면 먼저 카톡의 🔍 검색에 방 이름을 넣어 본다 (서버 없이)
             if (!searched) {
                 searched = true;
-                if (kakaoSearch(s, room, h)) continue;
+                if (kakaoSearch(f, room, h)) continue;
             }
             JSONObject body = new JSONObject();
             try {
@@ -816,6 +833,7 @@ public class CoachService extends AccessibilityService {
                 return null;
             }
         }
+        if (why[0].isEmpty() && !diag.isEmpty()) why[0] = "카톡에서 '" + room + "' 채팅방을 찾지 못했어요 (" + diag + "). 그 방을 직접 연 뒤 다시 시켜 주세요.";
         return null;
     }
 
@@ -872,43 +890,76 @@ public class CoachService extends AccessibilityService {
         return sleep(1500);
     }
 
-    /** 지금 카톡 화면의 대화 글을 위에서 아래로 (맨 위 제목줄·글 쓰는 칸·비밀번호 칸은 빼고). */
-    private List<String> chatTexts() {
-        List<String> out = new ArrayList<>();
+    /** 1.11: 카톡 화면 전체 노드 (최대 1500개 — 방 찾기·읽기에만, 서버로 보내지 않는다).
+     *  각 노드에 'pl'·'pr' = 그 노드가 든 가장 안쪽 큰 칸(높이 40% 이상·넓이 20~95%)의 좌우 범위(없으면 화면 전체),
+     *  'row' = 가장 가까운 누를 수 있는 조상의 높이가 화면 20% 미만(목록 한 줄)인지. */
+    private Screen scanAll() {
         AccessibilityNodeInfo root = appRoot();
-        if (root == null || !CoachPolicy.KAKAO.equals(String.valueOf(root.getPackageName()))) return out;
-        int h = getResources().getDisplayMetrics().heightPixels;
-        List<Object[]> items = new ArrayList<>();
-        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
-        q.add(root);
+        if (root == null || !CoachPolicy.KAKAO.equals(String.valueOf(root.getPackageName()))) return null;
+        int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+        Screen s = new Screen();
+        s.pkg = CoachPolicy.KAKAO;
+        s.label = "카카오톡";
+        ArrayDeque<Object[]> q = new ArrayDeque<>();
+        q.add(new Object[]{root, 0, w, -1});
         Rect r = new Rect();
         int seen = 0;
         while (!q.isEmpty() && seen++ < 1500) {
-            AccessibilityNodeInfo n = q.poll();
+            Object[] e = q.poll();
+            AccessibilityNodeInfo n = (AccessibilityNodeInfo) e[0];
+            int pl = (Integer) e[1], pr = (Integer) e[2], rowH = (Integer) e[3];
             if (n == null || !n.isVisibleToUser()) continue;
-            if (!n.isEditable() && !n.isPassword() && n.getText() != null && n.getText().length() > 0) {
-                n.getBoundsInScreen(r);
-                if (r.top > h * 0.1) items.add(new Object[]{r.top, r.left, n.getText().toString()});
+            n.getBoundsInScreen(r);
+            if (r.height() >= h * 0.4 && r.width() > w * 0.2 && r.width() < w * 0.95) {
+                pl = r.left;
+                pr = r.right;
+            }
+            if (n.isClickable()) rowH = r.height();
+            boolean hasText = (n.getText() != null && n.getText().length() > 0)
+                    || (n.getContentDescription() != null && n.getContentDescription().length() > 0);
+            if (n.isEditable() || hasText) {
+                try {
+                    JSONObject o = CoachPolicy.node("n" + s.refs.size(), str(n.getText()), str(n.getContentDescription()),
+                            n.getClassName() == null ? "" : n.getClassName().toString(), n.isClickable(), n.isEditable(),
+                            n.isPassword(), r.left, r.top, r.right, r.bottom);
+                    o.put("pl", pl).put("pr", pr).put("row", rowH > 0 && rowH < h * 0.2);
+                    s.nodes.put(o);
+                    s.refs.add(n);
+                } catch (Exception ignored) {
+                    // 넣을 수 없는 노드는 건너뛴다
+                }
             }
             for (int i = 0; i < n.getChildCount(); i++) {
                 AccessibilityNodeInfo c = n.getChild(i);
-                if (c != null) q.add(c);
+                if (c != null) q.add(new Object[]{c, pl, pr, rowH});
             }
         }
-        items.sort((a, b) -> ((Integer) a[0]).intValue() != ((Integer) b[0]).intValue()
-                ? Integer.compare((Integer) a[0], (Integer) b[0]) : Integer.compare((Integer) a[1], (Integer) b[1]));
-        for (Object[] it : items) out.add((String) it[2]);
+        return s;
+    }
+
+    /** 열린 채팅방 칸의 대화 글을 위에서 아래로 (두 칸 화면의 왼쪽 목록·맨 위 제목줄·글 쓰는 칸·비밀번호 칸은 빼고). */
+    private List<String> roomTexts(String room) {
+        List<String> out = new ArrayList<>();
+        Screen f = scanAll();
+        if (f == null) return out;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        int in = CoachPolicy.roomInput(f.nodes, room, h);
+        if (in < 0) return out;
+        for (int i : CoachPolicy.roomTextIdx(f.nodes, room, in, h)) {
+            CharSequence t = f.refs.get(i).getText();
+            if (t != null && t.length() > 0) out.add(t.toString());
+        }
         return out;
     }
 
     /** 승인받은 답장을 그 채팅방 글 쓰는 칸에 넣고 전송을 누른다. 못 하면 그 이유. */
     private String sendReply(String room, String text) {
         int h = getResources().getDisplayMetrics().heightPixels;
-        Screen s = capture(CoachPolicy.KIND_KAKAO_REPLY, true);
-        if (s == null || !CoachPolicy.KAKAO.equals(s.pkg) || !CoachPolicy.inRoom(s.nodes, room, h)) return "채팅방 화면이 바뀌어서 보내지 않았어요.";
-        AccessibilityNodeInfo input = null;
-        for (AccessibilityNodeInfo x : s.refs) if (x.isEditable() && !x.isPassword()) { input = x; break; }
-        if (input == null) return "글 쓰는 칸을 찾지 못해 보내지 않았어요.";
+        Screen f = scanAll(); // 1.11: 두 칸 화면에서도 그 방 칸의 글 쓰는 칸·전송 버튼만
+        int in = f == null ? -1 : CoachPolicy.roomInput(f.nodes, room, h);
+        if (in < 0) return "채팅방 화면이 바뀌어서 보내지 않았어요.";
+        AccessibilityNodeInfo input = f.refs.get(in);
+        if (input.isPassword()) return "글 쓰는 칸을 찾지 못해 보내지 않았어요.";
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
         boolean ok;
@@ -920,30 +971,27 @@ public class CoachService extends AccessibilityService {
         }
         if (!ok) return "답장을 입력하지 못했어요.";
         if (!sleep(700)) return "■ 멈췄어요 — 답장은 입력창에 넣어 뒀어요.";
-        Screen s2 = capture(CoachPolicy.KIND_KAKAO_REPLY, true);
-        if (s2 == null || !CoachPolicy.KAKAO.equals(s2.pkg)) return "답장을 입력창에 넣어 뒀어요 — 전송은 직접 눌러 주세요.";
-        for (int i = 0; i < s2.refs.size(); i++) {
-            AccessibilityNodeInfo n = s2.refs.get(i);
-            if (!CoachPolicy.isSendButton(str(n.getText()), str(n.getContentDescription()))) continue;
-            AccessibilityNodeInfo c = n;
-            while (c != null && !c.isClickable()) c = c.getParent();
-            boolean done = false;
-            try {
-                done = c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-            } catch (RuntimeException ignored) {
-                done = false;
-            }
-            if (!done) {
-                Rect b = new Rect();
-                n.getBoundsInScreen(b);
-                done = tap(b.centerX(), b.centerY());
-            }
-            if (done) {
-                sleep(600);
-                return null;
-            }
+        Screen f2 = scanAll();
+        int in2 = f2 == null ? -1 : CoachPolicy.roomInput(f2.nodes, room, h);
+        int b = in2 < 0 ? -1 : CoachPolicy.sendButton(f2.nodes, in2);
+        if (b < 0) return "답장을 입력창에 넣어 뒀어요 — 전송 버튼을 찾지 못해 직접 눌러 주세요.";
+        AccessibilityNodeInfo n = f2.refs.get(b);
+        AccessibilityNodeInfo c = n;
+        while (c != null && !c.isClickable()) c = c.getParent();
+        boolean done = false;
+        try {
+            done = c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        } catch (RuntimeException ignored) {
+            done = false;
         }
-        return "답장을 입력창에 넣어 뒀어요 — 전송 버튼을 찾지 못해 직접 눌러 주세요.";
+        if (!done) {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            done = tap(r.centerX(), r.centerY());
+        }
+        if (!done) return "답장을 입력창에 넣어 뒀어요 — 전송은 직접 눌러 주세요.";
+        sleep(600);
+        return null;
     }
 
     private void runCommand(CoachPolicy.Command cmd) {
