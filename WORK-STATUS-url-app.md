@@ -225,3 +225,5 @@
   coach-v12.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(별명 카톡 요약·이어서 대화)와 d60b·f999·3a6c·29b3 답 기다림.
 - [x] **1.13** (찰스님 13:12: 요약 칸에 서버의 화면 이동 계획 글): /plan 이 summary·reply 를 안 주면 /api/urlapp/ask 로 요약 부탁(요약:/답장: 형식), 대화 줄 '나:/상대:'.
   CoachTests 207. 연락 창구 f30b(PC 부탁 4가지 정리 — 찰스님이 직접도 전달). coach-v13.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(요약·답장 승인 카드·이어서 대화)와 f30b 답 기다림.
+- 연락 창구 12-22 14:10 PC 답 56bf: summarize_reply·open_room·대화 앱 비차단·502(서버 재기동 틈)·history·액션 필드 호환 모두 반영, 서버 재기동 완료.
+  → 코치 1.13 은 /plan summary·reply 를 우선 사용(우회로는 칸 없을 때만). 7a4a 로 답, 56bf·5577 done. 남은 것: 찰스님 실기.
