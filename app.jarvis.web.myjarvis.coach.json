@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 18,
- "version_name": "1.18",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v18.bin",
- "sha256": "58f0770d8b862bb24af00dcc649ab0186a846a6a3169b74ac7c7cadeb1475d01",
+ "version_code": 19,
+ "version_name": "1.19",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v19.bin",
+ "sha256": "8aed6350cea6696f13472d792d0c7c2a7e6f177310c1c0f215494c2dd2ac333b",
  "size": 570961,
- "notes": "파일 정리 멈춤(NullPointerException) 고침, '사진 제외' 알아듣기, 긴 목록 150쪽까지",
- "published_at": "2026-12-22 06:26",
+ "notes": "타자 칠 때 글 쓰는 칸이 키보드에 가리지 않게, 글 창이 열린 동안 얼굴 잠깐 숨김",
+ "published_at": "2026-12-22 06:55",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "75422f5be537d60cfa72fad972842ee4cbc92a0b697796655227ec46c676215f"
+ "apk_sha256": "6881ca617804aefca0600fa900f0522c2abd99457f8b300651e74527b344eb5a"
 }
