@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 28,
- "version_name": "1.28",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v28.bin",
- "sha256": "f23c12accd443946e3cfca02af01746dabaa56824e17d58f88e384d79b1b3d05",
- "size": 665169,
- "notes": "식당 예약 단계 개선",
- "published_at": "2026-12-22 11:12",
+ "version_code": 29,
+ "version_name": "1.29",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v29.bin",
+ "sha256": "f3f45cf75845054c59f78586e51579fc49977b67122dd74aac0f934b4d068755",
+ "size": 669265,
+ "notes": "식당 예약 화면 맞춤, 안정성 개선",
+ "published_at": "2026-12-22 14:10",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "7ab0a501d7ffc385a70628fc0e1b37958b00a86a3f06fa541ce0ec77df3bfd76"
+ "apk_sha256": "16d0e51479cef3dcc1d4f84a365e893a775621d430eef667b9d057e435340d24"
 }
