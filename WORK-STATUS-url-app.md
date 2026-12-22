@@ -297,3 +297,9 @@
   모르는 것(실기기 미검증): /api/urlapp/ask 가 형식대로 답하는지, 캐치테이블 앱이 검색 주소를 받는지, 네이버지도 결과 목록이 접근성에 보이는지. 다음 🧾 기록의 [판단]·[길]·[파일] 줄로 본다.
   다음: PC 가 화면 그림까지 보는 판단 API(/api/mobile_coach/think)를 만들어 주면 붙인다.
   selftest 137/137, app-releases 게시 3fbbf78(복호화 cmp SAME, 올린 bin·json 도 SAME). PC 쪽에 부탁 보냄 20261222-233450-app-f6b6 (/plan 의 정해진 답·판단 API) — 답 기다림.
+- [ ] **1.31** (찰스님 기록 2026-12-22 23:41~23:44 + "이어서 말하기 하면 작업이 끝나기 전까지는 맥락에 맞게 작업하던 내용과 이어져야지"):
+  까닭: ① '다시 찾아 있어 문정역점'을 가게 이름으로 검색. ② 캐치테이블에 앞 검색어가 남았는데(검색 막대가 읽기 전용이라 못 알아봄) 기다리기만 함. ③ 판단 답을 60초에 끊음(서버는 90초까지 줌), 그동안 멈추기도 안 먹음. ④ 캐치테이블에는 '송도갈비 송파가락점'과 '문정송도갈비' 둘이 있는데 첫 곳만 물음.
+  고친 것: CoachTalk(이어서 한 말 가르기, 모든 일에)·CoachBook.follow/queries/rank·CoachStep(resultPage·none·bar·REOPEN·REQUERY)·CoachService(begin/afterTask 의 task, net(), 🎙 고쳐 말하기, anew()). 자세한 것은 SKILL.md --coach 항목의 1.31. CoachTests 701. coach-v31.apk.
+  모르는 것(실기기 미검증): 캐치테이블 앱이 새 검색 주소를 받아 검색어를 바꾸는지, 검색 막대를 누르면 글 쓰는 화면이 뜨는지, 판단 답이 90초 안에 오는지. 다음 🧾 기록의 [길] 줄로 본다.
+  다음: PC 쪽 답(20261222-233450-app-f6b6) 아직 없음.
+  selftest 진행 중($SP/selftestcoach31.log) → 통과하면 publish.

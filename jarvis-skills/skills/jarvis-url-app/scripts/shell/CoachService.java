@@ -479,7 +479,8 @@ public class CoachService extends AccessibilityService {
                 || CoachPolicy.fileCleanup(text) != null || CoachPolicy.verAsk(text, CoachPolicy.fileApp(currentPkg())) != null || CoachPc.pcTask(text) != null) return true;
         String[] k = CoachPolicy.kakaoSend(CoachPolicy.kakaoText(text, al));
         if (k != null && !k[0].isEmpty()) return true;
-        return !CoachTalk.corrects(text) && CoachTalk.order(text) && CoachPolicy.mentionedApp(text, apps()) != null;
+        String[] app = CoachTalk.corrects(text) ? null : CoachPolicy.mentionedApp(text, apps());
+        return app != null && (CoachTalk.order(text) || !CoachTalk.asked(task) && text.replace(" ", "").length() <= app[1].replace(" ", "").length() + 1); // '유튜브 열어 줘'·'유튜브'
     }
 
     /** at 뒤에 다른 일을 시켰는지. */
@@ -2564,6 +2565,7 @@ public class CoachService extends AccessibilityService {
         }
         int[] z = screenSize();
         if (!r.searched && !r.query.isEmpty() && !r.mem.entered && CoachStep.shows(c, r.query, z[1]) && CoachStep.listed(c, z[1])) r.searched = true; // 1.30 검색 주소로 열려 이미 결과가 보임
+        if (!r.searched && !r.query.isEmpty() && r.mem.sheets > 0 && CoachStep.resultPage(c) && CoachStep.shows(c, r.query, z[1]) && !r.now.isEmpty() && !CoachStep.alike(r.now, c, z[1]).isEmpty()) r.searched = true; // 1.31 목록은 안 펴졌어도 지도 위에 가게 이름이 보임
         CoachStep.Move mv = CoachStep.next(r, c, z[0], z[1], r.mem, java.time.LocalDate.now());
         if (mv == null && r.searched && !r.cancel && !r.reco && r.pressed == 0 && !r.mem.shop && !r.now.isEmpty()) { // 1.29 그 가게는 없고 이름이 비슷한 가게만 → 고르지 않고 묻는다
             List<String> al = CoachStep.alike(r.now, c, z[1]);

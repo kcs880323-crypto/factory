@@ -414,6 +414,12 @@ public class CoachTests {
         rel("오늘 날씨 어때", yt, false, CoachTalk.NEW);
         rel("콘서트 영상", ytOk, false, CoachTalk.NEW);
         rel("사진첩에서 캡처한 사진 지워 줘", yt, true, CoachTalk.NEW);
+        rel("알람 좀 맞춰 줘", yt, false, CoachTalk.NEW);
+        rel("불 좀 꺼 줘", yt, false, CoachTalk.NEW);
+        rel("엄마한테 전화", yt, false, CoachTalk.NEW);
+        rel("콘서트 영상으로 틀어 줘", yt, false, CoachTalk.FIX);
+        rel("더 짧게 해 줘", set, false, CoachTalk.FIX);
+        check("물은 뒤에는 앱 이름 하나도 답", CoachTalk.asked(set) && !CoachTalk.asked(yt), "");
         check("20분이 지나면 새 일", CoachTalk.relate("다시 해 줘", yt, false, 1000 + CoachTalk.OPEN_MS) == CoachTalk.NEW && CoachTalk.relate("다시 해 줘", null, false, 1) == CoachTalk.NEW, "");
         check("앱 이름이 있어도 '아니 …'면 고치는 말", CoachTalk.corrects("아니 유튜브 뮤직에서 틀어 줘") && !CoachTalk.corrects("유튜브 뮤직에서 틀어 줘") && CoachTalk.order("유튜브 뮤직에서 틀어 줘") && !CoachTalk.order("콘서트 영상"), "");
 

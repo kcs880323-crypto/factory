@@ -53,10 +53,12 @@ final class CoachTalk {
     private static final Pattern AGAIN = Pattern.compile("다시|또|한\\s?번\\s?더|재시도|계속|마저|이어서|하던");
     private static final Pattern INSIST = Pattern.compile("있어|있다|있는데|있잖|있거든|있을|나오는데|나오잖|보이는데|보이잖|맞아|맞다|맞는데|맞잖|찾아|검색|확인|해\\s?봐|왜|아니|안\\s?[돼되했됐된]|못\\s?[하했찾]|끝까지");
     private static final Pattern REF = Pattern.compile("^(아니|아냐|그거|그게|그걸|그건|그중|그\\s중|거기|그\\s?다음|이어서|계속|마저|그리고|그럼|그러면|대신|방금|아까)|말고|빼고|제외|남겨|남기|두고|놔둬|놔두|바꿔|고쳐|(으로|로)\\s?(해|하자|할게|부탁)|[가-힣A-Za-z0-9](도|만)(\\s|$)");
-    private static final Pattern STYLE = Pattern.compile("(^|\\s)(더|좀|조금|너무|덜)\\s|[가-힣]{2,6}(게|하게|히)\\s(해|써|말|바꿔|고쳐)");
+    private static final Pattern STYLE = Pattern.compile("(^|\\s)(더|너무|덜)\\s|[가-힣]{2,6}(게|하게|히)\\s(해|써|말|바꿔|고쳐)"
+            + "|(으로|로)\\s?(틀어|바꿔|찾아|검색|보내|열어|예약|재생|써|적어)\\s?(줘|주세요|봐|봐줘)?[.!~ ]*$");
     private static final Pattern ASKS = Pattern.compile("(몇|뭐|무엇|무슨|언제|누구|누가|어디|얼마|어때|어떻게|어떤|어느|왜)|(냐|니|까|나요|가요)\\?*$");
     private static final Pattern SCREEN = Pattern.compile("눌러|누르|터치|탭해|선택|골라|고르|스크롤|내려|올려|뒤로|넘겨|넘어가|입력|체크|닫아");
-    private static final Pattern ORDER = Pattern.compile("(열어|켜|꺼|틀어|보내|알려|예약|저장|지워|삭제|정리|만들어|실행|재생|불러|읽어|요약|추가|등록|검색|찾아|주문|전화|설치|업데이트|바꿔|옮겨|보여|해)\\s?(줘|주세요|줄래|주라|봐|봐줘|달라|놔|놔줘|요|라)?[.!?~ ]*$");
+    private static final Pattern ORDER = Pattern.compile("(열어|켜|꺼|틀어|보내|알려|예약|저장|지워|삭제|정리|만들어|실행|재생|불러|읽어|요약|추가|등록|검색|찾아|주문|전화|설치|업데이트|바꿔|옮겨|보여|해)\\s?(줘|주세요|줄래|주라|봐|봐줘|달라|놔|놔줘|요|라)?[.!?~ ]*$"
+            + "|[가-힣]\\s?(줘|주세요|줄래|주라)[.!?~ ]*$");
 
     /** 알맹이: 재촉·맞장구 말을 뗀 나머지 ('다시 찾아 있어 문정역점' → '문정역점', '다시 해 봐' → ''). */
     static String core(String text) {
@@ -94,6 +96,11 @@ final class CoachTalk {
     /** 앞의 부탁을 고치는 말로 시작하는지 ('아니 유튜브에서 틀어 줘' — 앱 이름과 시키는 말이 있어도 새 일이 아니다). */
     static boolean corrects(String s) {
         return CORRECT.matcher(s == null ? "" : s.trim()).find();
+    }
+
+    /** 앞 결과가 무엇을 물은 것인지 (그러면 앱 이름 하나만 말해도 그 답). */
+    static boolean asked(Task t) {
+        return t != null && (t.end.startsWith("❓") || t.end.contains("?") || t.end.contains("알려 주세요") || t.end.contains("말해 주세요"));
     }
 
     static boolean order(String s) {
