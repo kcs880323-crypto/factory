@@ -2674,16 +2674,24 @@ def fetch_verified(url, dest, size, sha256):
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".part")
     req = urllib.request.Request(url, headers={"User-Agent": "JarvisUrlApp/1.0"})
-    got = 0
-    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
-        while True:
-            chunk = resp.read(1 << 20)
-            if not chunk:
-                break
-            got += len(chunk)
-            if got > size:
-                break
-            f.write(chunk)
+    for wait in (5, 15, 40, 0):  # 받는 곳이 바쁘다고 하면(429·5xx) 쉬었다 다시
+        got = 0
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > size:
+                        break
+                    f.write(chunk)
+            break
+        except urllib.error.HTTPError as e:
+            if not wait or e.code != 429 and e.code < 500:
+                raise
+            say(f"  받는 곳이 바쁨(HTTP {e.code}) → {wait}초 뒤 다시")
+            time.sleep(wait)
     if got != size or file_hashes(tmp)[1] != sha256:
         tmp.unlink(missing_ok=True)
         raise Fail(f"받은 파일이 예상과 다릅니다 (크기·SHA-256): {url}")
@@ -3762,6 +3770,9 @@ def cmd_selftest(args):
     else:
         say("2) 실제 빌드 시험 (임시 폴더, 로컬 시험 서버)")
         tmp_home = Path(tempfile.mkdtemp(prefix="urlapp-selftest-"))
+        for f in (home / "deps").glob("*.aar"):  # 이미 받은 호출어 묶음 (SHA-256 은 fetch_verified 가 다시 확인) — 점검마다 새로 받다 429 로 끊기던 것
+            (tmp_home / "deps").mkdir(exist_ok=True)
+            shutil.copyfile(f, tmp_home / "deps" / f.name)
         site = Path(tempfile.mkdtemp(prefix="urlapp-site-"))
         (site / "app").mkdir()
         (site / "app" / "index.html").write_text(
