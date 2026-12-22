@@ -42,6 +42,12 @@ final class CoachBook {
         boolean picked;     // 1.27 지점까지 정해졌는지 (찰스님이 골랐거나 말한 지역과 맞는 곳이 하나)
         boolean searched, told; // 1.27 이 앱에서 검색한 뒤인지 (첫 화면의 '최근 본 가게'만 보고 정하지 않게) · 검색부터 하라고 한 번 알렸는지
         final List<Branch> asked = new ArrayList<>(); // 1.27 지금 물어본 지점들
+        final List<Branch> known = new ArrayList<>(); // 1.31 이번 이야기에서 본 지점 모두 (앱이 바뀌어도 '율동점으로'를 알아듣게)
+        final java.util.Map<String, String> facts = new java.util.LinkedHashMap<>(); // 1.31 확인한 것: "가게|앱종류" → 까닭 (전화 예약만 받는 곳을 또 보러 가지 않게)
+        final List<String> more = new ArrayList<>(); // 1.31 이 앱에서 결과가 없을 때 다음에 찾을 말
+        boolean wide;       // 1.31 '있다니까 다시 찾아' → 지역 + 이름으로 넓게
+        int insist;         // 1.31 같은 말을 거듭한 횟수
+        String tel = "";    // 1.31 가게 전화 (말로 '전화해 줘')
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
@@ -80,6 +86,7 @@ final class CoachBook {
             + "|(식당|맛집|밥집|음식점|레스토랑|가게|집|곳|데|거|것|걸|자리|테이블|좌석|메뉴|술자리|회식|모임|식사|밥|생일|데이트|기념일|시간|날짜|인원|사람|날|때|핸드폰|휴대폰|폰|앱|어플|자비스|코치|찰스)(에서|에|으로|로|을|를|은|는|이|가|도|좀|용|이나|나|들)?"
             + "|(친구|가족|부모님|엄마|아빠|와이프|남편|아내|애들|아이들|아이|회사|팀원|팀|동료|손님|거래처|어른|직원|식구)(들)?(이랑|랑|하고|과|와|끼리|이|가|의|은|는)?"
             + "|해(줘|줘요|주세요|줄래|주라|달라|달라고|달라니까|봐|봐줘|라|요|서)?|할(게|게요|래|거야|까)?|하(고|자|게|는|려고)|줘|줘요|주세요|달라|달라고|봐줘|볼래|먹(게|고|으러|을|기|자|는|을래)|갈|가서|가려고|갈게|갈거야|거야|건데|인데|있는|있으면|되는|되면|돼|없으면|안|안되면|같은|대안[가-힣]*"
+            + "|다시|또|계속|이어서|마저|있어|있어요|있다|있다고|있다니까|있잖아|있는데|있거든|맞아|맞는데|맞잖아|왜|분명|분명히|진짜|정말|아까|방금|말한|하던"
             + "|좀|꼭|빨리|얼른|지금|바로|혹시|그냥|일단|제발|한번|정도|쯤|경|그럼|그러면|그리고|근데|아니|아니야|아니요|응|네|어|음|저기|말고|너가|네가|니가|내가|나|저|우리|저희|거기|여기|그|이|그\\s?중|중|수|다른|다음|후보|총|전부|다|모두|조용한|넓은|깨끗한|가까운|저렴한|싼|비싼|주차|편한|늦게|일찍|더|도|에|로|으로|을|를|은|는|가|좋은|둘이|셋이|넷이|시|분|명");
 
     private static final String[] KNUM = {"두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"};
@@ -405,7 +412,11 @@ final class CoachBook {
 
         /** 1.29 이름이 비슷할 뿐 다른 가게 — 하나뿐이어도 저절로 고르지 않는다. */
         static Branch alike(String name) {
-            Branch b = new Branch(name, name, "");
+            return alike(name, "");
+        }
+
+        static Branch alike(String name, String region) {
+            Branch b = new Branch(name, name, region);
             b.other = true;
             return b;
         }
@@ -541,6 +552,114 @@ final class CoachBook {
         return new ArrayList<>(l);
     }
 
+    // ---------- 1.31 하던 예약을 이어서 하는 말 (찰스님 기록 23:42 '다시 찾아 있어 문정역점') ----------
+
+    /** 지점을 뗀 가게 이름: '송도갈비 문정역점' → '송도갈비'. */
+    static String base(Req r) {
+        String b = r.place.isEmpty() ? r.maybe : r.place;
+        return b.replaceAll("\\s+\\S*(점|본관|신관|별관|직영)$", "").trim();
+    }
+
+    private static String stem(String w) {
+        String s = w.replaceAll("(직영점|지점|점)$", "");
+        return s.length() >= 3 ? s.replaceAll("(역|동|구|읍|면|시|군)$", "") : s;
+    }
+
+    static final String AGAIN = "again", CHANGED = "changed";
+
+    /** 이어서 한 말을 하던 예약에 반영한다. AGAIN = 같은 곳을 더 넓게 다시 찾기, CHANGED = 바뀐 것이 있음. */
+    static String follow(String text, Req r, LocalDate today) {
+        String core = CoachTalk.core(text), base = base(r);
+        Req t = parse(core, null, today); // 날짜·시간·인원은 이 말에서 읽은 것만
+        boolean when = !t.date.isEmpty() || !t.time.isEmpty() || t.people > 0;
+        String rest = core;
+        for (String w : base.split(" ")) rest = rest.replace(w, " ");
+        if (!base.isEmpty()) rest = rest.replace(base, " ");
+        rest = rest.replaceAll("캐치\\s?테이블|네이버\\s?(지도|예약)?", " ").replaceAll("\\s+", " ").trim();
+        List<String> ws = new ArrayList<>();
+        for (String w : rest.split(" ")) {
+            String b = bare(w);
+            if (!b.isEmpty() && !STOP_WORD.matcher(b).matches() && !STOP_WORD.matcher(w).matches()) ws.add(b);
+        }
+        if (!t.app.isEmpty()) r.app = t.app;
+        if (ws.isEmpty() && !when) {
+            r.said = CoachPolicy.cut(r.said + " / " + text, 200);
+            return AGAIN;
+        }
+        boolean branchy = !base.isEmpty() && !ws.isEmpty() && !when && !RECO.matcher(core).find();
+        for (String w : ws) branchy &= HAS_BRANCH.matcher(w).find() && !NOT_BRANCH.matcher(w).find() || KNOWN_AREA.matcher(w).matches() || AREA_SUFFIX.matcher(w).matches();
+        if (branchy && !core.contains("말고")) {
+            r.said = CoachPolicy.cut(r.said + " / " + text, 200);
+            String key = String.join(" ", ws);
+            if (r.picked && r.place.replace(" ", "").contains(stem(ws.get(0)))) return AGAIN; // 지금 찾던 바로 그 지점 = '거기 있다니까'
+            int k = pickBranch(key, r.known);
+            if (k >= 0) {
+                take(r, r.known.get(k));
+                return CHANGED;
+            }
+            r.place = HAS_BRANCH.matcher(key).find() ? base + " " + key : base;
+            r.area = HAS_BRANCH.matcher(key).find() ? "" : key;
+            r.picked = HAS_BRANCH.matcher(key).find();
+            r.maybe = "";
+            r.now = "";
+            r.asked.clear();
+            r.places.clear();
+            return CHANGED;
+        }
+        parse(core, r, today);
+        return CHANGED;
+    }
+
+    /** 이 말이 하던 예약의 가게·본 지점을 가리키는지 ('거기 화면에서 문정송도갈비 눌러'처럼 다른 낱말이 섞여도). */
+    static boolean mentions(Req r, String text) {
+        String n = text.replace(" ", ""), b = base(r).replace(" ", "");
+        if (b.length() >= 2 && n.contains(b)) return true;
+        for (List<Branch> l : java.util.Arrays.asList(r.asked, r.known)) for (Branch x : l) if (n.contains((x.other ? x.name : x.suffix).replace(" ", "")) && x.name.length() > 2 && !(x.other ? x.name : x.suffix).isEmpty()) return true;
+        return false;
+    }
+
+    /** 날짜·시간·인원·예약을 말하는지 (이미 신청한 예약을 바꾸려는 말). */
+    static boolean touches(String text, LocalDate today) {
+        Req t = parse(text, null, today);
+        return !t.date.isEmpty() || !t.time.isEmpty() || t.people > 0 || text.contains("예약");
+    }
+
+    /** 예약이 아니라 그 가게에 대해 묻거나 다른 일을 시키는 말. */
+    static boolean aside(String text) {
+        return text.matches(".*(길\\s?찾|위치|가는\\s?길|메뉴|리뷰|후기|영업\\s?시간|몇\\s?시까지|주차|보내|지도에서\\s?보여).*");
+    }
+
+    /** 결과가 없을 때 차례로 찾을 말: '송도갈비 문정역점' → '문정 송도갈비' → '송도갈비'. */
+    static List<String> queries(String q) {
+        List<String> out = new ArrayList<>();
+        Matcher m = Pattern.compile("^(.+?)\\s+(\\S*(?:점|본관|신관|별관|직영))$").matcher(q == null ? "" : q.trim());
+        if (!m.matches()) return out;
+        String s = stem(m.group(2));
+        if (s.length() >= 2 && !s.matches("본|직영|본관|신관|별관")) out.add(s + " " + m.group(1));
+        out.add(m.group(1));
+        return out;
+    }
+
+    /** 찾던 지점·지역과 가까운 이름이 먼저 오게 ('문정역점'을 찾는데 '문정송도갈비'가 '송도갈비 송파가락점'보다 먼저). */
+    static void rank(Req r, List<Branch> l) {
+        List<String> k = new ArrayList<>();
+        Matcher m = HAS_BRANCH.matcher(r.now.isEmpty() ? r.place : r.now);
+        if (m.find()) k.add(stem((r.now.isEmpty() ? r.place : r.now).replaceAll("^.*\\s", "")));
+        for (String a : r.area.split("\\s+")) if (a.length() >= 2) k.add(stem(a));
+        l.sort((a, b) -> hits(b, k) - hits(a, k));
+    }
+
+    private static int hits(Branch b, List<String> k) {
+        int n = 0;
+        for (String s : k) if (s.length() >= 2 && (b.name + " " + b.region).contains(s)) n++;
+        return n;
+    }
+
+    /** 확인한 것 적기·읽기. */
+    static String fact(String place, String kind) {
+        return place.replace(" ", "") + "|" + kind;
+    }
+
     /** 지점을 정한다. */
     static void take(Req r, Branch b) {
         r.place = b.name;
@@ -563,7 +682,8 @@ final class CoachBook {
         }
         StringBuilder t = new StringBuilder();
         if (other) { // 1.29
-            t.append(app).append("에는 '").append(brand).append("'이(가) 안 보이고, ");
+            String f = r.facts.isEmpty() || r.place.isEmpty() ? "" : "'" + r.place + "'은(는) 앱으로는 예약을 안 받고 전화로만 받아요" + (r.tel.isEmpty() ? "" : " (📞 " + r.tel + ")") + ".\n";
+            t.append(f).append(app).append("에는 '").append(f.isEmpty() ? brand : r.place).append("'이(가) 안 보이고, ");
             if (l.size() == 1) t.append("이름이 비슷한 '").append(l.get(0).name).append("'이(가) 있어요. 여기로 예약할까요?");
             else t.append("이름이 비슷한 곳이 ").append(l.size()).append("곳 있어요. 어디로 예약할까요?");
             if (!w.isEmpty()) t.append("\n부탁하신 것: ").append(w);
@@ -593,11 +713,11 @@ final class CoachBook {
             if (!sf.isEmpty() && n.contains(sf)) sc = 100;
             else if (sf.length() >= 3 && n.contains(sf.replaceAll("(직영점|지점|점)$", ""))) sc = 90;
             else {
-                for (String w : (b.region + " " + sf.replaceAll("(직영점|지점|점)$", "")).split("\\s+")) {
+                if (!b.other || !HAS_BRANCH.matcher(t).find()) for (String w : (b.region + " " + sf.replaceAll("(직영점|지점|점)$", "")).split("\\s+")) {
                     String stem = w.length() >= 3 ? w.replaceAll("(역|동|구|읍|면|시|군)$", "") : w;
                     if (stem.length() >= 2 && n.contains(stem)) sc += 10;
                 }
-                for (int k = 2; k < sf.length() && sc == 0; k++) if (sf.length() - 1 > k && n.contains(sf.substring(0, k))) sc = 5; // '파주교하점' ← '파주로'
+                for (int k = 2; k < sf.length() && sc == 0 && !(b.other && HAS_BRANCH.matcher(t).find()); k++) if (sf.length() - 1 > k && n.contains(sf.substring(0, k))) sc = 5; // '파주교하점' ← '파주로'
             }
             if (sc < 90 && NOT_PICK.matcher(t).find() || t.contains("말고")) sc = 0;
             if (sc > best) {

@@ -359,6 +359,7 @@ final class CoachPolicy {
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
         boolean askedBefore; // 1.26: 바로 앞에 코치가 되물었는지 (3분 안)
+        List<String> fileSkip; // 1.31 이어서 한 말로 '남겨 둬'라고 한 이름
         boolean fileHere, fileApk; // 1.30 '지금 보이는 화면'의 파일만 · 'APK'라고 말함(문서의 버전은 안 봄)
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         VerAsk fileVer;       // 1.27 '1.24 지워 줘'·'1.26만 남기고 지워 줘'

@@ -324,13 +324,13 @@ public class CoachTests {
         CoachBook.Req r = seekReq("송도갈비", "문정역 송도갈비", true);
         java.util.List<CoachStep.Cell> c = mapOnly();
         StringBuilder b = new StringBuilder();
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 20; i++) {
             check("모르는 화면이라 가게를 아무거나 누르지 않음", CoachStep.next(r, c, 1080, 2300, r.mem, java.time.LocalDate.of(2026, 12, 22)) == null, "");
             CoachStep.Move m = CoachStep.seek(r, c, r.query, 2300, r.mem);
             if (m == null) break;
             b.append(m.kind).append(' ');
         }
-        check("그 화면이면: 네 번 기다리고 → 목록을 세 높이로 끌어올리고 → 그래도 없으면 넘김", b.toString().equals("wait wait wait wait sheet sheet sheet "), b.toString());
+        check("그 화면이면: 네 번 기다리고 → 목록을 세 높이로 끌어올리고 → 그래도 없으면 넘김", b.toString().startsWith("wait wait wait wait sheet ") && b.toString().split("sheet").length == 4, b.toString());
         r = seekReq("문정송도갈비", "문정송도갈비", true);
         CoachStep.seek(r, c, r.query, 2300, r.mem);
         CoachStep.Move mv = CoachStep.next(r, mapList(), 1080, 2300, r.mem, java.time.LocalDate.of(2026, 12, 22));
@@ -374,6 +374,149 @@ public class CoachTests {
         CoachBook.Req pr = seekReq("문정송도갈비", "문정송도갈비", true);
         pr.pressed = 1;
         check("취소할 때·단추를 누른 뒤엔 검색으로 돌아가지 않음", CoachStep.seek(cx, mapOnly(), "x문", 2300, cx.mem) == null && CoachStep.seek(pr, mapOnly(), "x문", 2300, pr.mem) == null, "");
+    }
+
+    private static CoachTalk.Task told(String said, String end) {
+        return new CoachTalk.Task(said, end, 1000);
+    }
+
+    private static void rel(String text, CoachTalk.Task t, boolean whole, int want) {
+        int got = CoachTalk.relate(text, t, whole, 60_000);
+        String[] n = {"새 일", "그대로 다시", "하던 일에 더함"};
+        check("'" + text + "' (앞: " + t.said + " / " + t.end + ") → " + n[want], got == want, n[got] + " · 알맹이 '" + CoachTalk.core(text) + "'");
+    }
+
+    private static void v131talk() {
+        System.out.println("1.31 하던 일 이어서 (찰스님 '이어서 말하기 하면 작업이 끝나기 전까지는 맥락에 맞게 작업하던 내용과 이어져야지')");
+        check("알맹이만", CoachTalk.core("다시 찾아 있어 문정역점").equals("문정역점") && CoachTalk.core("다시 해 봐").isEmpty() && CoachTalk.core("아니 있다니까 왜 못 찾아").isEmpty()
+                && CoachTalk.core("한 번 더 해 줘").isEmpty() && CoachTalk.core("계속해 줘").isEmpty() && CoachTalk.core("안되잖아 다시").isEmpty() && CoachTalk.core("1.26은 남겨 둬").equals("1.26은 남겨 둬"),
+                CoachTalk.core("다시 찾아 있어 문정역점") + "|" + CoachTalk.core("다시 해 봐") + "|" + CoachTalk.core("아니 있다니까 왜 못 찾아") + "|" + CoachTalk.core("한 번 더 해 줘") + "|" + CoachTalk.core("계속해 줘") + "|" + CoachTalk.core("안되잖아 다시") + "|" + CoachTalk.core("1.26은 남겨 둬"));
+        CoachTalk.Task file = told("내 파일에서 중복된 파일 지워 줘", "✅ 지울 옛 버전·복사본이 없어요 (파일 7개 확인)."), fileQ = told("내 파일에서 중복된 파일 지워 줘", "■ 멈췄어요."),
+                yt = told("유튜브에서 아이유 노래 틀어 줘", "⚠ 끝까지 하지 못했어요."), ytOk = told("유튜브에서 아이유 노래 틀어 줘", "✅ 재생했어요."), set = told("설정에서 글자 크기 키워 줘", "❓ 어느 화면에서 할까요?");
+        rel("있잖아 다시 봐", file, false, CoachTalk.RETRY);
+        rel("아니 있다니까", file, false, CoachTalk.RETRY);
+        rel("계속", fileQ, false, CoachTalk.RETRY);
+        rel("이어서 해 줘", fileQ, false, CoachTalk.RETRY);
+        rel("왜 안돼", yt, false, CoachTalk.RETRY);
+        rel("못하잖아", yt, false, CoachTalk.RETRY);
+        rel("다시 해 줘", ytOk, false, CoachTalk.RETRY);
+        rel("1.26은 남겨 둬", fileQ, false, CoachTalk.FIX);
+        rel("사진은 빼고", fileQ, false, CoachTalk.FIX);
+        rel("아니 그거 말고 콘서트 영상으로", ytOk, false, CoachTalk.FIX);
+        rel("콘서트 영상", yt, false, CoachTalk.FIX);
+        rel("디스플레이에서", set, false, CoachTalk.FIX);
+        rel("디스플레이 눌러", set, false, CoachTalk.FIX);
+        rel("좀 더 크게 해 줘", set, false, CoachTalk.FIX);
+        rel("볼륨도 올려 줘", ytOk, false, CoachTalk.FIX);
+        rel("네이버 메일 열어 줘", yt, true, CoachTalk.NEW);
+        rel("와이파이 켜 줘", yt, false, CoachTalk.NEW);
+        rel("지금 몇 시야", yt, false, CoachTalk.NEW);
+        rel("오늘 날씨 어때", yt, false, CoachTalk.NEW);
+        rel("콘서트 영상", ytOk, false, CoachTalk.NEW);
+        rel("사진첩에서 캡처한 사진 지워 줘", yt, true, CoachTalk.NEW);
+        check("20분이 지나면 새 일", CoachTalk.relate("다시 해 줘", yt, false, 1000 + CoachTalk.OPEN_MS) == CoachTalk.NEW && CoachTalk.relate("다시 해 줘", null, false, 1) == CoachTalk.NEW, "");
+        check("앱 이름이 있어도 '아니 …'면 고치는 말", CoachTalk.corrects("아니 유튜브 뮤직에서 틀어 줘") && !CoachTalk.corrects("유튜브 뮤직에서 틀어 줘") && CoachTalk.order("유튜브 뮤직에서 틀어 줘") && !CoachTalk.order("콘서트 영상"), "");
+
+        // 처음 부탁을 잃지 않는다
+        String j = CoachTalk.joined(fileQ, "1.26은 남겨 둬", 300), g = CoachTalk.goal(yt, "콘서트 영상으로", "콘서트 영상 찾기", 300);
+        check("파일 정리는 이어서 말해도 파일 정리", CoachPolicy.fileCleanup(j) != null && CoachTalk.keep(j).equals(java.util.Arrays.asList("1.26")), j + " " + CoachTalk.keep(j));
+        check("목표에 처음 부탁과 이번 말이 같이", g.contains("아이유") && g.contains("콘서트 영상으로"), g);
+        check("PC가 앞 이야기까지 읽어 냈으면 그 목표로", CoachTalk.goal(yt, "콘서트 영상으로", "유튜브에서 아이유 콘서트 영상 노래 틀기", 300).equals("유튜브에서 아이유 콘서트 영상 노래 틀기"), "");
+        check("길어도 이번 말은 안 잘림", CoachTalk.joined(told(new String(new char[400]).replace('\0', '가'), ""), "사진은 빼고", 300).endsWith("사진은 빼고") && CoachTalk.joined(told(new String(new char[400]).replace('\0', '가'), ""), "사진은 빼고", 300).length() <= 300, "");
+        java.util.List<java.util.List<String>> tk = new java.util.ArrayList<>(java.util.Arrays.asList(java.util.Arrays.asList("jarvis-coach-1.25.apk", "jarvis-coach-1.26.apk"), java.util.Arrays.asList("jarvis-coach-1.30.apk")));
+        check("남기라고 한 것은 지울 것에서 빠짐", CoachTalk.spare(tk, CoachTalk.keep(j)) == 1 && tk.get(0).equals(java.util.Arrays.asList("jarvis-coach-1.25.apk")) && tk.get(1).size() == 2, tk.toString());
+        check("'최신 버전만 남기고'는 이름이 아님", CoachTalk.keep("최신 버전만 남기고 다 지워 줘").isEmpty() && CoachTalk.keep("중복된 파일 지워 줘").isEmpty(), CoachTalk.keep("최신 버전만 남기고 다 지워 줘").toString());
+
+        // 카톡: 받는 사람은 그대로, 내용만
+        String kf = CoachTalk.kakaoFix("카톡으로 엄마한테 곧 간다고 보내 줘", "아니 10분 뒤에 간다고");
+        String[] k = kf == null ? null : CoachPolicy.kakaoSend(kf);
+        check("'아니 10분 뒤에 간다고' → 엄마한테, 내용만 바뀜", k != null && k[0].equals("엄마") && k[1].contains("10분 뒤에"), kf + " " + java.util.Arrays.toString(k));
+        kf = CoachTalk.kakaoFix("카톡으로 엄마한테 곧 간다고 보내 줘", "아니 아빠한테 10분 뒤에 간다고 보내 줘");
+        k = kf == null ? null : CoachPolicy.kakaoSend(kf);
+        check("받는 사람을 바꿔 말하면 그 사람", k != null && k[0].equals("아빠"), kf);
+        check("카톡 일이 아니면 그대로", CoachTalk.kakaoFix("유튜브 열어 줘", "아니 10분 뒤에 간다고") == null && CoachTalk.kakaoFix("카톡으로 엄마한테 곧 간다고 보내 줘", "사진도") == null, "");
+        check("듣는 막대에 하던 일", CoachTalk.label(yt, 60_000).startsWith("유튜브에서") && CoachTalk.label(ytOk, 60_000).isEmpty() && CoachTalk.label(null, 1).isEmpty(), "");
+    }
+
+    /** 캐치테이블 결과 화면 (2026-12-22 사이트에서 본 모양): 위 막대는 읽기 전용. */
+    private static java.util.List<CoachStep.Cell> ctPage(String query, String... shops) {
+        java.util.List<CoachStep.Cell> c = new java.util.ArrayList<>();
+        CoachStep.Cell bar = box(query, true, 170, 50, 800, 130);
+        bar.enabled = false;
+        c.add(bar);
+        c.add(box("날짜 · 인원", true, 840, 60, 1000, 120));
+        String[] chip = {"추천순", "필터", "지역", "음식 종류", "가격"};
+        for (int i = 0; i < chip.length; i++) c.add(box(chip[i], true, 30 + i * 200, 1000, 200 + i * 200, 1080));
+        int y = 1150;
+        for (String s : shops) {
+            c.add(box(s, true, 40, y, 700, y + 60));
+            y += 260;
+        }
+        return c;
+    }
+
+    private static void v131book() {
+        System.out.println("1.31 예약 이어서 (찰스님 기록 23:41~23:44 그대로)");
+        java.time.LocalDate day = java.time.LocalDate.of(2026, 12, 22);
+        CoachBook.Req r = CoachBook.parse("내일 1시 송도갈비4명 예약", null, day);
+        CoachBook.take(r, new CoachBook.Branch("송도갈비 문정역점", "문정역점", ""));
+        r.asked.add(CoachBook.Branch.alike("송도갈비 송파가락점"));
+        check("앞: 문정역점으로 정해져 있음", r.place.equals("송도갈비 문정역점") && CoachBook.base(r).equals("송도갈비"), r.place + "|" + CoachBook.base(r));
+        check("'다시 찾아 있어 문정역점'은 보인 다른 가게를 고른 말이 아님", CoachBook.pickBranch("다시 찾아 있어 문정역점", r.asked) == -1, "");
+        String how = CoachBook.follow("다시 찾아 있어 문정역점", r, day);
+        check("→ 가게 이름으로 삼지 않고 같은 지점을 다시 찾음", how.equals(CoachBook.AGAIN) && r.place.equals("송도갈비 문정역점") && r.date.equals("2026-12-23") && r.time.equals("13:00") && r.people == 4,
+                how + " " + r.place + " " + r.date + " " + r.time + " " + r.people);
+        how = CoachBook.follow("송도갈비 문정역점", r, day);
+        check("'송도갈비 문정역점'도 같은 곳 다시", how.equals(CoachBook.AGAIN) && r.place.equals("송도갈비 문정역점"), how + " " + r.place);
+        check("'있다니까 왜 못 찾아'도", CoachBook.follow("있다니까 왜 못 찾아", r, day).equals(CoachBook.AGAIN) && r.place.equals("송도갈비 문정역점"), r.place);
+        CoachBook.follow("아니 율동점으로", r, day);
+        check("지점만 바꿔 말하면 같은 가게의 그 지점", r.place.equals("송도갈비 율동점") && r.picked && r.time.equals("13:00") && r.people == 4, r.place);
+        r.known.add(CoachBook.Branch.alike("문정송도갈비", "문정"));
+        CoachBook.follow("2시로 바꿔 줘", r, day);
+        check("시간만 바꿔 말하면 가게는 그대로", r.time.equals("14:00") && r.place.equals("송도갈비 율동점"), r.time + " " + r.place);
+        CoachBook.follow("몽탄으로 해 줘", r, day);
+        check("다른 가게로 바꿔 말하면 그 가게", r.place.equals("몽탄") && r.time.equals("14:00") && r.people == 4, r.place);
+        check("찾는 말 바꾸기", CoachBook.queries("송도갈비 문정역점").equals(java.util.Arrays.asList("문정 송도갈비", "송도갈비")) && CoachBook.queries("몽탄").isEmpty(), CoachBook.queries("송도갈비 문정역점").toString());
+
+        // 두 곳이 다 보이게, 문정 쪽이 먼저
+        r = CoachBook.parse("내일 1시 송도갈비4명 예약", null, day);
+        CoachBook.take(r, new CoachBook.Branch("송도갈비 문정역점", "문정역점", ""));
+        r.now = r.place;
+        java.util.List<CoachBook.Branch> l = new java.util.ArrayList<>(java.util.Arrays.asList(CoachBook.Branch.alike("송도갈비 송파가락점", "가락"), CoachBook.Branch.alike("문정송도갈비", "문정")));
+        CoachBook.rank(r, l);
+        check("문정송도갈비가 먼저", l.get(0).name.equals("문정송도갈비"), l.get(0).name);
+        r.asked.addAll(l);
+        r.facts.put(CoachBook.fact(r.place, "map"), "전화만");
+        r.tel = "02-000-0000";
+        String ask = CoachBook.askBranch(r, "캐치테이블");
+        check("물을 때 까닭(전화 예약만)과 번호도", ask.contains("전화로만") && ask.contains("02-000-0000") && ask.contains("2곳"), ask);
+        check("'문정송도갈비로'는 고른 것, '송도갈비 문정역점'은 고른 것이 아님", CoachBook.pickBranch("문정송도갈비로 해 줘", l) == 0 && CoachBook.pickBranch("송도갈비 문정역점", l) == -1 && CoachBook.pickBranch("첫 번째", l) == 0,
+                CoachBook.pickBranch("문정송도갈비로 해 줘", l) + " " + CoachBook.pickBranch("송도갈비 문정역점", l));
+        java.util.List<CoachStep.Cell> pg = ctPage("송도갈비 문정역점", "송도갈비 송파가락점", "가락 · 육류,고기요리", "문정송도갈비", "문정 · 육류,고기요리");
+        check("이름 아래 지역", CoachStep.regionOf("문정송도갈비", pg).equals("문정") && CoachStep.alike("송도갈비 문정역점", pg, 2300).contains("문정송도갈비"), CoachStep.regionOf("문정송도갈비", pg) + CoachStep.alike("송도갈비 문정역점", pg, 2300));
+
+        // 앞에 찾던 말이 남은 결과 화면 (기록 23:42:52~ '검색 화면이 뜨기를 기다림' 다섯 번)
+        r = seekReq("송도갈비 문정역점", "송도갈비 문정역점", false);
+        r.more.addAll(CoachBook.queries(r.query));
+        java.util.List<CoachStep.Cell> old = ctPage("다시 있어 문정역점");
+        StringBuilder b = new StringBuilder();
+        CoachStep.Move m = null;
+        for (int i = 0; i < 4; i++) {
+            m = CoachStep.seek(r, old, r.query, 2300, r.mem);
+            b.append(m == null ? "없음" : m.kind).append(' ');
+        }
+        check("잠깐 보고 → 뒤로 갔다 다시 열고 → 그래도면 막대를 눌러 새로 넣음", b.toString().equals("wait wait reopen type ") && m.cell == 0, b.toString());
+        r = seekReq("송도갈비 문정역점", "송도갈비 문정역점", true);
+        r.more.addAll(CoachBook.queries(r.query));
+        java.util.List<CoachStep.Cell> none = ctPage("송도갈비 문정역점", "앗! 조건에 맞는 매장이 없어요.", "이런 맛집은 어때요?", "다시 だし");
+        m = CoachStep.seek(r, none, r.query, 2300, r.mem);
+        CoachStep.Move m2 = CoachStep.seek(r, none, r.query, 2300, r.mem);
+        check("'맞는 매장이 없어요'면 한 번 더 보고 말을 줄여 다시 검색", m.kind.equals(CoachStep.WAIT) && m2.kind.equals(CoachStep.REQUERY), m.kind + " " + m2.kind);
+        r.more.clear();
+        check("더 바꿀 말이 없으면 끝 (추천 가게를 누르지 않음)", CoachStep.seek(r, none, r.query, 2300, r.mem).kind.equals(CoachStep.END), "");
+        check("보통 가게 화면은 결과 화면이 아님", !CoachStep.resultPage(real(CoachScreens.CT_SHOP)) && !CoachStep.none(real(CoachScreens.CT_SHOP)) && !CoachStep.resultPage(real(CoachScreens.CT_FORM)), "");
+        check("이미 신청한 예약을 바꾸려는 말인지", CoachBook.touches("아니 8시로 바꿔", day) && !CoachBook.touches("볼륨도 올려 줘", day), "");
+        check("가게에 대해 묻는 말은 예약으로 안 봄", CoachBook.aside("송도갈비 메뉴 보여 줘") && !CoachBook.aside("송도갈비 문정역점 있다니까"), "");
     }
 
     private static void v130think() {
@@ -1843,6 +1986,8 @@ public class CoachTests {
         v130();
         v130book();
         v130think();
+        v131talk();
+        v131book();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

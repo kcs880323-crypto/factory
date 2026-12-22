@@ -164,6 +164,12 @@ public class CoachAskActivity extends Activity {
         return Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** 1.31 무슨 일에 이어서 듣는지 보인다. */
+    private String hearing() {
+        String t = teach ? "" : CoachService.talkLabel();
+        return t.isEmpty() ? "듣는 중…" : "이어서 듣는 중… · " + t;
+    }
+
     private void startListening() {
         if (submitted) return;
         if (!micGranted()) {
@@ -196,7 +202,7 @@ public class CoachAskActivity extends Activity {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         listening = true;
-        bar("듣는 중…", false);
+        bar(hearing(), false);
         if (glow != null) glow.setStroke(dp(2), BLUE);
         try {
             sr.startListening(i);
@@ -222,7 +228,7 @@ public class CoachAskActivity extends Activity {
     private final class Listener implements RecognitionListener {
         @Override
         public void onReadyForSpeech(Bundle params) {
-            bar("듣는 중…", false);
+            bar(hearing(), false);
         }
 
         @Override
@@ -296,6 +302,7 @@ public class CoachAskActivity extends Activity {
             if (CoachPolicy.stopTalk(t) && !(CoachService.pcWaitingAnswer() && CoachPc.no(t))) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
                 submitted = true;
                 CoachService.endTalk();
+                CoachService.dropTask(); // 1.31 하던 일도 여기까지
                 bar("👋 " + t + " — 필요하면 얼굴의 🎙 시키기", false);
                 if (root != null) root.postDelayed(CoachAskActivity.this::close, 900);
                 return;

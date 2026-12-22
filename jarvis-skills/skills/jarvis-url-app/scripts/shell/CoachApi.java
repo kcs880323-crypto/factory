@@ -155,6 +155,9 @@ final class CoachApi {
             } finally {
                 c.disconnect();
             }
+        } catch (java.net.SocketTimeoutException e) { // 1.31 닿지 못한 것과 답이 늦은 것을 가른다 (기록 '0 연결 안 됨 (60초)')
+            r.code = 0;
+            r.why = "답이 늦음";
         } catch (Exception e) {
             r.code = 0;
             r.why = "연결 안 됨";

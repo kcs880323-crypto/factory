@@ -67,6 +67,7 @@ final class CoachStep {
         boolean shop, reserve, people, date, time; // 가게 화면에 왔는지 · 예약 단추를 봤는지 · 고른 것
         int swipes, months, looks, redo, again, under;
         int waits, typed, enters, opens, sheets, downs; // 1.30 검색·결과 목록
+        int stale, reopens, nones, requeries, boots; // 1.31 옛 검색어가 남은 화면 · 결과 없음
         boolean entered; // 검색 칸에 글을 넣었는지
         String tel = "";
 
@@ -508,6 +509,18 @@ final class CoachStep {
         return out;
     }
 
+    /** 1.31 그 이름 아래에 적힌 지역 ('문정 · 육류,고기요리' → 문정). */
+    static String regionOf(String name, List<Cell> c) {
+        for (int i = 0; i < c.size(); i++) {
+            if (!flat(c.get(i).s()).startsWith(flat(name))) continue;
+            for (int j = i; j < c.size() && j <= i + 10; j++) {
+                Matcher m = Pattern.compile("(?:^|\\s)([가-힣]{2,6}(?:/[가-힣]{2,6}){0,2}) · [가-힣]").matcher(c.get(j).s());
+                if (m.find()) return m.group(1);
+            }
+        }
+        return "";
+    }
+
     private static final Pattern SHOPLESS = Pattern.compile("검색|결과|예약|메뉴|리뷰|맛집|추천|후기|주문|대표|지도|블로그|사진");
 
     private static final Pattern HANGUL_NEXT = Pattern.compile("^(탕|집|찜|살|구이|전골|정식|본가|촌|네|옥|관)(?!점)");
@@ -516,7 +529,35 @@ final class CoachStep {
 
     // ---------- 1.30 검색·결과 목록 (찰스님 기록 23:18: 지도에서 결과가 뜨기 전 화면을 보고 9초 만에 끝냄) ----------
 
-    static final String SHEET = "sheet", TYPE = "type", ENTER = "enter";
+    static final String SHEET = "sheet", TYPE = "type", ENTER = "enter", REOPEN = "reopen", REQUERY = "requery";
+    private static final Pattern CHIP = Pattern.compile("^(추천순|거리순|평점순|필터|지역|음식 ?종류|오늘 ?방문|가격|테이블 ?타입|분위기|편의 ?시설|내 ?주변)$");
+    private static final Pattern NONE = Pattern.compile("(조건에 ?맞는|검색된|검색 ?결과|찾으시는).{0,14}(없어요|없습니다|없음)");
+
+    /** 1.31 검색 결과 화면(걸러 보기 단추들이 있는)인지. */
+    static boolean resultPage(List<Cell> c) {
+        Set<String> n = new HashSet<>();
+        for (Cell x : c) if (CHIP.matcher(x.s()).matches()) n.add(x.s());
+        return n.size() >= 3;
+    }
+
+    /** 1.31 '조건에 맞는 매장이 없어요' — 그 아래 추천 가게는 부탁한 곳이 아니다. */
+    static boolean none(List<Cell> c) {
+        for (Cell x : c) if (x.s().length() < 60 && NONE.matcher(x.s()).find()) return true;
+        return false;
+    }
+
+    /** 1.31 위쪽 검색 막대 칸 (결과 화면에서는 읽기 전용이라 폰에는 '꺼진 칸'으로 보인다 — 그래서 1.30 은 못 알아보고 기다리기만 했다). 없으면 -1. */
+    static int bar(List<Cell> c, int H) {
+        int best = -1;
+        for (int i = 0; i < c.size(); i++) {
+            Cell x = c.get(i);
+            if (x.cy() > H * 0.16 || x.s().isEmpty() && !x.edit) continue;
+            if (x.edit) return i;
+            if (!x.s().matches(".*[가-힣].*") || CHIP.matcher(x.s()).matches() || x.s().matches("(날짜|인원|날짜 ?· ?인원|뒤로.*|닫기|취소|지도|목록|저장.*|공유.*|검색|홈|.*(official|@).*|\\d+월.*|.*\\d+명.*)")) continue;
+            if (best < 0 || x.w() > c.get(best).w()) best = i;
+        }
+        return best;
+    }
     private static final Pattern FIND = Pattern.compile("(어디|어떤|무엇|매장|식당|맛집|가게|상호|지역|음식|장소|메뉴).{0,16}(찾|검색|입력|갈까)|^(통합 ?)?검색(하기|창|어를? ?입력.*)?$|검색어|검색해 ?보세요");
     private static final Pattern LIST = Pattern.compile("^(목록|리스트)( ?(보기|으로 ?보기|열기|펼치기))?$");
 
@@ -556,7 +597,18 @@ final class CoachStep {
     static Move seek(CoachBook.Req r, List<Cell> c, String q, int H, Mem m) {
         if (r.cancel || r.pressed > 0 || m.shop || m.reserve || q.isEmpty() || detail(c, H) || formish(c)) return null;
         if (FINAL_PAGE.matcher(digest(c)).find()) return null;
-        if (!r.searched && !m.entered && !shows(c, q, H)) {
+        boolean page = resultPage(c), sh = shows(c, q, H);
+        if (none(c) && (sh || r.searched)) { // 1.31 정말 없음 → 말을 줄여 다시 찾기 (처음 한 번은 아직 뜨는 중일 수 있어 다시 본다)
+            if (m.nones++ < 1) return new Move(WAIT, -1, "'맞는 매장이 없어요' — 한 번 더 확인");
+            return r.more.isEmpty() ? new Move(END, -1, "검색해도 그 가게가 안 나옴") : new Move(REQUERY, -1, "결과가 없음 → '" + r.more.get(0) + "'(으)로 다시 검색");
+        }
+        if (!r.searched && !m.entered && page && !sh) { // 1.31 (기록 23:42:52) 앞에 찾던 말이 남은 결과 화면
+            if (m.stale++ < 2) return new Move(WAIT, -1, "앞에 찾던 말이 남아 있음 → 바뀌는지 봄");
+            if (m.reopens++ < 1) return new Move(REOPEN, -1, "검색어가 안 바뀜 → 뒤로 갔다가 다시 검색");
+            int b = bar(c, H);
+            if (b >= 0 && m.typed++ < 2) return new Move(TYPE, b, "검색 막대를 눌러 '" + CoachPolicy.cut(q, 30) + "' 넣기");
+        }
+        if (!r.searched && !m.entered && !sh) {
             int ed = -1, go = -1;
             for (int i = 0; i < c.size(); i++) {
                 Cell x = c.get(i);
@@ -566,13 +618,20 @@ final class CoachStep {
             }
             if (ed >= 0 && m.typed++ < 2) return new Move(TYPE, ed, "검색 칸에 '" + CoachPolicy.cut(q, 30) + "' 넣기");
             if (go >= 0 && m.first("검색칸" + c.get(go).s() + c.get(go).cy() / 40) && m.opens++ < 3) return new Move(TAP, go, "검색 칸 열기");
-            return m.waits++ < 5 ? new Move(WAIT, -1, "검색 화면이 뜨기를 기다림") : null;
+            return m.boots++ < 5 ? new Move(WAIT, -1, "검색 화면이 뜨기를 기다림") : null;
         }
         if (!r.searched && m.entered && m.enters < 2) return new Move(ENTER, -1, "자판의 검색 누르기");
-        if (m.waits++ < 4 && !listed(c, H)) return new Move(WAIT, -1, "검색 결과가 뜨기를 기다림 (" + m.waits + ")");
+        if (listed(c, H)) m.waits = Math.max(m.waits, 1);
+        if (!listed(c, H) && m.waits < 4 + 2 * m.sheets) { // 1.31 캐치테이블 결과는 10초 넘게 걸리기도 한다 (사이트에서 잼) → 끌어올릴 때마다 조금씩 더 기다린다
+            m.waits++;
+            return new Move(WAIT, -1, "검색 결과가 뜨기를 기다림 (" + m.waits + ")");
+        }
         for (int i = 0; i < c.size(); i++) if (c.get(i).click && LIST.matcher(c.get(i).s()).matches() && m.first("목록단추")) return new Move(TAP, i, "'" + c.get(i).s() + "' 단추");
         if (!listed(c, H) && m.sheets < 3) return new Move(SHEET, m.sheets++, "지도 아래에 숨은 결과 목록 끌어올리기");
+        if (!listed(c, H) && !r.more.isEmpty() && (sh || r.searched)) return new Move(REQUERY, -1, "결과가 안 보임 → '" + r.more.get(0) + "'(으)로 다시 검색");
         if (listed(c, H) && !CoachBook.brand(r).isEmpty() && m.downs++ < 3) return new Move(DOWN, -1, "결과 목록 내려 보기");
+        if (listed(c, H) && page && !CoachBook.brand(r).isEmpty() && (sh || r.searched))
+            return r.more.isEmpty() ? m.requeries > 0 ? new Move(END, -1, "검색 결과를 끝까지 봐도 그 가게가 없음") : null : new Move(REQUERY, -1, "그 가게가 안 보임 → '" + r.more.get(0) + "'(으)로 다시 검색");
         return null;
     }
 
