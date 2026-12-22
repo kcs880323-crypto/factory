@@ -23,6 +23,94 @@ public class CoachTests {
         System.out.println("  [" + (cond ? "통과" : "실패") + "] " + label + (cond ? "" : " — " + detail));
     }
 
+    /** 1.27 (main 이 너무 길어 이름이 겹쳐 따로). */
+    private static void v127(java.time.LocalDate td) throws Exception {
+        // ---------- 1.27 ----------
+        System.out.println("1.27 지점 묻기 · 파일 메뉴 · 삭제 끝까지 (찰스님 \"삭제가 안 되잖아\", \"어느 지점으로 예약할까요? 물어봐야지\")");
+        { // 지점
+            CoachBook.Req g = CoachBook.parse("송도갈비 내일 저녁 7시 6명 예약해 줘", null, td);
+            List<String> list = java.util.Arrays.asList("송도갈비", "영업 중 · 육류,고기요리", "송도갈비 파주교하점", "4.5", "리뷰 50", "경기 파주시 교하동", "예약", "송도갈비 문정점", "서울 송파구 문정동", "예약",
+                    "송도갈비 위례점, 4.4점, 서울 송파구 장지동", "송도갈비탕 본점", "송도갈비 음식점", "송도갈비 4.5점", "송도갈비 맛있어요");
+            List<CoachBook.Branch> bl = CoachBook.branches(CoachBook.brand(g), list);
+            List<String> nm = new java.util.ArrayList<>();
+            for (CoachBook.Branch x : bl) nm.add(x.label());
+            check("화면에서 지점 읽기 (이름만 비슷한 가게·평점·분류는 아님)", nm.toString().equals("[송도갈비 파주교하점 (경기 파주시 교하동), 송도갈비 문정점 (서울 송파구 문정동), 송도갈비 위례점 (서울 송파구 장지동)]"), nm.toString());
+            boolean[] au = {false};
+            check("가게 이름만 말하면 지점을 물어야 함", CoachBook.needBranch(g) && CoachBook.choose(g, bl, au).size() == 3 && !au[0], "");
+            g.asked.addAll(bl);
+            String q = CoachBook.askBranch(g, "네이버 지도");
+            check("묻는 글", q.contains("어느 지점으로 예약할까요?") && q.contains("3곳") && q.contains("12월 23일(수) 오후 7시 6명"), q);
+            check("답: 이름·지역·번째", CoachBook.pickBranch("문정점으로 해 줘", bl) == 1 && CoachBook.pickBranch("파주교하점", bl) == 0 && CoachBook.pickBranch("위례로", bl) == 2 && CoachBook.pickBranch("두 번째", bl) == 1
+                    && CoachBook.pickBranch("3번으로 해줘", bl) == 2 && CoachBook.pickBranch("파주로 해줘", bl) == 0 && CoachBook.pickBranch("마지막 거", bl) == 2, "");
+            check("답이 아니거나 둘 다 맞으면 고르지 않음", CoachBook.pickBranch("송파로", bl) == -1 && CoachBook.pickBranch("아니", bl) == -1 && CoachBook.pickBranch("응", bl) == -1 && CoachBook.pickBranch("내 파일에서 중복 파일 삭제해 줘", bl) == -1, "");
+            check("딴 얘기는 지점 답으로 안 봄", CoachBook.pickBranch("파주 날씨 알려 줘", bl) == -1 && CoachBook.pickBranch("위례점 말고 다른 지점", bl) == -1 && CoachBook.pickBranch("문정점으로 8시에 해 줘", bl) == 1, "");
+            CoachBook.take(g, bl.get(1));
+            g.now = g.place;
+            g.appLabel = "네이버 지도";
+            check("고르면 그 지점 이름으로 예약", !CoachBook.needBranch(g) && CoachBook.goal(g).contains("'송도갈비 문정점' 식당을") && g.asked.isEmpty(), CoachBook.goal(g));
+            check("확인 카드: 다른 지점 화면이면 알림", CoachBook.confirmText(g, "예약 신청", "송도갈비 파주교하점 | 12월 23일 | 오후 7:00 | 6명").contains("⚠ 화면의 가게는 '송도갈비 파주교하점'")
+                    && !CoachBook.confirmText(g, "예약 신청", "송도갈비 문정점 | 12월 23일 | 오후 7:00 | 6명").contains("⚠"), CoachBook.confirmText(g, "예약 신청", "송도갈비 파주교하점 | 6명"));
+            check("가게 ✅ 는 지점까지 맞을 때만", CoachBook.seen(g, "송도갈비 문정점 | 6명").endsWith("가게 ✅") && CoachBook.seen(g, "송도갈비 파주교하점 | 6명").endsWith("가게 ✅(지점 ❓)"), "");
+            CoachBook.parse("8시로 바꿔 줘", g, td);
+            check("시간만 바꾸면 지점은 그대로", g.picked && g.place.equals("송도갈비 문정점"), g.place);
+            CoachBook.parse("우래옥으로 해 줘", g, td);
+            check("가게를 바꾸면 지점은 다시", !g.picked && CoachBook.needBranch(g), g.place);
+
+            CoachBook.Req m1 = CoachBook.parse("문정동 송도갈비 내일 7시 6명 예약해 줘", null, td);
+            List<CoachBook.Branch> c1x = CoachBook.choose(m1, bl, au);
+            check("지역을 말했고 맞는 지점이 하나면 묻지 않고 그곳", au[0] && c1x.size() == 1 && c1x.get(0).suffix.equals("문정점"), "");
+            List<CoachBook.Branch> only = CoachBook.branches("송도갈비", java.util.Arrays.asList("송도갈비 파주교하점", "4.5", "리뷰 50개", "파주", "육류,고기요리", "경기도 파주시 교하동", "예약하기"));
+            c1x = CoachBook.choose(m1, only, au);
+            m1.asked.addAll(c1x);
+            check("찰스님 캡처: 말한 곳과 다른 지점 하나뿐이면 그냥 가지 않고 물음", !au[0] && c1x.size() == 1 && CoachBook.askBranch(m1, "캐치테이블").startsWith("문정동에서는 '송도갈비'을(를) 못 찾았어요") && CoachBook.askBranch(m1, "캐치테이블").contains("여기로 예약할까요?"), CoachBook.askBranch(m1, "캐치테이블"));
+            check("하나일 때 '응'은 그곳", CoachBook.pickBranch("응", only) == 0 && CoachBook.pickBranch("여기로 해 줘", only) == 0 && CoachBook.pickBranch("아니", only) == -1, "");
+            CoachBook.Req sp = CoachBook.parse("송도 갈비 내일 7시 6명 예약해 줘", null, td);
+            check("받아쓰기가 '송도 갈비'로 띄어 써도 지점을 물음", CoachBook.needBranch(sp) && CoachBook.brand(sp).equals("송도갈비") && CoachBook.choose(sp, bl, au).size() == 3 && !au[0], CoachBook.brand(sp));
+            check("이름 띄어 쓴 화면도", CoachBook.branches("송도갈비", java.util.Arrays.asList("송도 갈비 문정 본점")).size() == 1 && CoachBook.branches("송도갈비", java.util.Arrays.asList("1. 송도갈비(위례점)")).size() == 1, "");
+            check("지점을 말했으면 안 물음", !CoachBook.needBranch(CoachBook.parse("송도갈비 문정점 내일 7시 6명 예약해 줘", null, td)) && !CoachBook.needBranch(CoachBook.parse("강남에서 식당 추천해서 내일 7시 6명 예약해 줘", null, td)), "");
+            check("같은 이름만 하나(지점 없음)면 그대로 진행", CoachBook.branches("우래옥", java.util.Arrays.asList("우래옥", "한식", "영업 중")).isEmpty(), "");
+            check("PC 가 되물은 지점", CoachBook.outcome("❓ 지점 선택: 문정점, 위례점", 0, false).equals(CoachBook.BRANCH) && CoachBook.branchesIn("송도갈비", "❓ 지점 선택: 문정점, 송도갈비 위례점").size() == 2
+                    && CoachBook.outcome(CoachBook.BRANCH_END, 0, false).equals(CoachBook.BRANCH) && CoachBook.outcome("❓ 지점 선택: 문정점", 2, false).equals(CoachBook.UNSURE), "");
+            boolean rl = true;
+            CoachBook.Req lg = CoachBook.parse("송도갈비 내일 7시 6명 예약해 줘", null, td);
+            lg.area = "서울 송파구 문정동";
+            lg.now = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하";
+            for (String x : CoachBook.rules(lg)) rl &= x.length() <= 200;
+            check("규칙 한 줄 200자 안", rl, "");
+        }
+        { // 파일 메뉴
+            List<String> menu = java.util.Arrays.asList("즐겨찾기에 추가", "이동", "복사", "공유", "삭제", "클립보드에 복사", "상세정보", "이름 변경");
+            check("찰스님 캡처의 메뉴를 알아봄", CoachPolicy.itemMenu(menu), "");
+            check("고르는 화면·목록·⋮ 메뉴·확인 창은 메뉴가 아님", !CoachPolicy.itemMenu(java.util.Arrays.asList("전체", "취소", "a-1.2.apk", "이동", "복사", "공유", "삭제", "더보기"))
+                    && !CoachPolicy.itemMenu(java.util.Arrays.asList("1개 선택됨", "이동", "복사", "공유", "삭제", "상세정보", "이름 변경")) && !CoachPolicy.itemMenu(java.util.Arrays.asList("편집", "정렬", "상세정보"))
+                    && !CoachPolicy.itemMenu(java.util.Arrays.asList("상세정보", "이름 변경", "클립보드에 복사", "압축")) && !CoachPolicy.itemMenu(java.util.Arrays.asList("파일 1개를 휴지통으로 이동할까요?", "취소", "휴지통으로 이동")), "");
+            String dt = CoachPolicy.deleteText(java.util.Collections.singletonList("Screenshot_1_Orca.jpg"), 1, false);
+            check("삭제 카드에 파일 이름", dt.contains("지울 파일 1개") && dt.contains("Screenshot_1_Orca.jpg") && CoachPolicy.deleteText(new java.util.ArrayList<>(), -1, false).contains("뒤 화면을 꼭") && CoachPolicy.deleteText(null, 2, true).contains("되살릴 수 없어요"), dt);
+            check("삭제 단추 글자", CoachPolicy.deleteLabel("삭제") && CoachPolicy.deleteLabel(" 휴지통으로 이동 ") && !CoachPolicy.deleteLabel("삭제된 항목") && !CoachPolicy.deleteLabel("") && !CoachPolicy.deleteLabel(null), "");
+        }
+        { // 삭제 말 — 예전에 되던 길 그대로 (후퇴 막기) + 새로 되는 말
+            String[] fold = {"내 파일 열어서 중복되는 파일 삭제", "내 파일에서 중복 파일 삭제해 줘", "구버전 삭제해 줘", "자비스 코치 옛날 버전 지워 줘", "필요 없는 파일 삭제해 줘", "자비스 코치 예전 파일 삭제해 줘", "다운로드 파일 정리해 줘", "사진 제외하고 중복 파일 지워 줘"};
+            boolean okf = true;
+            for (String x : fold) okf &= CoachPolicy.fileCleanup(x) != null && CoachPolicy.photoCleanup(x) == null && CoachPc.pcTask(x) == null && !CoachPc.follow(x, CoachPc.RESERVE) && !CoachPc.follow(x, CoachPc.ASK) && CoachPolicy.folderCommand(x) == null;
+            check("전에 되던 파일 정리 말은 그대로 폰 안 파일 정리로", okf, "");
+            boolean okp = true;
+            for (String x : new String[]{"캡처한 사진 지워 줘", "중복된 사진 다 지워 줘", "사진첩에서 스크린샷 삭제해 줘"}) okp &= CoachPolicy.photoCleanup(x) != null && CoachPolicy.fileCleanup(x) == null && CoachPolicy.verAsk(x, true) == null;
+            check("사진 정리 말은 그대로 사진 정리로", okp, "");
+            check("'최신 버전만 남기고'는 옛 버전 정리", CoachPolicy.fileCleanup("최신 버전만 남기고 다 지워 줘") != null && CoachPolicy.fileCleanupHere("최신 것만 남기고 삭제해 줘") != null && CoachPolicy.fileCleanup("최신 버전 빼고 삭제해 줘") != null && CoachPolicy.fileCleanup("최신 파일 열어 줘") == null, "");
+            List<CoachPolicy.FileRow> fr = new java.util.ArrayList<>();
+            for (String x : new String[]{"jarvis-coach-1.26.apk", "Screenshot_20261222_190950_Orca.jpg", "jarvis-coach-1.25.apk", "jarvis-coach-1.24.apk", "jarvis-coach-1.24 (1).apk", "jarvis-1.24.apk", "kakeibo-v1.22.apk", "보고서 1.24.pdf"}) fr.add(new CoachPolicy.FileRow(x, ""));
+            check("'자비스 코치 1.24 삭제'", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("자비스 코치 1.24 삭제해 줘", false)).get(0).toString().equals("[jarvis-coach-1.24.apk, jarvis-coach-1.24 (1).apk]"), "");
+            check("'1.26만 남기고'", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("자비스 코치 1.26만 남기고 다 삭제해 줘", false)).get(0).toString().equals("[jarvis-coach-1.25.apk, jarvis-coach-1.24.apk, jarvis-coach-1.24 (1).apk]"), CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("자비스 코치 1.26만 남기고 다 삭제해 줘", false)).toString());
+            check("'1.25랑 1.26 버전만 남기고'", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("코치 1.25랑 1.26 버전만 남기고 지워 줘", false)).get(0).toString().equals("[jarvis-coach-1.24.apk, jarvis-coach-1.24 (1).apk]"), "");
+            check("'1.25 이하'·'1.25 이전'", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("코치 1.25 이하 지워 줘", false)).get(0).size() == 3 && CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("코치 1.25 이전 버전 파일 지워 줘", false)).get(0).size() == 2, "");
+            check("'1.24랑 1.25 파일 지워 줘'", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("자비스 코치 1.24랑 1.25 파일 지워 줘", false)).get(0).size() == 3, "");
+            check("이름을 말하지 않은 '자비스 1.24'는 자비스 쪽만", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("자비스 1.24 삭제해 줘", false)).get(0).toString().equals("[jarvis-1.24.apk]"), "");
+            check("남기라는 버전이 없으면 아무것도 안 고름", CoachPolicy.versionTargets(fr, CoachPolicy.verAsk("자비스 코치 1.30만 남기고 지워 줘", false)).get(0).isEmpty(), "");
+            check("버전 삭제가 아닌 말", CoachPolicy.verAsk("이 파일 삭제해 줘", true) == null && CoachPolicy.verAsk("1.24 지워 줘", false) == null && CoachPolicy.verAsk("1.24 지워 줘", true) != null && CoachPolicy.verAsk("자비스 코치 1.24 앱 삭제해 줘", false) == null && CoachPolicy.verAsk("자비스 코치 1.26 열어 줘", true) == null, "");
+            check("지우려는 길게 누르기인지", CoachPolicy.wantsDelete("이 파일 지워 줘") && !CoachPolicy.wantsDelete("이 파일 이름 바꿔 줘") && !CoachPolicy.wantsDelete(null), "");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("민감 앱 (금융·은행·증권·간편결제·인증서·비밀번호): 폰에서 먼저 막기");
         String[][] banks = {
@@ -1107,6 +1195,7 @@ public class CoachTests {
         check("찾아봐·검색은 폰에서 직접, 알아봐·추천은 PC 가 답", CoachPc.pcTask("문정동 주차장 찾아봐 줘") == null && CoachPc.pcTask("근처 약국 검색해 줘") == null && "ask".equals(CoachPc.pcTask("주말에 갈 만한 곳 추천해 줘")), "");
 
         System.out.println();
+        v127(td);
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

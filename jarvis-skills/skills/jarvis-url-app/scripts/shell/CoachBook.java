@@ -37,6 +37,10 @@ final class CoachBook {
         String cancelWhat = "";
         String said = "";   // 찰스님이 한 말 그대로 (PC 가 가게 이름이 있는지 한 번 더 본다)
         boolean reco;       // 추천해 달라고 했는지
+        String maybe = "";  // 1.27 받아쓰기가 이름을 띄어 썼을 수 있는 말 ('송도 갈비' → 송도갈비)
+        boolean picked;     // 1.27 지점까지 정해졌는지 (찰스님이 골랐거나 말한 지역과 맞는 곳이 하나)
+        boolean searched, told; // 1.27 이 앱에서 검색한 뒤인지 (첫 화면의 '최근 본 가게'만 보고 정하지 않게) · 검색부터 하라고 한 번 알렸는지
+        final List<Branch> asked = new ArrayList<>(); // 1.27 지금 물어본 지점들
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
         String spot() {
@@ -184,13 +188,18 @@ final class CoachBook {
     private static void words(Req r, String t, String rest, boolean follow) {
         Matcher q = Pattern.compile("「([^」]{2,40})」").matcher(t);
         if (q.find()) { // 후보에서 고름
+            String was = r.place;
             r.place = q.group(1).trim();
+            if (!r.place.equals(was)) {
+                r.picked = false;
+                r.asked.clear();
+            }
             return;
         }
         boolean reco = RECO.matcher(t).find() && !NO_RECO.matcher(t).find();
         if (follow && !r.place.isEmpty()) rest = rest.replaceAll(Pattern.quote(r.place) + "\\s?(은|는)?\\s?말고", " ");
         rest = rest.replaceAll("\\S+\\s말고|\\S+말고", " ").replaceAll("[^\\p{L}\\p{N}&' ]", " ").replaceAll("(태국|베트남)\\s음식", "$1음식").replaceAll("\\s+", " ").trim();
-        String area = "", food = "", foodIn = "";
+        String area = "", food = "", foodIn = "", maybe = "";
         List<String> name = new ArrayList<>();
         boolean strong = false; // 가게 이름이 틀림없어 보이는지 (이름처럼 생김·'몽탄으로 해 줘')
         String[] ws = rest.isEmpty() ? new String[0] : rest.split(" ");
@@ -211,7 +220,10 @@ final class CoachBook {
                     name.add(w);
                     area = area.substring(0, area.length() - before.length() - 1);
                     strong = true;
-                } else food = w;
+                } else {
+                    food = w;
+                    if (!reco && name.isEmpty() && KNOWN_AREA.matcher(before).matches()) maybe = before + w; // '송도 갈비' — 지역+음식일 수도, 가게 이름일 수도
+                }
                 if (foodIn.isEmpty()) foodIn = w;
                 continue;
             }
@@ -237,7 +249,7 @@ final class CoachBook {
         }
         String nm = String.join(" ", name);
         if (nm.length() < 2 || nm.length() > 24) nm = "";
-        String area0 = r.area, food0 = r.food;
+        String area0 = r.area, food0 = r.food, place0 = r.place;
         if (!area.isEmpty()) r.area = area;
         if (!nm.isEmpty() && reco && !(follow && strong)) { // 추천해 달라는 말 속의 낱말은 지역으로만 ('다산 식당 추천해서')
             if (r.area.isEmpty() && !strong && nm.length() <= 12) r.area = nm;
@@ -251,6 +263,12 @@ final class CoachBook {
         else if (follow && !food.isEmpty()) r.place = ""; // '파스타로 바꿔 줘'
         if (!food.isEmpty() || r.food.isEmpty()) r.food = food.isEmpty() ? foodIn : food;
         if (follow && (!r.area.equals(area0) || !food.isEmpty() && !r.food.equals(food0))) r.places.clear();
+        if (!maybe.isEmpty() || !follow || !r.place.isEmpty()) r.maybe = r.place.isEmpty() ? maybe : "";
+        if (!r.place.equals(place0) || !r.area.equals(area0)) { // 가게나 지역을 바꿔 말함 → 지점은 다시 정한다
+            r.picked = false;
+            r.asked.clear();
+            if (!r.place.isEmpty() && !r.place.equals(place0)) r.now = "";
+        }
         r.reco = reco || follow && r.reco && !NO_RECO.matcher(t).find() && r.place.isEmpty();
     }
 
@@ -362,12 +380,243 @@ final class CoachBook {
             return l;
         }
         l.add("식당 예약 순서: 검색 → 가게 상세 → 예약 → 인원·날짜·시간 고르기 → 예약 신청. 인원 " + r.people + "명, " + when(r) + " 그대로만 고르기. 달력에 그 달이 없으면 다음 달로 넘기기.");
-        if (r.now.isEmpty()) l.add("찰스님 말에 가게 이름이 있으면 그 가게만 고르기(추천 아님). 이름이 없으면 지역·음식에 맞고 '예약' 표시가 있는 곳 중 평이 좋은 한 곳을 고르기.");
-        else l.add("가게는 " + (r.area.isEmpty() || r.now.contains(r.area) ? "" : r.area + " ") + "'" + CoachPolicy.cut(r.now, 40) + "'만. 이름이 다른 가게로 바꾸지 말고, 없으면 ask_user 로 '예약불가: 가게를 못 찾음'. 전화 예약만 되면 '예약불가: 전화 예약만, 전화번호'.");
+        if (r.now.isEmpty()) l.add("찰스님 말에 가게 이름이 있으면 그 가게만 고르기(추천 아님)" + (needBranch(r) ? ", 지점이 여럿이면 ask_user 로 '지점 선택: 지점이름들'" : "") + ". 이름이 없으면 지역·음식에 맞고 '예약' 표시가 있는 곳 중 평이 좋은 한 곳을 고르기.");
+        else l.add("가게는 " + (r.area.isEmpty() || r.now.contains(r.area) ? "" : r.area + " ") + "'" + CoachPolicy.cut(r.now, 40) + "'만. 이름이 다른 가게로 바꾸지 말고, " + (needBranch(r) ? "지점이 여럿이거나 지역이 다르면 ask_user 로 '지점 선택: 지점이름들', " : "")
+                + "없으면 ask_user 로 '예약불가: 가게를 못 찾음'. 전화 예약만 되면 '예약불가: 전화 예약만, 전화번호'.");
         l.add("그 시간이 마감이거나 인원이 안 되거나 예약 메뉴가 없으면(전화만) 다른 시간을 고르지 말고 ask_user 로 '예약불가: 이유, 가능한 다른 시간'.");
         l.add("결제·예약금·카드 화면이면 누르지 말고 ask_user 로 '결제 필요: 금액'. 로그인·본인 인증이면 ask_user 로 '로그인 필요'. 이름·전화번호는 입력하지 않기(저장된 값 사용).");
         l.add("마지막 예약 신청 버튼은 confirm_required=true. 광고·쿠폰·알림 창은 닫기. 예약 완료·신청됨 글이 보일 때만 done.");
         return l;
+    }
+
+    // ---------- 1.27 지점이 여럿이면 묻기 (찰스님 "파주교하점으로 예약해 달라고 안 했잖아 … 지점이 많으면 어느 지점으로 예약할까요? 물어봐야지") ----------
+
+    /** 화면에서 읽은 가게 한 곳. suffix = 지점 글('파주교하점', 없으면 빈 글), region = 근처 글에서 읽은 지역. */
+    static final class Branch {
+        final String name, suffix, region;
+
+        Branch(String name, String suffix, String region) {
+            this.name = name;
+            this.suffix = suffix;
+            this.region = region;
+        }
+
+        /** '다른 지점'이라고 한 곳을 기억하는 이름. */
+        String key() {
+            return suffix.isEmpty() ? label() : name;
+        }
+
+        String label() {
+            return region.isEmpty() ? name : name + " (" + region + ")";
+        }
+    }
+
+    static final String BRANCH = "branch", BRANCH_END = "❓ 지점 선택";
+    static final int ASK_MAX = 6;
+    private static final Pattern HAS_BRANCH = Pattern.compile("\\S(점|본관|신관|별관|직영)$");
+    /** '점'으로 끝나지만 지점이 아닌 말 — 앞 글자만 보면 '문정점'·'광주점'까지 빠지므로 낱말 전체로 본다. */
+    private static final Pattern NOT_BRANCH = Pattern.compile("(^|\\s)([가-힣]*(음식|전문|할인|백화|편의|대리|판매|취급|가맹|체인|프랜차이즈)|평|별|총|만|매|상|주|시|관|장|단|강|약|문제|득|정|리뷰|평균|최저|최고|신규|방문자|중|초|한|요|이|그|\\d+)점$");
+    private static final Pattern REGION = Pattern.compile("(?:서울|경기|인천|부산|대구|대전|광주|울산|세종|강원|충북|충남|전북|전남|경북|경남|제주)(?:특별자치시|특별자치도|특별시|광역시|도|시)?\\s+[가-힣]{1,6}(?:시|구|군|읍|면)(?:\\s+[가-힣0-9]{1,8}(?:구|동|읍|면|리|가)(?![가-힣]))?"
+            + "|[가-힣]{2,6}(?:구|시|군)\\s+[가-힣0-9]{1,8}(?:동|읍|면)(?![가-힣])");
+
+    /** 지점을 정해야 하는 가게 이름 (없으면 빈 글). */
+    static String brand(Req r) {
+        return !r.now.isEmpty() ? r.now : !r.place.isEmpty() ? r.place : r.maybe;
+    }
+
+    /** 가게 이름만 말하고 지점은 아직 안 정해졌는지. 추천해 달라고 한 것은 고르는 것까지 맡긴 것이라 묻지 않는다. */
+    static boolean needBranch(Req r) {
+        String b = brand(r);
+        return !r.cancel && !r.picked && !r.reco && b.length() >= 2 && !HAS_BRANCH.matcher(b).find();
+    }
+
+    private static String region(String line) {
+        Matcher m = REGION.matcher(line);
+        if (m.find()) return m.group().replaceAll("\\s+", " ").replaceAll("(특별시|광역시|특별자치시|특별자치도)", "").trim();
+        String first = line.trim().split("[/·,\\s]")[0];
+        return line.trim().length() <= 14 && KNOWN_AREA.matcher(first).matches() && line.trim().matches("[가-힣]{2,6}([/·,\\s]+[가-힣]{2,6}){0,2}") ? line.trim() : "";
+    }
+
+    /**
+     * 화면 글(위에서 아래로)에서 그 이름의 가게들을 읽는다. 글이 가게 이름으로 시작할 때만, '송도갈비탕'처럼 이어지는 다른 말은 아님.
+     * 지점 글이 없는 같은 이름은 지역을 읽은 것만(검색창·제목의 글자일 수 있다).
+     */
+    static List<Branch> branches(String brand, List<String> lines) {
+        List<Branch> out = new ArrayList<>();
+        String b = brand == null ? "" : brand.replaceAll("\\s+", "");
+        if (b.length() < 2 || lines == null) return out;
+        StringBuilder rx = new StringBuilder("^[^가-힣A-Za-z0-9]{0,4}(?:\\d{1,2}[.)]\\s*|광고\\s*)?");
+        for (int i = 0; i < b.length(); i++) rx.append(i == 0 ? "" : "\\s*").append(Pattern.quote(b.substring(i, i + 1)));
+        Pattern head = Pattern.compile(rx.toString(), Pattern.CASE_INSENSITIVE);
+        Pattern whole = Pattern.compile("^(?:\\s+|\\s*[(\\[])\\s*([가-힣A-Za-z0-9]{1,10}\\s[가-힣A-Za-z0-9]{0,10}(?:점|본관|신관|별관))\\s*[)\\]]?\\s*$"),
+                one = Pattern.compile("^\\s*[(\\[]?\\s*([가-힣A-Za-z0-9]{1,14}(?:점|본관|신관|별관|직영))(?![가-힣A-Za-z0-9])");
+        List<int[]> at = new ArrayList<>();
+        List<String> sfx = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            String t = lines.get(i) == null ? "" : lines.get(i).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("\\s+", " ").trim();
+            Matcher h = head.matcher(t);
+            if (!h.find()) continue;
+            String rest = t.substring(h.end());
+            Matcher m = whole.matcher(rest);
+            boolean ok = m.find();
+            if (!ok) ok = (m = one.matcher(rest)).find();
+            if (ok && rest.matches("^[가-힣A-Za-z0-9].*") && !m.group(1).matches("(본|직영)점|직영") && !KNOWN_AREA.matcher(m.group(1)).lookingAt() && !m.group(1).matches("[가-힣]{2,6}(역|동)점")) continue; // 붙여 쓴 '송도갈비탕본점'은 다른 가게
+            if (ok && !NOT_BRANCH.matcher(m.group(1)).find()) {
+                at.add(new int[]{i, h.end() + m.end()});
+                sfx.add(m.group(1).trim());
+            } else if (rest.isEmpty() || rest.matches("\\s*[,|·(\\[].*")) {
+                at.add(new int[]{i, h.end()});
+                sfx.add("");
+            }
+        }
+        for (int k = 0; k < at.size(); k++) {
+            int i = at.get(k)[0], end = k + 1 < at.size() ? at.get(k + 1)[0] : lines.size();
+            String own = lines.get(i).replaceAll("\\s+", " ").trim();
+            String rg = region(own.substring(Math.min(own.length(), at.get(k)[1])));
+            for (int j = i + 1; j < end && j <= i + 12 && rg.isEmpty(); j++) rg = lines.get(j) == null ? "" : region(lines.get(j));
+            add(out, new Branch((brand.trim() + " " + sfx.get(k)).trim(), sfx.get(k), rg));
+        }
+        List<Branch> l = new ArrayList<>();
+        for (Branch x : out) if (!x.suffix.isEmpty() || !x.region.isEmpty()) l.add(x);
+        return l;
+    }
+
+    private static boolean same(Branch a, Branch b) {
+        return a.suffix.replace(" ", "").equals(b.suffix.replace(" ", "")) && (!a.suffix.isEmpty() || a.region.isEmpty() || b.region.isEmpty() || a.region.startsWith(b.region) || b.region.startsWith(a.region));
+    }
+
+    /** 같은 곳이면 합치고(지역을 아는 쪽), 아니면 더한다. */
+    static void add(List<Branch> l, Branch b) {
+        for (int i = 0; i < l.size(); i++) {
+            if (!same(l.get(i), b)) continue;
+            if (l.get(i).region.length() < b.region.length()) l.set(i, b);
+            return;
+        }
+        l.add(b);
+    }
+
+    /** 말한 지역(가게 이름의 일부인 말은 빼고). */
+    private static String[] areas(Req r) {
+        String a = r.area;
+        if (r.now.isEmpty() && r.place.isEmpty() && !r.maybe.isEmpty()) a = a.contains(" ") ? a.substring(0, a.lastIndexOf(' ')) : "";
+        return a.trim().isEmpty() ? new String[0] : a.trim().split("\\s+");
+    }
+
+    private static boolean near(String[] areas, Branch b) {
+        for (String w : areas) {
+            String stem = w.length() >= 3 ? w.replaceAll("(역|동|구|읍|면|시|군)$", "") : w;
+            if (stem.length() >= 2 && (b.suffix.replace(" ", "").contains(stem) || b.region.contains(stem))) return true;
+        }
+        return false;
+    }
+
+    /** 본 곳들에서 바로 정할 수 있으면 그곳 하나, 물어야 하면 물을 곳들(하나여도 말하지 않은 지점이면 묻는다), 아직 모르면 빈 목록. auto[0] = 바로 정함. */
+    static List<Branch> choose(Req r, List<Branch> l, boolean[] auto) {
+        auto[0] = false;
+        String[] as = areas(r);
+        List<Branch> hit = new ArrayList<>();
+        for (Branch b : l) if (near(as, b)) hit.add(b);
+        if (as.length > 0 && !hit.isEmpty()) {
+            auto[0] = hit.size() == 1;
+            return hit;
+        }
+        if (as.length == 0 && l.size() == 1 && l.get(0).suffix.isEmpty()) auto[0] = true; // 그 이름의 가게가 한 곳뿐
+        return new ArrayList<>(l);
+    }
+
+    /** 지점을 정한다. */
+    static void take(Req r, Branch b) {
+        r.place = b.name;
+        r.area = b.suffix.isEmpty() ? b.region : "";
+        r.maybe = "";
+        r.now = "";
+        r.picked = true;
+        r.asked.clear();
+        r.places.clear();
+    }
+
+    static String askBranch(Req r, String app) {
+        List<Branch> l = r.asked;
+        String brand = brand(r), w = when(r);
+        String[] as = areas(r);
+        boolean hit = false;
+        for (Branch b : l) hit |= near(as, b);
+        StringBuilder t = new StringBuilder();
+        if (as.length > 0 && !hit) t.append(String.join(" ", as)).append("에서는 '").append(brand).append("'을(를) 못 찾았어요.\n");
+        if (l.size() == 1) t.append("'").append(brand).append("'은(는) ").append(app).append("에 ").append(l.get(0).label()).append(" 한 곳만 보여요. 여기로 예약할까요?");
+        else t.append("'").append(brand).append("'이(가) 여러 곳이에요 (").append(app).append(" ").append(l.size()).append("곳). 어느 지점으로 예약할까요?");
+        if (!w.isEmpty()) t.append("\n부탁하신 것: ").append(w);
+        if (l.size() > 1) t.append("\n말로 '").append(l.get(l.size() - 1).suffix.isEmpty() ? l.get(l.size() - 1).region : l.get(l.size() - 1).suffix).append("'이나 '두 번째'라고 하셔도 돼요.");
+        return t.toString();
+    }
+
+    private static final Pattern NOT_PICK = Pattern.compile("날씨|알려|열어|보여|찾아|얼마|어때|삭제|지워|보내|전화|뭐|왜|언제|요약|읽어|추천|다른|말고");
+
+    /** 물은 지점에 대한 답 → 몇 번째 (0부터), 모르면 -1. 지점 이름을 다 말한 게 아니면 딴 얘기('파주 날씨 알려 줘')가 아닐 때만. */
+    static int pickBranch(String text, List<Branch> l) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim(), n = t.replace(" ", "");
+        if (n.isEmpty() || l.isEmpty() || t.length() > 40) return -1;
+        if (CoachPc.no(t)) return -1;
+        int hit = -1, best = 0;
+        for (int i = 0; i < l.size(); i++) {
+            Branch b = l.get(i);
+            int sc = 0;
+            String sf = b.suffix.replace(" ", "");
+            if (!sf.isEmpty() && n.contains(sf)) sc = 100;
+            else if (sf.length() >= 3 && n.contains(sf.replaceAll("(직영점|지점|점)$", ""))) sc = 90;
+            else {
+                for (String w : (b.region + " " + sf.replaceAll("(직영점|지점|점)$", "")).split("\\s+")) {
+                    String stem = w.length() >= 3 ? w.replaceAll("(역|동|구|읍|면|시|군)$", "") : w;
+                    if (stem.length() >= 2 && n.contains(stem)) sc += 10;
+                }
+                for (int k = 2; k < sf.length() && sc == 0; k++) if (sf.length() - 1 > k && n.contains(sf.substring(0, k))) sc = 5; // '파주교하점' ← '파주로'
+            }
+            if (sc < 90 && NOT_PICK.matcher(t).find() || t.contains("말고")) sc = 0;
+            if (sc > best) {
+                best = sc;
+                hit = i;
+            } else if (sc == best && sc > 0) hit = -2; // 둘 다 맞는 말 → 다시 묻는다
+        }
+        if (hit >= 0) return hit;
+        if (hit == -2 || NOT_PICK.matcher(t).find()) return -1;
+        Matcher m = Pattern.compile("(\\d{1,2})\\s?(번|번째|째)(?!\\s?(출구|역))").matcher(t);
+        int k = m.find() ? Integer.parseInt(m.group(1)) : t.matches(".*(첫\\s?번째|첫째|맨\\s?위|제일\\s?위|처음).*") ? 1 : t.matches(".*(두\\s?번째|둘째).*") ? 2 : t.matches(".*(세\\s?번째|셋째).*") ? 3
+                : t.matches(".*(네\\s?번째|넷째).*") ? 4 : t.matches(".*(다섯\\s?번째|다섯째).*") ? 5 : t.matches(".*(마지막|맨\\s?아래).*") ? l.size() : 0;
+        if (k == 0 && (l.size() == 1 && (CoachPc.yes(t) || t.matches(".*(여기로|거기로|그걸로|그\\s?곳으로|그\\s?지점).*")) || t.matches(".*(아무\\s?(데|곳|지점)|상관\\s?없).*"))) k = 1;
+        return k >= 1 && k <= l.size() ? k - 1 : -1;
+    }
+
+    /** PC 계획이 '지점 선택: 문정점, 위례점'이라고 되물었을 때 그 이름들. */
+    static List<Branch> branchesIn(String brand, String end) {
+        List<Branch> out = new ArrayList<>();
+        Matcher m = Pattern.compile("지점\\s?선택\\s?[:：]\\s*(.+)").matcher(end == null ? "" : end.replace('\n', ' '));
+        if (!m.find()) return out;
+        for (String x : m.group(1).split("[,/·]|\\s중\\s")) {
+            String t = x.replaceAll("[\"'“”‘’「」]", "").trim();
+            if (t.length() < 2 || t.length() > 40) continue;
+            List<Branch> one = branches(brand, java.util.Collections.singletonList(t));
+            if (one.isEmpty() && HAS_BRANCH.matcher(t).find() && !NOT_BRANCH.matcher(t).find()) one.add(new Branch(brand + " " + t, t, ""));
+            for (Branch b : one) if (out.size() < ASK_MAX) add(out, b);
+        }
+        return out;
+    }
+
+    static List<String> lines(String screen) {
+        return java.util.Arrays.asList((screen == null ? "" : screen).split(" \\| "));
+    }
+
+    /** 화면에 보이는, 정한 곳과 다른 지점 이름 (없으면 빈 글) — 확인 카드에서 알린다. */
+    static String otherBranch(Req r, String screen) {
+        String now = brand(r);
+        if (now.isEmpty()) return "";
+        String base = now.replaceAll("\\s\\S*(점|본관|신관|별관|직영)$", "").trim(), want = now.replace(" ", "");
+        String found = "";
+        for (Branch b : branches(base, lines(screen))) {
+            if (b.suffix.isEmpty()) continue;
+            if (b.name.replace(" ", "").equals(want) || !HAS_BRANCH.matcher(now).find() && near(areas(r), b)) return ""; // 말한 지역의 지점이면 맞음
+            if (found.isEmpty()) found = b.name;
+        }
+        return found;
     }
 
     // ---------- 마지막 누르기인지 ----------
@@ -433,7 +682,11 @@ final class CoachBook {
             b.append(b.length() == 0 ? "" : " · ").append("시간 ").append(p.matcher(s).find() ? "✅" : "❓");
         }
         if (r.people > 0) b.append(b.length() == 0 ? "" : " · ").append("인원 ").append(Pattern.compile("(?<!\\d)" + r.people + "\\s?(명|인)").matcher(s).find() ? "✅" : "❓");
-        if (!r.now.isEmpty()) b.append(b.length() == 0 ? "" : " · ").append("가게 ").append(s.replace(" ", "").contains(r.now.replaceAll("\\s\\S*점$", "").replace(" ", "")) ? "✅" : "❓");
+        if (!r.now.isEmpty()) { // 1.27 지점까지 맞을 때만 ✅ (전에는 지점을 떼고 봐서 다른 지점도 ✅ 였다)
+            String flat = s.replace(" ", "");
+            boolean full = flat.contains(r.now.replace(" ", "")), base = flat.contains(r.now.replaceAll("\\s\\S*점$", "").replace(" ", ""));
+            b.append(b.length() == 0 ? "" : " · ").append("가게 ").append(full && otherBranch(r, s).isEmpty() ? "✅" : base ? "✅(지점 ❓)" : "❓");
+        }
         return b.toString();
     }
 
@@ -455,6 +708,8 @@ final class CoachBook {
         }
         if (r.now.isEmpty() && r.place.isEmpty()) // 이름을 말하지 않아 앱에서 고른 곳: 어느 가게인지 화면 글을 같이 보인다
             b.append("⚠ 가게는 앱에서 골랐어요 — 이름을 꼭 확인해 주세요.\n화면: ").append(CoachPolicy.cut(screen == null ? "" : screen, 90)).append("\n");
+        String ob = otherBranch(r, screen);
+        if (!ob.isEmpty()) b.append("⚠ 화면의 가게는 '").append(ob).append("'이에요 — 이 지점이 맞는지 봐 주세요.\n");
         return b.append("🍽 ").append(label(r)).append("\n").append(r.appLabel).append("에서 '").append(CoachPolicy.cut(button, 30)).append("'을(를) 누르려고 해요.\n화면에서 확인: ")
                 .append(seen(r, screen)).append(seen(r, screen).contains("❓") ? "\n❓는 화면에서 못 찾은 것 — 뒤 화면을 봐 주세요." : "").toString();
     }
@@ -500,6 +755,7 @@ final class CoachBook {
     static String outcome(String end, int pressed, boolean done) {
         String e = end == null ? "" : end;
         if (e.startsWith("취소했어요")) return DECLINED;
+        if (!done && pressed < 2 && e.startsWith("❓") && Pattern.compile("지점\\s?선택").matcher(e).find()) return BRANCH; // 1.27
         if (!done && (e.startsWith("💳") || Pattern.compile("결제\\s?필요|예약금").matcher(e).find())) return PAYMENT;
         if (done && (pressed > 0 || e.startsWith("✅"))) return OK;
         if (pressed == 2 || e.startsWith("✅") || pressed == 1 && !e.contains("예약불가") && !e.contains("예약 불가")) return UNSURE;

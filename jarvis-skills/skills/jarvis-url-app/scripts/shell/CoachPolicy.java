@@ -359,6 +359,9 @@ final class CoachPolicy {
         boolean blocked, explicit, confirmRequired;
         boolean askedBefore; // 1.26: 바로 앞에 코치가 되물었는지 (3분 안)
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
+        VerAsk fileVer;       // 1.27 '1.24 지워 줘'·'1.26만 남기고 지워 줘'
+        String fileLong = ""; // 1.27 계획대로 하다가 마지막으로 길게 누른 파일 (메뉴의 '삭제'가 지울 파일)
+        final List<String> notes = new ArrayList<>(); // 1.27 방금 끝낸 일 — 계획에 알려 같은 일을 또 하지 않게
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
         CoachBook.Req book; // 1.25 폰에서 식당 예약·취소 (있으면 마지막 누르기는 늘 확인 카드, 결제 화면이면 멈춤)
@@ -1469,11 +1472,145 @@ final class CoachPolicy {
         return cleanupKinds(s);
     }
 
+    /** 1.27 '최신 버전만 남기고'·'최신 거 빼고 다' = 옛 버전 지우기. */
+    private static final Pattern LATEST_ONLY = Pattern.compile("(최신|최근|마지막|(제일|가장) ?(높은|최근|최신)) ?(버전|버젼|파일|것|거|꺼|apk)? ?((만|은|는|을|를)? ?(빼|남기|남겨|두고|놔|냅)|말고|제외)", Pattern.CASE_INSENSITIVE);
+
     /** {옛 버전 APK, 복사본, 사진 파일은 빼기(1.18 '사진 제외')}. */
     private static boolean[] cleanupKinds(String s) {
-        boolean old = OLD_WORD.matcher(s).find(), dup = DUPFILE_WORD.matcher(s).find(), needless = NEEDLESS_WORD.matcher(s).find();
+        boolean old = OLD_WORD.matcher(s).find() || LATEST_ONLY.matcher(s).find(), dup = DUPFILE_WORD.matcher(s).find(), needless = NEEDLESS_WORD.matcher(s).find();
         if (!old && !dup && !needless) return null;
         return new boolean[]{true, dup || needless, photoExcluded(s)};
+    }
+
+    // ---------- 1.27 버전을 말한 삭제 ('자비스 코치 1.24 삭제해 줘' · '1.26만 남기고 다 지워 줘' · '1.25 이하 지워 줘') ----------
+
+    static final class VerAsk {
+        final List<String> del = new ArrayList<>(), keep = new ArrayList<>();
+        String upto = "";      // 이 버전까지(아래로)
+        boolean uptoIncl;
+        String said = "";
+    }
+
+    private static final Pattern VER_SAID = Pattern.compile("(?<![\\d.])(\\d{1,3}(?:\\.\\d{1,3}){1,3})(?![\\d.]*\\d)(?: ?(?:버전|버젼|파일|apk|짜리|것|거|꺼))*"
+            + "( ?(?:이하|까지)| ?(?:이전|아래|밑|미만)| ?(?:만|은|는|을|를)? ?(?:빼|남기|남겨|두고|놔|냅)| ?(?:말고|제외))?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DELETE_STRONG = Pattern.compile("지워|지우|삭제|없애|치워|delete", Pattern.CASE_INSENSITIVE);
+    /** 말로는 한글, 파일 이름은 영어인 낱말. */
+    private static final String[][] FILE_NAMES = {{"자비스", "jarvis"}, {"코치", "coach"}, {"가계부", "kakeibo"}, {"워치", "watch"}, {"시계", "watch"}};
+
+    static VerAsk verAsk(String text, boolean here) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!DELETE_STRONG.matcher(s).find() || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find() || Pattern.compile("앱(을|은|도)? ?(삭제|지워|제거)").matcher(s).find()) return null;
+        boolean named = false;
+        for (String[] w : FILE_NAMES) named |= s.contains(w[0]);
+        if (!here && !named && !APK_WORD.matcher(s).find() && !FILE_WORD.matcher(s).find() && !CLEAN_FILE_WORD.matcher(s).find()) return null;
+        VerAsk a = new VerAsk();
+        a.said = lower(s);
+        Matcher m = VER_SAID.matcher(s);
+        List<String> plain = new ArrayList<>();
+        while (m.find()) {
+            String t = m.group(2) == null ? "" : m.group(2).trim();
+            if (t.matches("이하|까지|이전|아래|밑|미만")) {
+                a.upto = m.group(1);
+                a.uptoIncl = t.matches("이하|까지");
+            } else if (t.isEmpty()) plain.add(m.group(1));
+            else {
+                a.keep.add(m.group(1));
+                if (Pattern.compile("(랑|이랑|하고|와|과|,) ?$").matcher(s.substring(0, m.start())).find()) { // '1.25랑 1.26만 남기고'
+                    a.keep.addAll(plain);
+                    plain.clear();
+                }
+            }
+        }
+        a.del.addAll(plain);
+        return a.del.isEmpty() && a.keep.isEmpty() && a.upto.isEmpty() ? null : a;
+    }
+
+    /** 말한 버전으로 [지울 것, 남길 것]. 앱 이름을 말했으면 그 이름의 파일만, 남기라고 한 버전이 없는 묶음은 건드리지 않는다. */
+    static List<List<String>> versionTargets(List<FileRow> rows, VerAsk a) {
+        java.util.Map<String, List<Ver>> groups = new java.util.LinkedHashMap<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (rows != null) for (FileRow r : rows) {
+            Matcher m = r == null ? null : APK_VER.matcher(r.name);
+            if (m == null || !m.matches() || !seen.add(r.name)) continue;
+            String key = lower(m.group(1)).replaceAll("[-_ ]+$", "");
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(new Ver(r.name, m.group(2), m.group(3) == null ? 0 : (int) parseLong(m.group(3))));
+        }
+        java.util.Set<String> want = new java.util.LinkedHashSet<>(), other = new java.util.LinkedHashSet<>();
+        for (String[] w : FILE_NAMES) if (a.said.contains(w[0])) want.add(w[1]);
+        Matcher la = Pattern.compile("[a-z]{3,}").matcher(a.said);
+        while (la.find()) if (!la.group().matches("apk|old|delete|version|only")) want.add(la.group());
+        for (String[] w : FILE_NAMES) if (!want.contains(w[1])) other.add(w[1]);
+        List<String> fit = new ArrayList<>(), exact = new ArrayList<>();
+        for (String k : groups.keySet()) {
+            boolean all = true, extra = false;
+            for (String w : want) all &= k.contains(w);
+            for (String w : other) extra |= k.contains(w);
+            if (!all) continue;
+            fit.add(k);
+            if (!extra) exact.add(k);
+        }
+        if (!want.isEmpty() && !exact.isEmpty()) fit = exact; // '자비스 1.24'면 jarvis-coach 가 아니라 jarvis 쪽
+        java.util.LinkedHashSet<String> del = new java.util.LinkedHashSet<>(), keep = new java.util.LinkedHashSet<>();
+        for (String k : fit) {
+            List<Ver> g = groups.get(k);
+            boolean has = a.keep.isEmpty();
+            for (Ver v : g) for (String x : a.keep) has |= cmpVer(v.ver, x) == 0;
+            for (Ver v : g) {
+                boolean kept = false, d = false;
+                for (String x : a.keep) kept |= cmpVer(v.ver, x) == 0;
+                for (String x : a.del) d |= cmpVer(v.ver, x) == 0;
+                if (!a.upto.isEmpty()) {
+                    int c = cmpVer(v.ver, a.upto);
+                    d |= c < 0 || c == 0 && a.uptoIncl;
+                }
+                if (a.del.isEmpty() && a.upto.isEmpty()) d = has;
+                (d && !kept ? del : keep).add(v.name);
+            }
+        }
+        List<List<String>> out = new ArrayList<>();
+        out.add(new ArrayList<>(del));
+        out.add(new ArrayList<>(keep));
+        return out;
+    }
+
+    // ---------- 1.27 길게 누르면 뜨는 파일 메뉴 (찰스님 캡처: 즐겨찾기에 추가·이동·복사·공유·삭제·클립보드에 복사·상세정보·이름 변경) ----------
+
+    /** 이 창이 파일 하나의 메뉴인지 — 목록을 덮고 있어 그동안은 줄도 체크도 못 읽는다. 고르는 화면의 아래 단추줄(이동·복사·공유·삭제)은 아님. */
+    static boolean itemMenu(List<String> texts) {
+        if (texts == null || texts.isEmpty() || texts.size() > 20 || selectTitle(texts)) return false;
+        boolean del = false;
+        int own = 0;
+        for (String t0 : texts) {
+            String t = normName(t0);
+            if (fileName(t) || t.matches("전체|취소|완료|Cancel|All")) return false;
+            del |= t.matches("삭제|Delete");
+            if (t.matches("상세 ?정보|이름 (변경|바꾸기)|즐겨찾기(에|에서) ?(추가|제거|삭제)|클립보드에 복사|Details|Rename|(Add to|Remove from) favou?rites|Copy to clipboard")) own++;
+        }
+        return del && own >= 2;
+    }
+
+    /** 지우거나 정리해 달라는 말인지. */
+    static boolean wantsDelete(String text) {
+        return text != null && DELETE_WORD.matcher(text).find();
+    }
+
+    /** 파일 앱에서 고른 것을 지우는 단추 글자인지 (꼭 그 글자일 때만). */
+    static boolean deleteLabel(String s) {
+        return s != null && s.trim().matches("(?i)삭제|지우기|휴지통으로 이동|delete|move to (the )?trash");
+    }
+
+    /** 파일 앱에서 지우기 전 카드: 무엇을 지우는지 이름으로 (전에는 '되돌리기 어려운 버튼(삭제)'만 나와 어떤 파일인지 몰랐다). */
+    static String deleteText(List<String> names, int count, boolean trashScreen) {
+        StringBuilder b = new StringBuilder();
+        if (names == null || names.isEmpty()) b.append("🗑 고른 파일").append(count > 0 ? " " + count + "개" : "").append("를 지우려고 해요 — 무엇이 골라졌는지 뒤 화면을 꼭 봐 주세요.\n");
+        else {
+            b.append("🗑 지울 파일 ").append(Math.max(count, names.size())).append("개:\n");
+            for (int i = 0; i < names.size() && i < 8; i++) b.append("· ").append(names.get(i)).append('\n');
+            if (names.size() > 8) b.append("… 외 ").append(names.size() - 8).append("개\n");
+            if (count > names.size()) b.append("(화면에 안 보이는 것 ").append(count - names.size()).append("개 더 있음)\n");
+        }
+        return b.append(trashScreen ? "⚠ 휴지통에서 지우면 되살릴 수 없어요." : "맞으면 [실행 허용] — 휴지통 확인까지 이어서 할게요.").toString();
     }
 
     private static final Pattern PHOTO_EXT = Pattern.compile("\\.(jpe?g|png|gif|heic|heif|webp|bmp|dng|raw)$", Pattern.CASE_INSENSITIVE);
