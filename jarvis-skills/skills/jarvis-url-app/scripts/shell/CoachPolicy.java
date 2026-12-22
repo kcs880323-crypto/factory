@@ -462,8 +462,9 @@ final class CoachPolicy {
         return new String[]{room, alias};
     }
 
+    /** 방 이름 비교용: 글자·숫자만 (띄어쓰기·따옴표·이모지 💕·기호는 뺀다 — 1.10, 찰스님 방 이름 '세상에서 제일 좋은 여봉💕'). */
     private static String rnorm(String s) {
-        return lower(s).replaceAll("[\\s'\"“”‘’]+", "");
+        return lower(s).replaceAll("[^\\p{L}\\p{N}]+", "");
     }
 
     /** 별명이면 진짜 방 이름 (뒤의 '님'은 무시), 아니면 그대로. */

@@ -182,6 +182,18 @@ public class CoachTests {
         check("텔레그램·문자는 그대로 막힘", !CoachPolicy.explicitKakao(tg, tg.goal)
                 && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", CoachPolicy.KIND_KAKAO), "");
 
+        System.out.println("방 이름 뒤 이모지 (1.10)");
+        check("'세상에서 제일 좋은 여봉💕' = '세상에서 제일 좋은 여봉' (이모지·기호 무시)",
+                CoachPolicy.roomMatch("세상에서 제일 좋은 여봉💕", "세상에서 제일 좋은 여봉")
+                        && CoachPolicy.roomMatch("★우리 가족★ 4", "우리 가족") && !CoachPolicy.roomMatch("💕", "엄마"), "");
+        org.json.JSONArray el = new org.json.JSONArray()
+                .put(CoachPolicy.node("t", "채팅", "", "TextView", false, false, false, 40, 100, 300, 160))
+                .put(CoachPolicy.node("r", "세상에서 제일 좋은 여봉💕", "", "TextView", true, false, false, 300, 940, 900, 990));
+        check("채팅 목록에서 이모지 붙은 방 찾기", CoachPolicy.findRoom(el, "세상에서 제일 좋은 여봉", 2400) == 1, "");
+        java.util.Map<String, String> em = new java.util.LinkedHashMap<>();
+        em.put("와이프", "세상에서 제일 좋은 여봉");
+        check("별명 찾기도 이모지·기호 무시 ('와이프!')", CoachPolicy.resolveAlias(em, "와이프!").equals("세상에서 제일 좋은 여봉"), "");
+
         System.out.println("대화 앱도 직접 시킨 일은 끝까지 (1.9)");
         CoachPolicy.Command mc = new CoachPolicy.Command();
         mc.explicit = true;

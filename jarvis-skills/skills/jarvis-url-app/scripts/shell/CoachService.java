@@ -654,6 +654,13 @@ public class CoachService extends AccessibilityService {
         runCommand(cmd);
     }
 
+    /** /plan 같은 POST: PC 자비스가 잠깐 답을 못 하면(5xx — 찰스님 화면 'HTTP 502') 2초 뒤 한 번 더. */
+    private CoachApi.Res postRetry(String path, JSONObject body, int timeoutMs) {
+        CoachApi.Res r = CoachApi.post(this, path, body, timeoutMs);
+        if (r.code >= 500 && r.code <= 599 && !planStop && sleep(2000)) r = CoachApi.post(this, path, body, timeoutMs);
+        return r;
+    }
+
     // ---------- 1.8 카톡 채팅방 요약 · 답장 (plan 스레드에서) ----------
 
     private void runKakaoReply(String heard, String said, boolean wantReply) {
@@ -711,12 +718,13 @@ public class CoachService extends AccessibilityService {
                             + " 전송 버튼은 누르지 마 (보내기는 폰에서 찰스님이 승인).")
                     .put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
                     .put("step", 1).put("explicit_command", true).put("kind", CoachPolicy.KIND_KAKAO)
-                    .put("task", "summarize_reply").put("room", room).put("alias", room.equals(said) ? "" : said)
+                    .put("task", "summarize_reply").put("room", room).put("recipient", room).put("message", "")
+                    .put("alias", room.equals(said) ? "" : said)
                     .put("want_reply", wantReply).put("chat_log", new JSONArray(log));
         } catch (Exception ignored) {
             // 넣을 수 없는 값 없음
         }
-        CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/plan", body, 60_000);
+        CoachApi.Res res = postRetry("/api/mobile_coach/plan", body, 60_000);
         if (planStop) return "■ 멈췄어요.";
         if (res.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
         if (!res.ok()) return "코치 서버에 닿지 못했어요 (" + res.why + ").";
@@ -734,6 +742,7 @@ public class CoachService extends AccessibilityService {
     /** 카톡을 그 채팅방까지 연다: 이미 방 안이면 그대로, 목록에 보이면 누르고, 아니면 서버 계획(검색 등)으로 몇 번. */
     private Screen openRoom(String room, CoachPolicy.Command cmd, String[] why) {
         int h = getResources().getDisplayMetrics().heightPixels;
+        boolean searched = false;
         for (int step = 1; step <= 8; step++) {
             if (planStop) return null;
             waitSettle();
@@ -765,16 +774,21 @@ public class CoachService extends AccessibilityService {
                 if (!sleep(900)) return null;
                 continue;
             }
+            // 1.10: 목록에 없으면 먼저 카톡의 🔍 검색에 방 이름을 넣어 본다 (서버 없이)
+            if (!searched) {
+                searched = true;
+                if (kakaoSearch(s, room, h)) continue;
+            }
             JSONObject body = new JSONObject();
             try {
                 body.put("goal", "카카오톡에서 '" + room + "' 채팅방을 찾아 열어 줘 (채팅 탭·검색). 채팅방이 열리면 done. 메시지는 쓰거나 보내지 마.")
                         .put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
                         .put("step", step).put("explicit_command", true).put("kind", CoachPolicy.KIND_KAKAO)
-                        .put("task", "open_room").put("room", room);
+                        .put("task", "open_room").put("room", room).put("recipient", room).put("message", "");
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
-            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/plan", body, 45_000);
+            CoachApi.Res r = postRetry("/api/mobile_coach/plan", body, 45_000);
             if (planStop) return null;
             if (r.code == 401) {
                 why[0] = "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
@@ -803,6 +817,59 @@ public class CoachService extends AccessibilityService {
             }
         }
         return null;
+    }
+
+    /** 카톡 위쪽의 🔍(검색)을 눌러 방 이름을 넣는다. 넣었으면 true (다음 차례에 결과 목록에서 방을 누른다). */
+    private boolean kakaoSearch(Screen s, String room, int h) {
+        AccessibilityNodeInfo search = null;
+        Rect b = new Rect();
+        for (AccessibilityNodeInfo n : s.refs) {
+            String t = str(n.getText()).trim(), d = str(n.getContentDescription()).trim();
+            if (!(t.equals("검색") || d.equals("검색") || d.startsWith("검색") || d.equalsIgnoreCase("search"))) continue;
+            n.getBoundsInScreen(b);
+            if (b.top < h * 0.2 && !n.isEditable()) {
+                search = n;
+                break;
+            }
+        }
+        if (search != null) {
+            AccessibilityNodeInfo c = search;
+            while (c != null && !c.isClickable()) c = c.getParent();
+            boolean done = false;
+            try {
+                done = c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } catch (RuntimeException ignored) {
+                done = false;
+            }
+            if (!done) {
+                search.getBoundsInScreen(b);
+                tap(b.centerX(), b.centerY());
+            }
+            if (!sleep(1000)) return false;
+        }
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null || !CoachPolicy.KAKAO.equals(String.valueOf(root.getPackageName()))) return false;
+        AccessibilityNodeInfo input = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (input == null || !input.isEditable()) {
+            Screen s2 = capture(CoachPolicy.KIND_KAKAO_REPLY, true);
+            input = null;
+            if (s2 != null) for (AccessibilityNodeInfo x : s2.refs) {
+                x.getBoundsInScreen(b);
+                if (x.isEditable() && !x.isPassword() && b.top < h * 0.25) { input = x; break; } // 위쪽 검색 칸만 (아래 글 쓰는 칸 아님)
+            }
+        }
+        if (input == null || input.isPassword()) return false;
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, room);
+        boolean ok;
+        try {
+            ok = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        } catch (RuntimeException e) {
+            ok = false;
+        }
+        if (!ok) return false;
+        progress("🔍 카톡에서 '" + room + "' 찾는 중…");
+        return sleep(1500);
     }
 
     /** 지금 카톡 화면의 대화 글을 위에서 아래로 (맨 위 제목줄·글 쓰는 칸·비밀번호 칸은 빼고). */
@@ -928,7 +995,7 @@ public class CoachService extends AccessibilityService {
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
-            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/plan", body, 45_000);
+            CoachApi.Res r = postRetry("/api/mobile_coach/plan", body, 45_000);
             if (planStop) return "■ 멈췄어요.";
             if (r.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
             if (!r.ok()) return "코치 서버에 닿지 못했어요 (" + r.why + ").";

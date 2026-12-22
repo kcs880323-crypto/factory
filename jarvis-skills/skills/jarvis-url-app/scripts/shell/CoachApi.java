@@ -119,6 +119,7 @@ final class CoachApi {
                 if (r.code == 401) r.why = "로그인 필요";
                 else if (r.code == 403) r.why = "서버가 막음 (403)";
                 else if (r.code == 404) r.why = "서버에 코치 기능이 없어요 (404)";
+                else if (r.code == 502 || r.code == 503 || r.code == 504) r.why = "PC 자비스가 답을 못 했어요 (HTTP " + r.code + ")";
                 else if (r.code != 200) r.why = "HTTP " + r.code;
                 else if (r.body == null) r.why = "답 모양이 달라요";
             } finally {
