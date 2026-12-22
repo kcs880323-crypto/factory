@@ -26,7 +26,7 @@ final class CoachStep {
         boolean click, edit, on, enabled = true; // click = 자기나 바로 바깥 작은 칸이 누를 수 있음, on = 이미 골라져 있음
 
         String s() {
-            return (text.isEmpty() ? desc : text).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("\\s+", " ").trim();
+            return (text.isEmpty() ? desc : text).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("[\\s\\u00a0\\u202f\\u3000]+", " ").trim(); // 1.32 캐치테이블 달력은 '29' 뒤에 안 보이는 빈칸(nbsp)이 붙는다
         }
 
         int cx() {
@@ -74,7 +74,9 @@ final class CoachStep {
         int opening, presses, back; // 1.32 예약 단추를 누른 뒤 창이 뜨는 중 · 예약 단추를 누른 횟수 · 인원 줄을 왼쪽으로 되돌린 횟수
         boolean sheet; // 1.32 고르는 창을 봤는지 (닫혔으면 다시 연다)
         int after, grey, settle, coming, finds, notice, day; // 1.32 시간을 고른 뒤 다음 창 기다리기 · 시간 단추가 꺼져 있는 동안 · 창이 덜 뜬 동안 · 가게 화면이 뜨는 동안 · 마지막 단추 찾아 내리기 · 시간 대신 뜬 안내 글 · 날짜를 다시 고른 횟수
-        String tel = "", from = "", label = "", seen = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
+        String tel = "", from = "", label = "", seen = "", old = "", title = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
+        boolean blind; // 1.32 골라진 날이 표시되지 않는 달력인지
+        int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
         boolean repress; // 1.32 그 단추를 한 번 다시 눌렀는지
 
         /** 같은 화면에서 같은 일은 한 번만 (처음이면 true). */
@@ -334,7 +336,7 @@ final class CoachStep {
     private static final Pattern PEOPLE = Pattern.compile("^(?:성인 ?|인원 ?)?(\\d{1,2}) ?(?:명|인)(?: ?(?:선택됨|선택))?$");
     private static final Pattern CLOCK = Pattern.compile("^(오전|오후|점심|저녁|AM|PM)? ?(\\d{1,2})(?::(\\d{2})|시(?: ?(\\d{1,2})분)?)(?: ?(AM|PM))?(?:$|[ ,](?!\\s*[-~–]).{0,18}$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern OFF = Pattern.compile("마감|불가|매진|휴무|만석|선택할 수 없|비활성|sold ?out|closed", Pattern.CASE_INSENSITIVE);
-    private static final Pattern MONTH = Pattern.compile("^(?:(20\\d{2}) ?[년.\\-/] ?)?(\\d{1,2}) ?월?$"), DAYNUM = Pattern.compile("^(\\d{1,2})일?(?:$|[ ,\\n].{0,14}$|(?:오늘|내일|신정|설날|추석|휴무|마감|[가-힣]{1,6}(?:날|절|휴일|연휴))$)"),
+    private static final Pattern MONTH = Pattern.compile("^(?:(20\\d{2}) ?[년.\\-/] ?)?(\\d{1,2}) ?월?$"), DAYNUM = Pattern.compile("^(\\d{1,2})일?(?:$|[ ,\\n].{0,14}$|(?:오늘|내일|신정|설날|추석|휴무|마감|매진|만석|불가|가능|대기|스페셜|특가|할인|이벤트|[가-힣]{1,6}(?:날|절|휴일|연휴))$)"),
             FULL = Pattern.compile("(?:(20\\d{2}) ?[년.\\-/] ?)?(\\d{1,2}) ?[월.\\-/] ?(\\d{1,2}) ?일?");
     private static final Pattern NEXT_MONTH = Pattern.compile("다음 ?달|다음 ?월|next ?(month|page)|다음 ?페이지|^다음$|^next$|^>$", Pattern.CASE_INSENSITIVE);
 
@@ -779,7 +781,9 @@ final class CoachStep {
         }
         Move v = visit(r, c, m, key, today);
         if (v != null) return v == PC ? null : v;
-        if (m.time && m.sheet && m.after > 0 && days(c).size() < 14 && peopleChips(c).size() < 4 && !lastPage(c)) { // 1.32 시간을 누르면 고르는 창이 닫히고 1~3초 뒤 '방문이 맞으신가요' 창이나 다음 화면이 뜬다
+        Move k = pick(r, c, m, key);
+        if (k != null) return k;
+        if (m.time && m.sheet && m.after > 0 && pickTitle(c).isEmpty() && days(c).size() < 14 && peopleChips(c).size() < 4 && !lastPage(c)) { // 1.32 시간을 누르면 고르는 창이 닫히고 1~3초 뒤 '방문이 맞으신가요' 창이나 다음 화면이 뜬다
             boolean go = false;
             for (Cell x : c) go |= x.click && x.enabled && GO.matcher(x.s()).matches();
             if (!go || detail(c, H) || sparse(c)) {
@@ -891,6 +895,10 @@ final class CoachStep {
         m.reserve = m.sheet = true;
         m.opening = 0;
         if (!cal && ts.isEmpty() && pc.size() >= 2 && !m.date && m.settle++ < 2) return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림"); // 1.32 달력이 뜨기 전에 인원을 누르면 처음 값으로 되돌아간다
+        if (cal && ts.isEmpty() && !m.date && m.first3 < 3 && !asks(c)) { // 1.32 캐치테이블은 처음 날짜의 시간표가 뜨기 전에 누른 것이 사라진다
+            m.first3++;
+            return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림");
+        }
         if (m.people && pc.size() >= 2 && m.again < 4) { // 1.29 눌렀는데 다른 인원이 골라져 있으면 다시
             int on = 0;
             for (int i : pc) {
@@ -914,6 +922,7 @@ final class CoachStep {
                     m.swipes = 0;
                     if (!live(c, i) || OFF.matcher(c.get(i).s()).find()) return new Move(END, i, r.people + "명은 온라인으로 고를 수 없음");
                     if (c.get(i).on) break;
+                    m.times.clear();
                     return new Move(CHOOSE, i, "인원 " + r.people + "명");
                 }
                 lo = Math.min(lo, n);
@@ -933,6 +942,7 @@ final class CoachStep {
             int[] d = dateCell(c, want, today);
             boolean other = false;
             for (int i : days(c)) other |= c.get(i).on && !PEOPLE.matcher(c.get(i).s()).matches();
+            if (d[0] >= 0 && c.get(d[0]).on) m.blind = false; // 고른 날이 표시됨
             if (d[0] >= 0 && !c.get(d[0]).on && other) {
                 m.date = false;
                 m.day++;
@@ -946,9 +956,21 @@ final class CoachStep {
                 m.date = true;
                 m.swipes = 0;
                 if (!live(c, d[0]) || OFF.matcher(x.s() + " " + x.desc).find()) return new Move(END, d[0], want.getMonthValue() + "월 " + want.getDayOfMonth() + "일은 고를 수 없음 (휴무이거나 마감)");
+                m.blind = true;
+                for (int i : days(c)) m.blind &= !c.get(i).on; // 골라진 날이 표시되지 않는 달력
+                if (m.blind) m.old = hm.toString();
+                m.times.clear(); // 앞 날짜의 시간을 '가능한 시간'이라고 말하지 않게
                 if (!x.on) return new Move(CHOOSE, d[0], "날짜 " + want.getMonthValue() + "월 " + want.getDayOfMonth() + "일");
             } else if (d[0] == -2 && d[1] >= 0 && m.months++ < 4) return new Move(TAP, d[1], "다음 달로");
             else if (cal) return null;
+        }
+        if (m.date && m.blind && !m.time && !ts.isEmpty() && !m.old.equals("[]") && hm.toString().equals(m.old) && !shown(c, want)) { // 1.32 앞 날짜의 시간표가 남아 있는 동안 고르지 않게
+            if (m.fresh++ < 2) return new Move(WAIT, -1, "고른 날의 시간표로 바뀌기를 기다림");
+            int[] d = m.day++ < 1 ? dateCell(c, want, today) : new int[]{-1};
+            if (d[0] >= 0) { // 날짜마다 시간표가 같을 수도 있어 한 번만 다시 누르고 넘어간다
+                m.fresh = 0;
+                return new Move(CHOOSE, d[0], "날짜 " + want.getMonthValue() + "월 " + want.getDayOfMonth() + "일 (시간표가 그대로라 다시)");
+            }
         }
         // 시간 — 날짜와 인원이 맞는 화면에서만 (다른 날의 시간을 고르지 않게)
         if (!m.time && !ts.isEmpty()) {
@@ -1034,6 +1056,8 @@ final class CoachStep {
         boolean sure = false;
         for (Cell x : c) sure |= SURE.matcher(x.s()).find();
         if (!sure && !(m.time && lastPage(c))) return null;
+        String off = otherDay(r, c);
+        if (!off.isEmpty()) return new Move(END, -1, "마지막 화면의 날짜가 '" + off + "'(으)로 나와 누르지 않음");
         int go = -1, ag = -1;
         for (int i = 0; i < c.size(); i++) {
             Cell x = c.get(i);
@@ -1057,7 +1081,7 @@ final class CoachStep {
         return live(c, go) && m.first("마지막" + key) ? new Move(PRESS, go, "'" + c.get(go).s() + "' (마지막 단추)") : null;
     }
 
-    private static final Pattern NO_TIME = Pattern.compile("예약.{0,8}전화로|전화로 ?(만 ?)?(확인|문의|예약)해|(가능한|예약 ?가능) ?(시간|자리|좌석)(이|가)? ?없|예약(이|은|을)? ?(모두 ?)?(마감되|마감됐|불가능|불가합|받지 ?않)|만석(입니다|이에요)|(이 ?날|선택한 ?날|해당 ?(날짜|일)).{0,8}휴무");
+    private static final Pattern NO_TIME = Pattern.compile("예약.{0,8}전화로|전화로 ?(만 ?)?(확인|문의|예약)해|(가능한|예약 ?가능) ?(시간|자리|좌석)(이|가)? ?없|예약(이|은|을)? ?(모두 ?)?(마감되|마감됐|불가능|불가합|받지 ?않)|만석(입니다|이에요)|(이 ?날|선택한 ?날|해당 ?(날짜|일)).{0,8}휴무|빈자리 ?알림 ?(신청|받기)");
 
     /** 그 줄에 보이는 칸들 안에서만 need 칸쯤 민다. back = 앞쪽(오른쪽으로 밀기). */
     private static Move swipe(List<Cell> c, List<Integer> row, int cell, boolean back, int need, String why) {
@@ -1085,7 +1109,89 @@ final class CoachStep {
         }
         if (r.people > 0) (m.people ? got : no).add("인원 " + r.people + "명");
         if (!r.time.isEmpty()) (m.time ? got : no).add("시간 " + CoachBook.clock(r.time));
-        return (got.isEmpty() ? "" : String.join("·", got) + "은(는) 골랐고 ") + (no.isEmpty() ? "다음 단추를 못 찾은 상태" : String.join("·", no) + "을(를) 아직 못 고른 상태");
+        return (got.isEmpty() ? "" : String.join("·", got) + "은(는) 골랐고 ") + (no.isEmpty() ? m.title.isEmpty() ? "다음 단추를 못 찾은 상태" : "'" + m.title + "' 에서 고르실 차례" : String.join("·", no) + "을(를) 아직 못 고른 상태");
+    }
+
+    /** 달력만 있고 시간이 아직 없는 창이, 날짜를 먼저 고르라는 곳(네이버)이거나 까닭이 적힌 곳인지. */
+    private static boolean asks(List<Cell> c) {
+        for (Cell x : c) if (x.s().contains("선택해") || GO.matcher(x.s()).matches() || x.s().length() <= 60 && NO_TIME.matcher(x.s()).find()) return true;
+        return false;
+    }
+
+    /** 고른 날이 글로 적혀 있는지 (네이버 '12. 24. (목) · 시간을 선택해 주세요'). */
+    private static boolean shown(List<Cell> c, LocalDate want) {
+        for (Cell x : c) {
+            Matcher w = WEEKDAY.matcher(x.s());
+            if (!x.click && x.s().length() <= 40 && w.find() && Integer.parseInt(w.group(1)) == want.getMonthValue() && Integer.parseInt(w.group(2)) == want.getDayOfMonth()) return true;
+        }
+        return false;
+    }
+
+    private static final Pattern WEEKDAY = Pattern.compile("(?<!\\d)(\\d{1,2}) ?[월./] ?(\\d{1,2}) ?[일.]? ?\\(?[일월화수목금토](요일)?\\)?(?![가-힣])");
+
+    /** 마지막 화면에 적힌 날짜('12.23(수)')가 모두 부탁한 날이 아니면 그 글, 아니면 "". */
+    static String otherDay(CoachBook.Req r, List<Cell> c) {
+        LocalDate d = LocalDate.parse(r.date);
+        String bad = "";
+        for (Cell x : c) {
+            if (x.s().length() > 60) continue; // 약관·안내 글 속의 날짜는 세지 않는다
+            Matcher w = WEEKDAY.matcher(x.s());
+            while (w.find()) {
+                if (Integer.parseInt(w.group(1)) == d.getMonthValue() && Integer.parseInt(w.group(2)) == d.getDayOfMonth()) return "";
+                if (bad.isEmpty()) bad = w.group();
+            }
+        }
+        return bad;
+    }
+
+    /** 1.32 '테이블 타입 선택' 창: 이미 골랐으면 다음, 고를 수 있는 것이 하나뿐이거나 찰스님이 말한 것이면 고른다. 여럿이면 정하지 않는다 (메뉴는 값이 걸려 있어 늘 찰스님이). */
+    private static Move pick(CoachBook.Req r, List<Cell> c, Mem m, String key) {
+        String t = pickTitle(c);
+        if (!m.time || t.isEmpty() || !Pattern.compile("테이블|좌석|자리|룸").matcher(t).find() || t.contains("메뉴") || c.size() > 40 || lastPage(c)) return null;
+        int go = -1, one = -1, said = -1, on = -1, n = 0;
+        for (int i = 0; i < c.size(); i++) {
+            Cell x = c.get(i);
+            if (GO.matcher(x.s()).matches()) { // 고르기 전의 '다음'은 꺼져 있어 누를 수 없다고 나온다
+                go = i;
+                continue;
+            }
+            if (!x.click || x.s().isEmpty() || PICK.matcher(x.s()).find() || !live(c, i) || x.s().length() > 12 || undoes(x.s()) || SHUT.matcher(x.s()).matches()) continue;
+            n++;
+            one = i;
+            if (x.on) on = i;
+            if (r.said.contains(x.s()) && x.s().length() > 1 || r.said.matches(".*(?<![가-힣])" + Pattern.quote(x.s()) + "(으로|로|에서|자리| |$).*")) said = i;
+        }
+        if (go < 0) return null;
+        if (said >= 0 && on != said && m.first("타입" + t)) return new Move(CHOOSE, said, "'" + t + "' → " + c.get(said).s());
+        if (on < 0 && n == 1 && m.first("타입" + t)) return new Move(CHOOSE, one, "'" + t + "' → " + c.get(one).s() + " (고를 수 있는 것이 하나)");
+        return c.get(go).click && live(c, go) && (on >= 0 || !m.first("타입" + t)) && m.first("타입다음" + t) ? new Move(PRESS, go, "'" + c.get(go).s() + "' (" + t + ")") : null;
+    }
+
+    private static final Pattern PICK = Pattern.compile("(테이블|좌석|자리|메뉴|코스|옵션|룸|방문 ?목적|이용 ?시간).{0,10}(선택|골라|고르)");
+
+    /** 창에 보이는 고를 것들까지: '테이블 타입 선택: 홀·룸'. */
+    static String pickAsk(List<Cell> c) {
+        String t = pickTitle(c);
+        if (t.isEmpty()) return "";
+        List<String> l = new ArrayList<>();
+        for (int i = 0; i < c.size(); i++) {
+            Cell x = c.get(i);
+            if (x.click && live(c, i) && !x.s().isEmpty() && x.s().length() <= 12 && !GO.matcher(x.s()).matches() && !PICK.matcher(x.s()).find() && !undoes(x.s()) && !l.contains(x.s()) && l.size() < 6) l.add(x.s());
+        }
+        return t + (l.isEmpty() ? "" : ": " + String.join("·", l));
+    }
+
+    /** 이어서 할 수 있는 화면인지: 1 = 고르는 창, 2 = 그 다음 (방문 확인·테이블 타입·예약자 화면), 0 = 아님. */
+    static int stage(List<Cell> c) {
+        if (formish(c)) return 1;
+        for (Cell x : c) if (VISIT.matcher(x.s()).find()) return 2;
+        return lastPage(c) || !pickTitle(c).isEmpty() ? 2 : 0;
+    }
+
+    /** 시간 다음에 뜨는 '테이블 타입 선택'·'메뉴 선택' 같은 창의 제목 — 찰스님이 고를 것이라 코치가 정하지 않는다. */
+    static String pickTitle(List<Cell> c) {
+        for (Cell x : c) if (x.s().length() <= 30 && PICK.matcher(x.s()).find()) return x.s();
+        return "";
     }
 
     /** 고르는 창에서 PC 가 시켜도 하지 않을 누르기 (기록 00:12:50·00:13:03: '오늘'·'닫기'를 눌러 고른 것을 되돌림). */

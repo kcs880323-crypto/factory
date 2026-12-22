@@ -1664,7 +1664,7 @@ public class CoachService extends AccessibilityService {
                 if (formStuck) { // 1.32 (기록 00:11:51~00:14:10) 고르는 창에서 PC 는 '검색어 입력'·'닫기'·'오늘'만 되풀이했다
                     formStuck = false;
                     String need = CoachStep.need(cmd.book, cmd.book.mem);
-                    String h = selfHelp(cmd, s, need);
+                    String h = cmd.book.mem.title.isEmpty() ? selfHelp(cmd, s, need) : null; // 자리·메뉴가 여럿이면 AI 가 고르지 않고 찰스님께 묻는다
                     if (h == null) return CoachBook.CHOOSE_END + need;
                     if (!h.isEmpty()) return h;
                     continue;
@@ -2623,6 +2623,7 @@ public class CoachService extends AccessibilityService {
         }
         if (mv == null) mv = CoachStep.seek(r, c, r.query, z[1], r.mem); // 1.30 가게가 안 보이면 폰이 검색·기다리기·목록 끌어올리기
         formStuck = mv == null && !r.cancel && r.pressed < 2 && (CoachStep.choosing(c) || r.mem.time);
+        if (formStuck) r.mem.title = r.mem.time ? CoachStep.pickAsk(c) : "";
         if (mv == null) {
             log("화면", formStuck ? "고르는 창에서 막힘 — " + CoachStep.need(r, r.mem) + " · " + CoachStep.digest(c) : "폰이 모르는 화면 → PC: " + CoachStep.digest(c));
             return null;
@@ -3761,7 +3762,7 @@ public class CoachService extends AccessibilityService {
                 r.before = "";
                 String end = loop(c);
                 if (end.startsWith(CoachBook.CHOOSE_END)) return new String[]{"talk", title, CoachBook.label(r) + " (" + app[1] + ")\n예약 창까지 왔는데 " + end.substring(CoachBook.CHOOSE_END.length())
-                        + "예요. 아직 예약하지 않았어요.\n창은 그대로 열어 뒀어요 — 못 고른 것을 눌러 주신 뒤 '이어서 해 줘'라고 하시면 거기서부터 계속할게요."};
+                        + "예요. 아직 예약하지 않았어요.\n창은 그대로 열어 뒀어요 — 직접 눌러 주신 뒤 '이어서 해 줘'라고 하시거나, 고를 것을 말씀해 주시면 거기서부터 계속할게요."};
                 boolean done = false;
                 String screen = "";
                 if (r.pressed > 0 || end.startsWith("✅")) {
@@ -3826,8 +3827,7 @@ public class CoachService extends AccessibilityService {
     private int stillOpen(String pkg) {
         AccessibilityNodeInfo root = appRoot();
         if (root == null || root.getPackageName() == null || !pkg.contentEquals(root.getPackageName())) return 0;
-        List<CoachStep.Cell> c = cells(root, new ArrayList<>());
-        return CoachStep.choosing(c) ? 1 : CoachStep.lastPage(c) ? 2 : 0;
+        return CoachStep.stage(cells(root, new ArrayList<>()));
     }
 
     /** PC 자비스 대화에 한 번 묻고 답 글만 (가게 후보). 못 받으면 "". */

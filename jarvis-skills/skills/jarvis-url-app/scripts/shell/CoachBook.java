@@ -569,6 +569,8 @@ final class CoachBook {
     static final String AGAIN = "again", CHANGED = "changed";
 
     /** 이어서 한 말을 하던 예약에 반영한다. AGAIN = 같은 곳을 더 넓게 다시 찾기, CHANGED = 바뀐 것이 있음. */
+    private static final Pattern SEAT = Pattern.compile("(홀|룸|바|방|테라스|창가|야외|개별 ?룸)(자리|석)?(으로|로|요)?");
+
     static String follow(String text, Req r, LocalDate today) {
         String core = CoachTalk.core(text), base = base(r);
         Req t = parse(core, null, today); // 날짜·시간·인원은 이 말에서 읽은 것만
@@ -580,6 +582,7 @@ final class CoachBook {
         List<String> ws = new ArrayList<>();
         for (String w : rest.split(" ")) {
             String b = bare(w);
+            if (SEAT.matcher(w).matches()) continue; // 1.32 '테이블 타입 선택'에서 물은 답 ('홀로 해 줘')
             if (!b.isEmpty() && !STOP_WORD.matcher(b).matches() && !STOP_WORD.matcher(w).matches()) ws.add(b);
         }
         if (!t.app.isEmpty()) r.app = t.app;
@@ -887,7 +890,7 @@ final class CoachBook {
             if (!t.isEmpty()) b.append(t).append(" | ");
             if (!d.isEmpty() && !d.equals(t)) b.append(d).append(" | ");
         }
-        return b.toString().replaceAll("(?<!\\d)(\\d{1,3}) \\| (명|인|석)(?= \\|)", "$1$2"); // 1.32 웹 화면은 '4' + '명' 으로 나뉘어 온다
+        return b.toString().replace('\u00a0', ' ').replaceAll("(?<!\\d)(\\d{1,3}) \\| (명|인|석)(?= \\|)", "$1$2"); // 1.32 웹 화면은 '4' + '명' 으로 나뉘어 온다
     }
 
     private static final Pattern DONE = Pattern.compile("예약\\s?(이\\s?|을\\s?)?(완료|확정|신청|접수)?\\s?(이\\s?|가\\s?)?(되었습니다|됐습니다|됐어요|되었어요|했습니다|했어요)|예약\\s?(신청|접수)?\\s?완료(?!\\s?(후|시|되면|하기|이|를|까지))|"

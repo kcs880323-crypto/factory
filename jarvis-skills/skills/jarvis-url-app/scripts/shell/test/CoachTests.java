@@ -689,6 +689,42 @@ public class CoachTests {
         for (CoachStep.Cell q : real(CoachScreens.CTW_VISIT)) ns.put(new org.json.JSONObject().put("text", q.text).put("desc", q.desc));
         check("확인 카드: 쪼개진 '4'+'명'도 ✅", CoachBook.seen(req(mj, d, t, 4), CoachBook.screenText(ns)).equals("날짜 ✅ · 시간 ✅ · 인원 ✅ · 가게 ✅"), CoachBook.seen(req(mj, d, t, 4), CoachBook.screenText(ns)));
 
+        String bi = "가온비스트로";
+        r = req(bi, "2026-12-26", "12:30", 2);
+        r.mem.shop = true;
+        a = walk(r, 412, 850, CoachScreens.CT2_OPEN, CoachScreens.CT2_TODAY, CoachScreens.CT2_DAY);
+        check("두 번째 달력: 처음 시간표가 뜬 뒤에 '26스페셜' → '오후 12:30 스페셜'", a.equals("wait > choose:26스페셜 > choose:오후 12:30 스페셜"), a);
+        r = req(bi, "2026-12-26", "12:30", 2);
+        r.mem.shop = true;
+        a = walk(r, 412, 850, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_DAY);
+        check("두 번째 달력: 시간표가 앞 날짜 그대로면 고르지 않고 기다렸다가 날짜를 다시 누름", a.equals("choose:26스페셜 > wait > wait > choose:26스페셜 > choose:오후 12:30 스페셜"), a);
+        r = req(bi, "2026-12-26", "13:00", 2);
+        r.mem.shop = true;
+        a = walk(r, 412, 850, CoachScreens.CT2_TODAY, CoachScreens.CT2_DAY);
+        for (int i = 0; i < 9 && !a.contains("end:"); i++) a = walk(r, 412, 850, CoachScreens.CT2_DAY);
+        check("앞 날짜에만 있던 '오후 1시'를 가능한 시간이라고 말하지 않음", a.contains("오후 1시 자리가 화면에 없음") && !a.substring(a.indexOf("가능한")).contains("오후 1시"), a);
+        r = req(bi, "2026-12-25", "12:30", 2);
+        r.mem.shop = true;
+        a = walk(r, 412, 850, CoachScreens.CT2_TODAY);
+        check("두 번째 달력: '25마감'은 고를 수 없다고 말함", a.contains("12월 25일은 고를 수 없음"), a);
+        r = req(bi, "2026-12-29", "19:00", 4);
+        r.mem.shop = r.mem.sheet = r.mem.people = r.mem.date = r.mem.time = true;
+        r.mem.after = 7;
+        String hall = CoachScreens.CT2_TABLE, set = hall.replaceAll("(\\|홀@[\\d,]+\\*)", "$1+").replaceAll("다음@([\\d,]+)!", "다음@$1*");
+        a = walk(r, 932, 672, hall, set);
+        check("'테이블 타입 선택': 고를 수 있는 것이 홀 하나면 고르고 다음", a.equals("choose:홀 > press:다음"), a);
+        String two = hall.replaceAll("(\\|룸@[\\d,]+)!", "$1*");
+        r.mem.tried.clear();
+        a = walk(r, 932, 672, two);
+        java.util.List<CoachStep.Cell> tw = real(two);
+        CoachStep.tidy(tw);
+        check("둘 이상이면 정하지 않고 묻는다", a.equals("모름") && CoachStep.pickAsk(tw).equals("테이블 타입 선택: 홀·룸") && CoachStep.stage(tw) == 2, a + " " + CoachStep.pickAsk(tw));
+        a = CoachBook.follow("룸으로 해 줘", r, java.time.LocalDate.of(2026, 12, 23));
+        check("'룸으로 해 줘'는 가게나 지점이 아니라 그 답", a.equals(CoachBook.AGAIN) && r.place.equals(bi), a + " " + r.place);
+        r.mem.tried.clear();
+        a = walk(r, 932, 672, two);
+        check("찰스님이 말한 룸을 고름", a.equals("choose:룸"), a);
+
         // 예약자 화면·최종 확정 창 (로그인이 필요해 직접 못 본다 → 캐치테이블 사이트 코드의 글로 만든 화면)
         java.util.List<CoachStep.Cell> f = new java.util.ArrayList<>();
         f.add(cell("예약자 정보", 246, 80, 400, 110, false));
@@ -699,6 +735,10 @@ public class CoachTests {
         r.mem.shop = r.mem.sheet = r.mem.people = r.mem.date = r.mem.time = true;
         CoachStep.Move m1 = CoachStep.next(r, f, 932, 672, r.mem, now), m2 = CoachStep.next(r, f, 932, 672, r.mem, now), m3 = CoachStep.next(r, f, 932, 672, r.mem, now);
         check("예약자 화면: 약관 동의(확인 카드) → 예약하기(확인 카드), 같은 화면에서 또 누르지 않음", m1 != null && m1.ask && m1.why.contains("동의") && m2 != null && m2.kind.equals("press") && f.get(m2.cell).s().equals("예약하기") && m3 == null, (m1 == null ? "" : m1.why) + "/" + (m2 == null ? "" : m2.why) + "/" + (m3 == null ? "" : m3.why));
+        f.add(cell("12.23(수)", 246, 200, 400, 220, false));
+        r.mem.tried.clear();
+        CoachStep.Move bad = CoachStep.next(r, f, 932, 672, r.mem, now);
+        check("마지막 화면의 날짜가 다르면 누르지 않고 멈춤", bad != null && bad.kind.equals("end") && bad.why.contains("12.23(수)") && CoachStep.otherDay(req(mj, "2026-12-23", t, 4), f).isEmpty(), bad == null ? "모름" : bad.why);
         java.util.List<CoachStep.Cell> s = new java.util.ArrayList<>();
         s.add(cell("예약을 최종 확정하시겠어요?", 246, 300, 686, 330, false));
         s.add(cell("다시 보지 않기", 246, 400, 400, 425, true));
@@ -860,7 +900,9 @@ public class CoachTests {
         CoachBook.Req q = req("송도갈비 문정역점", "2026-12-23", "13:00", 4);
         java.util.List<String> f4 = new java.util.ArrayList<>(f); // 4명을 누르면 고른 표시가 4명으로
         for (int i = 0; i < f4.size(); i++) f4.set(i, f4.get(i).startsWith("2명@") ? f4.get(i).replace("+", "") : f4.get(i).startsWith("4명@") ? f4.get(i) + "+" : f4.get(i));
-        String s1 = mv(q, cs(f)), s2 = mv(q, cs(f4)), s3 = mv(q, cs(f4)), s4 = mv(q, cs(f4));
+        java.util.List<String> f5 = new java.util.ArrayList<>(f4); // 23일을 누르면 고른 표시가 23일로
+        for (int i = 0; i < f5.size(); i++) if (f5.get(i).startsWith("23@")) f5.set(i, f5.get(i) + "+");
+        String s1 = mv(q, cs(f)), s2 = mv(q, cs(f4)), s3 = mv(q, cs(f5)), s4 = mv(q, cs(f5));
         check("인원 → 날짜 → 시간 → 다음", s1.equals("choose:4명") && s2.equals("choose:23") && s3.equals("choose:1:00") && s4.equals("press:다음"), s1 + " " + s2 + " " + s3 + " " + s4);
         java.util.List<CoachStep.Cell> fc = cs(f);
         check("앞·뒤 달의 같은 숫자와 안 헷갈림", fc.get(CoachStep.dateCell(fc, java.time.LocalDate.of(2026, 12, 30), java.time.LocalDate.of(2026, 12, 22))[0]).t > 900
@@ -870,11 +912,11 @@ public class CoachTests {
         CoachBook.Req off = req("송도갈비 문정역점", "2026-12-23", "17:30", 4);
         mv(off, cs(f));
         mv(off, cs(f4));
-        String e1 = mv(off, cs(f4));
+        String e1 = mv(off, cs(f5));
         check("마감이면 지어내지 않고 보이는 시간만", e1.startsWith("end:") && e1.contains("오후 5시 30분 마감") && e1.contains("오후 1시") && !e1.contains("5시 30분·"), e1);
         CoachBook.Req gone = req("송도갈비 문정역점", "2026-12-23", "20:00", 4);
         String e2 = "";
-        for (int i = 0; i < 9 && !e2.startsWith("end:"); i++) e2 = mv(gone, cs(f));
+        for (int i = 0; i < 9 && !e2.startsWith("end:"); i++) e2 = mv(gone, cs(i == 0 ? f : i == 1 ? f4 : f5));
         check("없는 시간은 더 찾아보고 말함", e2.contains("오후 8시 자리가 화면에 없음") && e2.contains("가능한 시간"), e2);
         CoachBook.Req big = req("송도갈비 문정역점", "2026-12-23", "13:00", 8);
         check("안 보이는 인원은 줄을 넘김", mv(big, cs(f)).equals("swipe:6명"), "");
