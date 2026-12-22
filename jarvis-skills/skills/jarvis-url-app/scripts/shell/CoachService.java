@@ -205,6 +205,40 @@ public class CoachService extends AccessibilityService {
         prefs(c).edit().putString("folder_learned", o.toString()).apply();
     }
 
+    /** 1.22 폴더 안 앱 이름 기억 {폴더 열쇠: {at, apps}} — 폴더를 매번 다 열지 않게 (폰에만, 7일). */
+    static java.util.Map<String, List<String>> folderCache(Context c) {
+        java.util.Map<String, List<String>> m = new java.util.LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        try {
+            JSONObject o = new JSONObject(prefs(c).getString("folder_cache", "{}"));
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject e = o.optJSONObject(k);
+                if (e == null || now - e.optLong("at", 0) > 7L * 24 * 3600_000) continue;
+                JSONArray a = e.optJSONArray("apps");
+                List<String> l = new ArrayList<>();
+                if (a != null) for (int i = 0; i < a.length(); i++) l.add(a.optString(i, ""));
+                m.put(k, l);
+            }
+        } catch (Exception ignored) {
+            // 깨진 값이면 빈 목록
+        }
+        return m;
+    }
+
+    static void putFolderCache(Context c, String key, List<String> apps) {
+        try {
+            JSONObject o = new JSONObject(prefs(c).getString("folder_cache", "{}"));
+            JSONArray a = new JSONArray();
+            for (String x : apps) a.put(x);
+            o.put(key, new JSONObject().put("at", System.currentTimeMillis()).put("apps", a));
+            prefs(c).edit().putString("folder_cache", o.toString()).apply();
+        } catch (Exception ignored) {
+            // 저장 못 함
+        }
+    }
+
     // ---------- 1.14 배운 것 (폰에만 저장) ----------
 
     static List<CoachPolicy.Tip2> tips(Context c) {
@@ -3281,6 +3315,7 @@ public class CoachService extends AccessibilityService {
                     + "🧾 기록 보기에 홈 화면에서 읽은 것을 적어 뒀어요.";
         }
         java.util.Map<String, String> learned = folderLearned(this);
+        folderFresh = fc.fresh;
         if (fc.all) return tidyHome(pages, folders, apps, learned);
 
         String app = fc.app, want = fc.folder;
@@ -3309,19 +3344,27 @@ public class CoachService extends AccessibilityService {
             if (target == null) for (HomeIcon f : folders) if (CoachPolicy.norm(f.label).contains(CoachPolicy.norm(want)) && !CoachPolicy.norm(want).isEmpty()) target = f;
             if (target == null) return "'" + want + "' 폴더를 홈 화면에서 찾지 못했어요. 있는 폴더: " + String.join(", ", shownNames(folders)) + ".";
         } else {
-            String pick = CoachPolicy.pickFolder(appLabel, names, null, learned);
+            List<Integer> extra = appHints(appLabel); // 1.22 안드로이드 앱 분류·패키지 이름
+            String pick = CoachPolicy.pickFolder(appLabel, names, null, learned, extra);
             List<List<String>> contents = null;
-            if (pick == null) {
+            if (pick == null || appIcon == null) { // 모르는 앱이거나 홈 화면에 없으면(폴더 안에 이미 있을 수 있음) 폴더 안을 본다 (기억이 있으면 바로)
                 contents = folderContents(folders);
                 if (contents == null) return "■ 멈췄어요.";
-                pick = CoachPolicy.pickFolder(appLabel, names, contents, learned);
+                int hold = CoachPolicy.folderHolding(appLabel, contents);
+                if (hold >= 0) {
+                    putFolderLearned(this, appLabel, folders.get(hold).label);
+                    log("폴더", "'" + appLabel + "'은 이미 '" + folders.get(hold).label + "' 폴더 안");
+                    return "✅ '" + appLabel + "'은(는) 이미 '" + CoachPolicy.folderShown(folders.get(hold).label, contents.get(hold)) + "' 폴더에 있어요"
+                            + (cacheUsed ? " (기억해 둔 폴더 내용 기준 — 바뀌었으면 '폴더 다시 살펴보고 넣어 줘')." : ".");
+                }
+                if (pick == null) pick = CoachPolicy.pickFolder(appLabel, names, contents, learned, extra);
             }
             if (pick == null) {
                 folderAskApp = appLabel;
                 folderAskList = new ArrayList<>(names);
                 folderAskAt = System.currentTimeMillis();
-                return "❓ '" + appLabel + "'은(는) 어느 폴더에 넣을까요? 홈 화면 폴더: " + String.join(", ", shownNames(folders, contents))
-                        + "\n폴더 이름만 말해 주세요 — 다음부터는 기억해서 알아서 넣어요.";
+                return "❓ 폴더 " + folders.size() + "개를 다 봤는데 '" + appLabel + "'과(와) 비슷한 앱이 든 폴더가 없어요. 어느 폴더에 넣을까요?\n"
+                        + "폴더: " + String.join(", ", shownNames(folders, contents)) + "\n폴더 이름만 말해 주세요 — 다음부터는 기억해서 알아서 넣어요.";
             }
             for (HomeIcon f : folders) if (f.label.equals(pick)) target = f;
             why = learned.containsKey(CoachPolicy.norm(appLabel)) ? "전에 정해 주신 곳" : "비슷한 앱이 있는 폴더";
@@ -3334,6 +3377,7 @@ public class CoachService extends AccessibilityService {
         if (moved.isEmpty()) return "'" + appLabel + "'을(를) '" + target.label + "' 폴더에 넣지 못했어요" + (fails.isEmpty() ? "" : " — " + fails.get(0))
                 + ". 🧾 기록 보기에서 어디서 막혔는지 볼 수 있어요.";
         putFolderLearned(this, appLabel, target.label);
+        cacheAdd(target, moved);
         return "✅ '" + moved.get(0) + "'을(를) '" + target.label + "' 폴더에 넣었어요" + (why.isEmpty() ? "." : " (" + why + ").");
     }
 
@@ -3358,7 +3402,7 @@ public class CoachService extends AccessibilityService {
         List<String> unknown = new ArrayList<>();
         for (HomeIcon a : apps) {
             if (a.dock) continue; // 아래 고정 줄은 그대로
-            String f = CoachPolicy.pickFolder(a.label, names, contents, learned);
+            String f = CoachPolicy.pickFolder(a.label, names, contents, learned, appHints(a.label));
             if (f == null) unknown.add(a.label);
             else moves.add(new String[]{a.label, f});
         }
@@ -3384,6 +3428,7 @@ public class CoachService extends AccessibilityService {
             List<String> moved = moveIntoFolder(e.getValue(), target, fails);
             if (moved == null) return "■ 멈췄어요." + (done > 0 ? " (" + done + "개는 넣었어요)" : "");
             done += moved.size();
+            cacheAdd(target, moved);
         }
         if (!fails.isEmpty()) localNote = "못 넣은 앱: " + String.join(", ", fails.subList(0, Math.min(8, fails.size())));
         return (done > 0 ? "✅ 앱 " + done + "개를 폴더 " + byFolder.size() + "곳에 넣었어요." : "앱을 폴더에 넣지 못했어요 — 🧾 기록 보기에서 어디서 막혔는지 볼 수 있어요.")
@@ -3478,35 +3523,140 @@ public class CoachService extends AccessibilityService {
         return s;
     }
 
-    /** 폴더를 하나씩 열어 안의 앱 이름을 읽는다 (최대 15개, 연 김에 닫음). 멈추면 null. */
+    private boolean folderFresh, cacheUsed;
+
+    private static String folderKey(HomeIcon f) {
+        return f.label.isEmpty() ? "#" + f.page + ":" + f.r.centerX() / 40 + "," + f.r.centerY() / 40 : f.label;
+    }
+
+    /** 넣은 앱을 그 폴더의 기억에 더한다. */
+    private void cacheAdd(HomeIcon folder, List<String> moved) {
+        java.util.Map<String, List<String>> m = folderCache(this);
+        List<String> l = m.get(folderKey(folder));
+        if (l == null) return; // 기억이 없으면 다음에 읽을 때
+        for (String a : moved) if (!l.contains(a)) l.add(a);
+        putFolderCache(this, folderKey(folder), l);
+    }
+
+    /** 이름 밖의 분류 단서: 설치된 앱에서 찾아 안드로이드 앱 분류·패키지 이름. */
+    private List<Integer> appHints(String label) {
+        String pkg = CoachPolicy.matchApp(apps(), null, label);
+        int cat = -1;
+        if (pkg != null && android.os.Build.VERSION.SDK_INT >= 26) {
+            try {
+                cat = getPackageManager().getApplicationInfo(pkg, 0).category;
+            } catch (Exception ignored) {
+                cat = -1;
+            }
+        }
+        List<Integer> k = CoachPolicy.pkgKinds(pkg == null ? "" : pkg, cat);
+        if (!k.isEmpty()) log("폴더", "'" + label + "' 단서: 앱 분류 " + cat + " · 패키지 " + (pkg == null ? "못 찾음" : pkg));
+        return k;
+    }
+
+    /** 폴더 안의 앱 이름 (기억이 있으면 바로, 없으면 하나씩 열어 읽고 기억 — 처음 한 번만 오래 걸림). 멈추면 null. */
     private List<List<String>> folderContents(List<HomeIcon> folders) {
         List<List<String>> out = new ArrayList<>();
-        int cur = -1;
+        java.util.Map<String, List<String>> cache = folderFresh ? new java.util.HashMap<>() : folderCache(this);
+        int need = 0;
+        for (HomeIcon f : folders) if (!cache.containsKey(folderKey(f))) need++;
+        cacheUsed = need < folders.size();
+        log("폴더", "폴더 안 기억 " + (folders.size() - need) + "개 · 새로 읽을 것 " + need + "개");
+        int cur = -1, k = 0;
+        java.util.Set<String> before = null;
         for (int i = 0; i < folders.size(); i++) {
             if (planStop) return null;
-            if (i >= 15) {
+            HomeIcon f = folders.get(i);
+            List<String> known = cache.get(folderKey(f));
+            if (known != null) {
+                out.add(known);
+                continue;
+            }
+            if (i >= 20) {
                 out.add(new ArrayList<>());
                 continue;
             }
-            HomeIcon f = folders.get(i);
-            progress("🗂 폴더 살펴보는 중… " + (i + 1) + "/" + folders.size());
+            k++;
+            progress("🗂 폴더 안 살펴보는 중… " + k + "/" + need + " (처음 한 번만 — 다음부터는 기억해서 바로)");
             if (f.page != cur) {
                 if (!goPage(f.page)) return null;
                 cur = f.page;
+                before = null;
             }
-            java.util.Set<String> before = labelSet();
+            if (before == null) before = labelSet(); // 같은 쪽은 한 번만
             if (!openFolder(f)) {
                 out.add(new ArrayList<>());
                 continue;
             }
             List<String> in = new ArrayList<>();
-            for (HomeIcon h : homeIcons(f.page)) if (!h.folder && !before.contains(h.label) && CoachPolicy.homeLabel(h.label)) in.add(h.label);
+            Rect first = null;
+            for (HomeIcon h : homeIcons(f.page))
+                if (!h.folder && !before.contains(h.label) && CoachPolicy.homeLabel(h.label)) {
+                    in.add(h.label);
+                    if (first == null) first = new Rect(h.r);
+                }
+            if (first != null) folderMore(in, before, f.page, first);
             out.add(in);
+            if (!in.isEmpty()) putFolderCache(this, folderKey(f), in);
             log("폴더", "'" + CoachPolicy.folderShown(f.label, in) + "' 안: " + in);
             performGlobalAction(GLOBAL_ACTION_BACK);
             if (!sleep(600)) return null;
         }
         return out;
+    }
+
+    /**
+     * 1.22 폴더 안이 여러 쪽이면(찰스님 '비즈니스' 폴더 점 2개) 접근성 '앞으로 넘기기'로 넘기며 더 읽는다. 손짓·누르기 없음 (최대 4쪽).
+     * 넘길 곳은 폴더 안 첫 앱을 품은 가장 작은 넘김 칸, 화면의 70% 넘게 큰 것(뒤의 홈 화면)은 쓰지 않는다.
+     */
+    private void folderMore(List<String> in, java.util.Set<String> before, int page, Rect first) {
+        for (int p = 0; p < 4 && !planStop; p++) {
+            AccessibilityNodeInfo sc = scrollerAt(first.centerX(), first.centerY(), 0.7);
+            if (sc == null) return;
+            boolean ok;
+            try {
+                ok = sc.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+            } catch (RuntimeException e) {
+                ok = false;
+            }
+            if (!ok || !sleep(700)) return;
+            int added = 0;
+            for (HomeIcon h : homeIcons(page))
+                if (!h.folder && !before.contains(h.label) && CoachPolicy.homeLabel(h.label) && !in.contains(h.label)) {
+                    in.add(h.label);
+                    added++;
+                }
+            log("폴더", "폴더 안 " + (p + 2) + "쪽: 앱 " + added + "개 더");
+            if (added == 0) return;
+        }
+    }
+
+    /** (x,y)를 품은 넘김 칸 중 가장 작은 것 (화면 넓이의 maxPart 넘으면 제외). */
+    private AccessibilityNodeInfo scrollerAt(int x, int y, double maxPart) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        long screen = (long) dm.widthPixels * dm.heightPixels;
+        AccessibilityNodeInfo best = null;
+        long bestArea = Long.MAX_VALUE;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        Rect r = new Rect();
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 800) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.isScrollable()) {
+                n.getBoundsInScreen(r);
+                long area = (long) r.width() * r.height();
+                if (r.contains(x, y) && area < bestArea && area <= screen * maxPart) {
+                    best = n;
+                    bestArea = area;
+                }
+            }
+            kids(q, n);
+        }
+        return best;
     }
 
     /** 폴더 아이콘을 눌러 연다 (이름으로 다시 찾고, 이름이 없으면 그 자리). */

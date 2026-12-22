@@ -843,6 +843,33 @@ public class CoachTests {
         String rh = CoachPolicy.repeatHint("네이버에서 내 메일 접속해 줘", "click '네이버 메일 홈페이지'", 2);
         check("같은 동작 되풀이 → 다른 방법 부탁 (open_app 등)", rh.startsWith("네이버에서 내 메일 접속해 줘") && rh.contains("open_app") && rh.contains("네이버 메일 홈페이지"), rh);
 
+
+        System.out.println("1.22 폴더 정리 빠르게·똑똑하게 (찰스님 캡처: 폴더 14개를 하나씩 여는 중 — '화면을 스캔을 못해서 단번에 못 찾나')");
+        List<String> cfold = Arrays.asList("Fashion", "Food", "Social", "Tools", "Shopping", "Travel", "Media", "Life", "Finance", "Home", "Public", "Work", "비즈니스");
+        java.util.Map<String, String> nol = new java.util.HashMap<>();
+        check("찰스님 영어 폴더 이름: 무신사→Fashion, 배달의민족→Food, 인스타그램→Social, 쿠팡→Shopping, 카카오T→Travel, 넷플릭스→Media",
+                "Fashion".equals(CoachPolicy.pickFolder("무신사", cfold, null, nol)) && "Food".equals(CoachPolicy.pickFolder("배달의민족", cfold, null, nol))
+                        && "Social".equals(CoachPolicy.pickFolder("Instagram", cfold, null, nol)) && "Shopping".equals(CoachPolicy.pickFolder("쿠팡", cfold, null, nol))
+                        && "Travel".equals(CoachPolicy.pickFolder("카카오 T", cfold, null, nol)) && "Media".equals(CoachPolicy.pickFolder("넷플릭스", cfold, null, nol)), "");
+        check("정부24→Public, 스마트싱스→Home, 카카오뱅크→Finance, Slack→Work, 계산기→Tools, 당근→Life 아닌 Shopping(쇼핑 먼저)",
+                "Public".equals(CoachPolicy.pickFolder("정부24", cfold, null, nol)) && "Home".equals(CoachPolicy.pickFolder("SmartThings", cfold, null, nol))
+                        && "Finance".equals(CoachPolicy.pickFolder("카카오뱅크", cfold, null, nol)) && "Work".equals(CoachPolicy.pickFolder("Slack", cfold, null, nol))
+                        && "Tools".equals(CoachPolicy.pickFolder("계산기", cfold, null, nol)) && "Shopping".equals(CoachPolicy.pickFolder("당근", cfold, null, nol)), "");
+        check("무신사는 Fashion 이 없으면 Shopping 으로 (분류 여러 개)", "Shopping".equals(CoachPolicy.pickFolder("무신사", Arrays.asList("Shopping", "Work"), null, nol)), "");
+        List<String> biz = Arrays.asList("ChatGPT", "Claude", "Copilot", "NAVER", "Edge", "AJ GA HUB", "원격 데스크톱", "블로그발행", "AJ그룹웨어", "Antigravity", "Orca");
+        check("이름이 맞는 폴더가 없으면 같은 분류 앱이 가장 많이 든 폴더: Gemini → 비즈니스(ChatGPT·Claude·Copilot)",
+                "비즈니스".equals(CoachPolicy.pickFolder("Gemini", Arrays.asList("Fashion", "비즈니스"), Arrays.asList(Arrays.asList("무신사"), biz), nol)), "");
+        check("안드로이드 앱 분류·패키지 단서: 분류 0(게임)→게임 · com.xx.bank→금융 · 모르면 없음",
+                CoachPolicy.pkgKinds("", 0).contains(CoachPolicy.kindIndex("게임")) && CoachPolicy.pkgKinds("com.example.mybank", -1).contains(CoachPolicy.kindIndex("금융"))
+                        && CoachPolicy.pkgKinds("com.example.bluegatev", -1).isEmpty(), "");
+        check("단서로 고르기: BluegateV + 생산성(7) → Work", "Work".equals(CoachPolicy.pickFolder("BluegateV", cfold, null, nol, CoachPolicy.pkgKinds("com.x.y", 7))), "");
+        check("이미 폴더 안: BluegateV 가 Home 안에 있으면 그 폴더 번호", CoachPolicy.folderHolding("bluegate v",
+                Arrays.asList(Arrays.asList("SmartThings"), Arrays.asList("BluegateV", "아파트너"))) == 1
+                && CoachPolicy.folderHolding("쿠팡", Arrays.asList(Arrays.asList("쿠팡이츠"))) == -1, "");
+        CoachPolicy.FolderCmd fr = CoachPolicy.folderCommand("폴더 다시 살펴보고 BluegateV 업무 폴더에 넣어줘");
+        check("'폴더 다시 살펴보고 …' → 기억 말고 새로 읽기", fr != null && fr.fresh && !CoachPolicy.folderCommand("BluegateV 업무 폴더에 넣어줘").fresh,
+                fr == null ? "null" : fr.app + "|" + fr.folder + "|" + fr.fresh);
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

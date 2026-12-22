@@ -1605,7 +1605,7 @@ final class CoachPolicy {
     /** 'BluegateV 업무 폴더에 넣어 줘' → app·folder, '홈 화면 앱 정리해 줘' → all. 알아서 = 폴더를 코치가 고름. */
     static final class FolderCmd {
         String app = "", folder = "";
-        boolean all, auto;
+        boolean all, auto, fresh;
     }
 
     private static final Pattern FOLDER_WORD = Pattern.compile("폴더|folder", Pattern.CASE_INSENSITIVE);
@@ -1625,6 +1625,8 @@ final class CoachPolicy {
         if (!(FOLDER_WORD.matcher(s).find() && FOLDER_ACT.matcher(s).find()) && !tidy) return null;
         FolderCmd c = new FolderCmd();
         c.auto = AUTO_WORD.matcher(s).find();
+        c.fresh = Pattern.compile("다시 ?(살펴|보|읽|훑)|새로 ?(살펴|읽|고침)").matcher(s).find(); // 기억한 폴더 안을 쓰지 말고 새로
+        s = s.replaceAll("다시 ?(살펴|보|읽|훑)\\S*\\s*|새로 ?(살펴|읽|고침)\\S*\\s*", "").trim();
         Matcher fm = FOLDER_WORD.matcher(s);
         String before = fm.find() ? s.substring(0, fm.start()) : "";
         if (!FOLDER_WORD.matcher(s).find()) { // '홈 화면 앱 정리해 줘'
@@ -1710,6 +1712,9 @@ final class CoachPolicy {
             {{"금융"}, {"금융", "은행", "돈", "재테크", "finance", "bank", "money", "증권", "주식", "자산", "결제", "페이", "가계"},
                     {"뱅크", "bank", "은행", "페이", "pay", "카드", "card", "증권", "토스", "toss", "신한", "우리은행", "하나", "농협", "국민", "kb",
                             "케이뱅크", "키움", "미래에셋", "주식", "보험", "업비트", "빗썸", "가계부", "kakeibo", "자산", "연금", "새마을", "우체국뱅킹", "삼성카드", "현대카드"}},
+            {{"패션"}, {"패션", "fashion", "옷", "의류", "뷰티", "beauty", "스타일", "style", "코디"},
+                    {"무신사", "musinsa", "29cm", "유니클로", "uniqlo", "nike", "나이키", "adidas", "아디다스", "ably", "에이블리", "지그재그", "zigzag",
+                            "코오롱", "kolon", "4910", "w컨셉", "wconcept", "zara", "자라", "올리브영", "화해", "브랜디", "kream", "크림", "탑텐", "spao", "스파오", "뉴발란스"}},
             {{"쇼핑"}, {"쇼핑", "shopping", "shop", "구매", "마켓", "장보기"},
                     {"쿠팡", "coupang", "11번가", "g마켓", "gmarket", "옥션", "auction", "ssg", "무신사", "musinsa", "지그재그", "에이블리", "올리브영",
                             "컬리", "kurly", "알리", "aliexpress", "테무", "temu", "다이소", "이마트", "롯데온", "오늘의집", "29cm", "w컨셉", "쇼핑", "번개장터", "중고나라", "당근"}},
@@ -1741,9 +1746,14 @@ final class CoachPolicy {
                             "translate", "파파고", "papago", "qr", "스캐너", "scanner", "v3", "알약", "vpn", "키보드", "keyboard", "백업", "클리너", "날씨", "weather"}},
             {{"교육"}, {"교육", "공부", "학습", "education", "study", "자기계발"},
                     {"duolingo", "듀오링고", "클래스", "class", "강의", "사전", "dictionary", "말해보카", "산타", "에듀", "edu", "학습", "밀리의서재", "리디", "ridi", "윌라"}},
-            {{"생활"}, {"생활", "life", "라이프", "홈", "집", "공공", "정부", "민원"},
-                    {"smartthings", "스마트싱스", "아파트", "apt", "관리비", "택배", "대한통운", "우체국", "정부24", "민원", "홈택스", "손택스", "건강보험",
-                            "국민비서", "신분증", "위택스", "날씨", "도어", "출입", "공동현관", "스마트홈", "iot", "알람"}},
+            {{"공공"}, {"공공", "public", "정부", "민원", "행정", "관공서", "gov"},
+                    {"정부24", "홈택스", "손택스", "위택스", "건강보험", "국민연금", "고용24", "복지로", "국민비서", "신분증", "민원", "경찰", "병무", "국세",
+                            "지방세", "우체국", "보훈", "질병", "안전디딤돌", "gov", "모바일 운전면허"}},
+            {{"집"}, {"집", "home", "홈", "스마트홈", "하우스", "house", "우리집"},
+                    {"smartthings", "스마트싱스", "아파트", "apt", "관리비", "아파트너", "도어", "출입", "공동현관", "스마트홈", "iot", "홈캠", "thinq", "씽큐",
+                            "로봇청소기", "코웨이", "렌탈", "가계부"}},
+            {{"생활"}, {"생활", "life", "라이프", "일상", "daily", "living"},
+                    {"택배", "대한통운", "날씨", "weather", "알람", "당근", "세탁", "부동산", "직방", "다방", "호갱노노", "편의점", "gs25", "cu"}},
             {{"AI"}, {"ai", "인공지능", "자비스", "jarvis", "챗봇", "gpt"},
                     {"jarvis", "자비스", "claude", "클로드", "chatgpt", "gpt", "gemini", "제미나이", "copilot", "perplexity", "뤼튼", "wrtn", "에이닷", "코치"}},
             {{"구글"}, {"구글", "google"}, {"google", "구글", "gmail", "chrome", "크롬", "youtube", "drive", "포토", "photos", "keep", "meet", "duo"}},
@@ -1761,8 +1771,70 @@ final class CoachPolicy {
 
     /** 앱 이름으로 짐작한 분류 번호 (없으면 -1). */
     static int appKind(String app) {
-        for (int i = 0; i < APP_KINDS.length; i++) for (String w : APP_KINDS[i][2]) if (hasWord(app, w)) return i;
+        List<Integer> k = appKinds(app);
+        return k.isEmpty() ? -1 : k.get(0);
+    }
+
+    /** 앱 이름에 맞는 분류 모두 (앞의 것이 먼저) — 무신사는 패션이자 쇼핑. */
+    static List<Integer> appKinds(String app) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < APP_KINDS.length; i++)
+            for (String w : APP_KINDS[i][2])
+                if (hasWord(app, w)) {
+                    out.add(i);
+                    break;
+                }
+        return out;
+    }
+
+    static int kindIndex(String name) {
+        for (int i = 0; i < APP_KINDS.length; i++) if (APP_KINDS[i][0][0].equals(name)) return i;
         return -1;
+    }
+
+    private static final String[][] PKG_HINTS = {
+            {"금융", "bank|card|pay|stock|invest|securit|insur|finance|toss|kbstar|shinhan|hanaw|wooribank|nonghyup|kakaobank|upbit|bithumb"},
+            {"쇼핑", "shop|mall|market|coupang|11st|gmarket|auction|ssg|lotteon"},
+            {"게임", "game|nexon|ncsoft|netmarble|supercell|kakaogames"},
+            {"미디어", "music|video|movie|webtoon|melon|netflix|tving|wavve|youtube|spotify"},
+            {"교통", "map|navi|taxi|bus|metro|subway|korail|travel|hotel|air|tmap"},
+            {"공공", "\\.gov|minwon|hometax|nhis|nps|epost"},
+            {"업무", "office|mail|teams|slack|zoom|groupware|docs|works|dooray|jandi|notion"},
+            {"건강", "health|fit|medical|hospital"},
+            {"사진", "camera|photo|gallery"}};
+
+    /**
+     * 1.22 앱 이름만으로 모를 때 단서: 안드로이드 앱 분류(ApplicationInfo.category, 8.0+: 0 게임 1 음악 2 영상 3 사진 4 소셜 5 뉴스 6 지도 7 생산성 8 접근성)와
+     * 패키지 이름(예: com.….bank). 없으면 빈 목록.
+     */
+    static List<Integer> pkgKinds(String pkg, int category) {
+        List<Integer> out = new ArrayList<>();
+        String[] byCat = {"게임", "미디어", "미디어", "사진", "SNS", "생활", "교통", "업무", "도구"};
+        if (category >= 0 && category < byCat.length) out.add(kindIndex(byCat[category]));
+        String p = lower(pkg);
+        if (!p.isEmpty()) for (String[] h : PKG_HINTS)
+            if (Pattern.compile(h[1]).matcher(p).find()) {
+                int k = kindIndex(h[0]);
+                if (k >= 0 && !out.contains(k)) out.add(k);
+            }
+        out.remove(Integer.valueOf(-1));
+        return out;
+    }
+
+    /** 폴더 이름에 맞는 분류 모두. */
+    static List<Integer> folderKinds(String folder) {
+        List<Integer> out = new ArrayList<>();
+        String f = norm(folder);
+        if (f.isEmpty()) return out;
+        for (int i = 0; i < APP_KINDS.length; i++)
+            for (String w : APP_KINDS[i][1]) {
+                String x = norm(w);
+                if (f.equals(x) || (x.length() >= 2 && f.contains(x))) {
+                    out.add(i);
+                    break;
+                }
+            }
+        return out;
     }
 
     /** 폴더 이름으로 짐작한 분류 번호 (없으면 -1). */
@@ -1782,23 +1854,47 @@ final class CoachPolicy {
      * 점수: 전에 정함 > 폴더 이름이 앱 이름 안에 있음('Google 드라이브'→'Google') > 같은 분류(폴더 이름 또는 폴더 안 앱들의 분류) > 없음(null).
      */
     static String pickFolder(String app, List<String> folders, List<List<String>> contents, java.util.Map<String, String> learned) {
+        return pickFolder(app, folders, contents, learned, null);
+    }
+
+    /** extra = 이름 밖의 단서(pkgKinds). 순서: 기억 > 이름 > 분류가 같은 이름의 폴더 > 같은 분류 앱이 가장 많이 든 폴더. */
+    static String pickFolder(String app, List<String> folders, List<List<String>> contents, java.util.Map<String, String> learned, List<Integer> extra) {
         if (app == null || folders == null || folders.isEmpty()) return null;
         if (learned != null) {
             String l = learned.get(norm(app));
             if (l != null) for (String f : folders) if (norm(f).equals(norm(l))) return f;
         }
         for (String f : folders) if (norm(f).length() >= 2 && norm(app).contains(norm(f))) return f;
-        int ak = appKind(app);
-        if (ak < 0) return null;
-        for (String f : folders) if (folderKind(f) == ak) return f;
-        if (contents != null) for (int i = 0; i < folders.size() && i < contents.size(); i++) {
-            List<String> in = contents.get(i);
-            if (in == null || in.isEmpty()) continue;
-            int same = 0;
-            for (String x : in) if (appKind(x) == ak) same++;
-            if (same * 2 >= in.size() && same > 0) return folders.get(i); // 폴더 안 앱 절반 이상이 같은 분류
-        }
+        List<Integer> ks = appKinds(app);
+        if (extra != null) for (Integer k : extra) if (k != null && k >= 0 && !ks.contains(k)) ks.add(k);
+        if (ks.isEmpty()) return null;
+        for (int k : ks) for (String f : folders) if (folderKinds(f).contains(k)) return f;
+        if (contents != null)
+            for (int k : ks) {
+                int bestI = -1, bestN = 0;
+                for (int i = 0; i < folders.size() && i < contents.size(); i++) {
+                    List<String> in = contents.get(i);
+                    if (in == null) continue;
+                    int same = 0;
+                    for (String x : in) if (appKinds(x).contains(k)) same++;
+                    if (same > bestN) {
+                        bestN = same;
+                        bestI = i;
+                    }
+                }
+                if (bestI >= 0) return folders.get(bestI); // 같은 분류 앱이 가장 많이 든 폴더
+            }
         return null;
+    }
+
+    /** 이미 어느 폴더 안에 있는지 (폴더 번호, 없으면 -1). */
+    static int folderHolding(String app, List<List<String>> contents) {
+        if (contents == null) return -1;
+        for (int i = 0; i < contents.size(); i++) {
+            List<String> in = contents.get(i);
+            if (in != null) for (String x : in) if (appScore(x, app) >= 2) return i;
+        }
+        return -1;
     }
 
     /** 이름 없는 폴더가 많아 이름을 보여 줄 때: 이름이 비면 '이름 없는 폴더(안: 앱1·앱2)'. */
