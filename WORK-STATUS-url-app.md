@@ -253,7 +253,7 @@
   홈 화면 앱 폴더 정리 폰 안에서(folderCommand·homePages·pickFolder·moveIntoFolder(+ 앱 추가 → 고르기 → 완료, 없으면 끌어다 놓기)·물어보고 기억),
   같은 동작 되풀이 감지(두 번째 손가락 톡, 세 번째 다른 방법 부탁, 네 번째 멈춤). CoachTests 308. coach-v21.apk 전달.
   selftest 137/137, app-releases 게시 20a4ece(복호화 cmp SAME), 연락 창구 ac28(long_click·되풀이 부탁). 실기기 미검증: 삼성 홈 폴더 설명에 '폴더'가 있는지, + 앱 추가 단추 이름 — 다음 기록의 [폴더] 줄로 확인.
-- [ ] **1.22** (찰스님 캡처 '🗂 폴더 살펴보는 중… 3/14' + "못찾네 화면을 스캔을 못해서 앱을 단번에 못찾는건가"):
+- [x] **1.22** (찰스님 캡처 '🗂 폴더 살펴보는 중… 3/14' + "못찾네 화면을 스캔을 못해서 앱을 단번에 못찾는건가"):
   닫힌 폴더 안은 접근성으로 안 보여 처음엔 하나씩 열어야 함 → 폴더 안 앱 이름 7일 기억(folder_cache), 여러 쪽 폴더 '앞으로 넘기기'(folderMore/scrollerAt),
   이미 폴더 안이면 알림(folderHolding), 앱 분류·패키지 단서(pkgKinds), 분류 패션·공공·집 추가·여러 분류(appKinds/folderKinds). CoachTests 316. coach-v22.apk 전달.
-  selftest 진행 중($SP/selftestcoach22.log) → 통과하면 publish. 실기기 미검증: 삼성 폴더 안 넘김 칸이 접근성 scrollable 인지, BluegateV 의 앱 분류 값.
+  selftest 137/137, app-releases 게시 48accaa(복호화 cmp SAME). 실기기 미검증: 삼성 폴더 안 넘김 칸이 접근성 scrollable 인지, BluegateV 의 앱 분류 값.
