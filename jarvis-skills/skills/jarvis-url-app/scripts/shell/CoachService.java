@@ -169,6 +169,19 @@ public class CoachService extends AccessibilityService {
 
     // ---------- 생명 주기 ----------
 
+    /** 코치 화면이 서버에 닿았다 (로그인 쿠키로 /status 200): 로그인 기다림을 풀고 링을 원래대로. */
+    static void serverOk() {
+        CoachService s = instance;
+        if (s == null) return;
+        s.main.post(() -> {
+            if (s.authFailAt == 0) return;
+            s.authFailAt = 0;
+            s.loginWarned = false;
+            s.hideBalloon();
+            s.refreshRing();
+        });
+    }
+
     /** 1.3 상태 점검: 얼굴을 띄우지 못한 이유 (코치 화면에 보인다). */
     static volatile String faceError;
 
@@ -479,7 +492,7 @@ public class CoachService extends AccessibilityService {
     private void onAnalyzed(CoachApi.Res res, boolean manual) {
         analyzing = false;
         if (face == null) return;
-        if (res.code == 401 || res.code == 403) {
+        if (res.code == 401) { // 403 은 로그인 문제가 아니다 (출처 검사 등) — 아래 '연결 안 됨'으로
             authFailAt = System.currentTimeMillis();
             setRing("error");
             if (manual || !loginWarned) {
@@ -546,7 +559,7 @@ public class CoachService extends AccessibilityService {
         CoachPolicy.Command cmd = null;
         try {
             CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/command", new JSONObject().put("text", text), 25_000);
-            if (r.code == 401 || r.code == 403) {
+            if (r.code == 401) {
                 ui(() -> showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 자비스에 로그인해 주세요.", false));
                 return;
             }
@@ -613,7 +626,7 @@ public class CoachService extends AccessibilityService {
             }
             CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/plan", body, 45_000);
             if (planStop) return "■ 멈췄어요.";
-            if (r.code == 401 || r.code == 403) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
+            if (r.code == 401) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
             if (!r.ok()) return "코치 서버에 닿지 못했어요 (" + r.why + ").";
             JSONObject o = r.body;
             if (o.optBoolean("private", false) || o.optBoolean("blocked", false)) return "🔒 보호하는 화면이라 멈췄어요.";

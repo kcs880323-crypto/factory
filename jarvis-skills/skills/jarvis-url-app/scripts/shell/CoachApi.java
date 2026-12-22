@@ -93,6 +93,9 @@ final class CoachApi {
                     // 웹 화면 구성 요소를 쓸 수 없는 때 (업데이트 중 등)
                 }
                 if (body != null) {
+                    // 1.4 (찰스님 화면: 서버 연결됨인데 얼굴은 '로그인 필요'): 자비스 서버는 쓰기 요청(POST)에 같은 출처의
+                    // Origin 머리글이 없으면 403 으로 막는다(CSRF 방어 — 앱의 통화·알람도 이렇게 보낸다). 1.3 까지는 빠져 있었다.
+                    c.setRequestProperty("Origin", origin);
                     byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
                     c.setDoOutput(true);
                     c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -113,7 +116,8 @@ final class CoachApi {
                         }
                     }
                 }
-                if (r.code == 401 || r.code == 403) r.why = "로그인 필요";
+                if (r.code == 401) r.why = "로그인 필요";
+                else if (r.code == 403) r.why = "서버가 막음 (403)";
                 else if (r.code == 404) r.why = "서버에 코치 기능이 없어요 (404)";
                 else if (r.code != 200) r.why = "HTTP " + r.code;
                 else if (r.body == null) r.why = "답 모양이 달라요";

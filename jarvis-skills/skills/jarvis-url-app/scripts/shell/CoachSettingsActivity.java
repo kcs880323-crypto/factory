@@ -226,7 +226,8 @@ public class CoachSettingsActivity extends Activity {
             CoachApi.Res r = CoachApi.get(getApplicationContext(), "/api/mobile_coach/status");
             String s;
             int color;
-            final boolean login = r.code == 401 || r.code == 403;
+            final boolean login = r.code == 401;
+            if (r.ok()) CoachService.serverOk(); // 로그인하고 돌아오면 얼굴의 빨간 '로그인 필요'를 바로 푼다
             if (login) {
                 s = "로그인 필요 — 아래 [🔑 먼저 자비스에 로그인하기]";
                 color = RED;
