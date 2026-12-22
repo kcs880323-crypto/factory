@@ -233,4 +233,4 @@
   PC 부탁: long_click 허용(validate_actions·프롬프트), learned 참고 — 연락 창구 20261222-143748-app-ea7a.
 - [ ] **1.15** (찰스님 캡처: 내 파일 '항목 선택' 화면에 '구버전 APK 정리 팁 — 최신(1.9)만 남기고…'만 뜨고 멈춤 + "삭제까지 하라고 했는데 진행까지" + 학습시키기 버튼):
   fileCleanup(목록 훑기→옛 버전 APK(버전 숫자 비교 1.14>1.9)·(1) 복사본 고르기→개수 확인→확인 카드→삭제→휴지통으로 이동), 계획이 말만 주면 need_actions 로 한 번 더,
-  팁 [▶ 이대로 해 줘], 결과 뒤 60초 자동 팁 쉼, 📘 학습시키기(할 일 적고 보여 주기). CoachTests 258. coach-v15.apk 전달. selftest 진행 중($SP/selftestcoach15.log) → 통과하면 publish.
+  팁 [▶ 이대로 해 줘], 결과 뒤 60초 자동 팁 쉼, 📘 학습시키기(할 일 적고 보여 주기). CoachTests 258. 연락 창구 6af9(analyze 버전 숫자 비교·need_actions). coach-v15.apk 전달. selftest 진행 중($SP/selftestcoach15.log) → 통과하면 publish.
