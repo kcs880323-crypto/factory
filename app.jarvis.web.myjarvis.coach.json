@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 4,
- "version_name": "1.4",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v4.bin",
- "sha256": "7791abf6fd5dfd5f755100cb1bab6a31b78848c750318b64838bf22339c93996",
+ "version_code": 5,
+ "version_name": "1.5",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v5.bin",
+ "sha256": "3a64541348b48c535a53e001b461b57048ad75eda368d3f9830640f2a57b6b9f",
  "size": 513617,
- "notes": "자비스 코치 1.4: 코치가 서버에 막혀 '로그인 필요'로 보이던 것 고침",
- "published_at": "2026-12-22 00:57",
+ "notes": "자비스 코치 1.5: '카톡으로 ○○한테 … 보내 줘'를 카톡 보내기로 알아들음",
+ "published_at": "2026-12-22 01:02",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "611979469eae4dd15c09498aa338eefee75ae5bf31edcb6985f9f6fe2e7b7257"
+ "apk_sha256": "3a0442a0957535cd58286aabcd112ce1c6f66dab8181e1874fc68bdd858baf05"
 }
