@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 20,
- "version_name": "1.20",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v20.bin",
- "sha256": "67807ee004f1d8c4f815aa61e3964ce3cc2dbed156a0c46ea86541f4c4c262ec",
- "size": 570961,
- "notes": "파일 정리: 길게 눌러 고르는 화면 여는 방법 4가지(손가락·접근성·편집 메뉴), 실패 기록 자세히",
- "published_at": "2026-12-22 07:09",
+ "version_code": 21,
+ "version_name": "1.21",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v21.bin",
+ "sha256": "fa7f7829d910ca64fea49d03541e7073a952b5d7043f099b0e343999befb7a01",
+ "size": 587345,
+ "notes": "홈 화면 앱을 폴더에 넣기·폴더별 정리(알아서 고르고, 모르면 물어보고 기억), 같은 버튼 되풀이 막기",
+ "published_at": "2026-12-22 08:25",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "dfb6fe55c5a1f7126c4d4914bad190d04b2331ba1c04a7bb5c8ece8c5479156a"
+ "apk_sha256": "aae737d5e18b15e4d8d83a9e871f329ed83942a71f5d97f4b3a9b3e0d5c102c8"
 }
