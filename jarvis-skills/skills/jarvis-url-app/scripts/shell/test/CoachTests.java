@@ -870,6 +870,41 @@ public class CoachTests {
         check("'폴더 다시 살펴보고 …' → 기억 말고 새로 읽기", fr != null && fr.fresh && !CoachPolicy.folderCommand("BluegateV 업무 폴더에 넣어줘").fresh,
                 fr == null ? "null" : fr.app + "|" + fr.folder + "|" + fr.fresh);
 
+
+        System.out.println("1.23 카톡 화면 읽기 허용 · 중요 카톡 미리보기 (찰스님 \"카톡 화면 읽기는 허용, 카톡 오면 중요한 것 미리보기로\")");
+        CoachPolicy.kakaoRead = false;
+        check("기본: 카톡은 평소 보기에서 막힘", CoachPolicy.blockedForWatch("com.kakao.talk", "카카오톡"), "");
+        CoachPolicy.kakaoRead = true;
+        check("허용하면 카톡은 보기·시키기에서 안 막힘", !CoachPolicy.blockedForWatch("com.kakao.talk", "카카오톡")
+                && !CoachPolicy.blockedForControl("com.kakao.talk", "카카오톡", ""), "");
+        check("허용해도 텔레그램·문자·금융 앱은 그대로 막힘", CoachPolicy.blockedForWatch("org.telegram.messenger", "Telegram")
+                && CoachPolicy.blockedForWatch("com.samsung.android.messaging", "메시지") && CoachPolicy.blockedForWatch("com.kbstar.kbbank", "KB스타뱅킹")
+                && CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", ""), "");
+        CoachPolicy.kakaoRead = false;
+        java.util.List<String> nv = new java.util.ArrayList<>(), nm = new java.util.ArrayList<>();
+        CoachPolicy.KakaoNote kn = CoachPolicy.judgeKakao("홍길동", "", "내일 3시 회의 자료 확인 부탁해요", false, nv, nm);
+        check("1:1 '내일 3시 회의 자료 확인 부탁해요' → 중요 (일정·부탁·업무)", kn != null && kn.important && kn.why.contains("일정") && kn.why.contains("부탁"), kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("홍길동", "", "진짜?", false, nv, nm);
+        check("1:1 '진짜?' → 안 중요 (짧은 질문)", kn != null && !kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("친구", "", "ㅋㅋㅋㅋ", false, nv, nm);
+        check("'ㅋㅋㅋㅋ' → 안 중요", kn != null && !kn.important, kn == null ? "null" : kn.score + "");
+        kn = CoachPolicy.judgeKakao("엄마", "", "아빠 병원 가셨어", false, nv, nm);
+        check("'아빠 병원 가셨어' → 중요 (응급)", kn != null && kn.important && kn.why.contains("응급"), kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("김대리", "총무팀", "오늘 점심 뭐 먹지", true, nv, nm);
+        check("단톡 '오늘 점심 뭐 먹지' → 안 중요", kn != null && !kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("김대리", "총무팀", "@찰스 결재 올렸습니다 확인 부탁드려요", true, nv, nm);
+        check("단톡 '@… 결재 올렸습니다 확인 부탁드려요' → 중요", kn != null && kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+        kn = CoachPolicy.judgeKakao("쇼핑몰", "", "(광고) 오늘만 50% 할인! 내일 마감", false, nv, nm);
+        check("'(광고) … 오늘만 … 마감' → 안 중요", kn != null && !kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+        check("미리보기 꺼진 알림('새로운 메시지가 있습니다')·빈 글 → 판단 안 함(null)",
+                CoachPolicy.judgeKakao("카카오톡", "", "새로운 메시지가 있습니다.", false, nv, nm) == null && CoachPolicy.judgeKakao("a", "", " ", false, nv, nm) == null, "");
+        nv.add("와이프");
+        kn = CoachPolicy.judgeKakao("와이프", "", "ㅇㅋ", false, nv, nm);
+        check("⭐ 늘 알림에 넣은 사람은 'ㅇㅋ'도 중요", kn != null && kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+        nm.add("총무팀");
+        kn = CoachPolicy.judgeKakao("김대리", "총무팀", "긴급! 내일 9시 회의 자료 부탁", true, nv, nm);
+        check("🔕 알림 끈 방은 급한 말이어도 안 띄움", kn != null && !kn.important, kn == null ? "null" : kn.score + " " + kn.why);
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

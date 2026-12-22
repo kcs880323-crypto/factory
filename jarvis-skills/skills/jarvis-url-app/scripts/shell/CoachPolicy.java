@@ -130,15 +130,29 @@ final class CoachPolicy {
         return false;
     }
 
+    /**
+     * 1.23 찰스님이 켠 '카톡 화면 읽기' (코치 설정·잠금 카드의 [💬 카톡 허용], CoachService 가 prefs 에서 맞춘다).
+     * 켜면 카카오톡만 ✨ 지금 봐줘·🎙 시키기에서 읽는다 — 자동 보기는 여전히 하지 않고, 텔레그램·문자·금융 앱은 그대로 막는다.
+     */
+    static volatile boolean kakaoRead;
+
+    static boolean isKakao(String pkg) {
+        String p = lower(pkg);
+        return p.equals(KAKAO) || p.startsWith(KAKAO + ".");
+    }
+
     /** 평소 화면 보기(analyze)에서 읽지도 보내지도 않는 앱. */
     static boolean blockedForWatch(String pkg, String label) {
-        return sensitive(pkg, label) || messenger(pkg, label);
+        if (sensitive(pkg, label)) return true;
+        if (kakaoRead && isKakao(pkg)) return false;
+        return messenger(pkg, label);
     }
 
     /** 시키기(plan)에서 막는 앱: 민감 앱은 늘, 대화 앱은 '카톡 보내기'로 직접 시킨 카톡만 연다. */
     static boolean blockedForControl(String pkg, String label, String kind) {
         if (sensitive(pkg, label)) return true;
         if (!messenger(pkg, label)) return false;
+        if (kakaoRead && isKakao(pkg)) return false; // 1.23 카톡 화면 읽기를 켰으면 이름을 말하지 않아도
         return !((KIND_KAKAO.equals(kind) || KIND_KAKAO_REPLY.equals(kind)) && (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")));
     }
 
@@ -2055,5 +2069,78 @@ final class CoachPolicy {
         if (learned != null) for (String l : learned) if (l != null && l.contains("휴지통")) out.add(l.trim());
         out.addAll(java.util.Arrays.asList("휴지통으로 이동", "삭제", "Move to Trash", "Move to trash", "Delete"));
         return new ArrayList<>(out);
+    }
+
+    // ---------- 1.23 중요 카톡 미리보기 (찰스님 "카톡 오면 미리 보기로 알려 줄 수 있나? 중요 내용이라 판단되는 것들") ----------
+    // 카톡 알림(접근성 알림 이벤트)의 보낸 사람·방·글만 폰 안에서 점수로 판단한다. 서버로는 0바이트, 기록엔 글을 남기지 않는다.
+
+    static final class KakaoNote {
+        String who = "", room = "", text = "";
+        boolean group, important;
+        int score;
+        List<String> why = new ArrayList<>();
+        Object open; // 알림의 열기 (PendingIntent)
+    }
+
+    private static final Pattern K_NO_PREVIEW = Pattern.compile("^(새로운 메시지가 있습니다|새 메시지가? ?(있|도착)|메시지가 도착했습니다).*");
+    private static final Pattern K_AD = Pattern.compile("\\(광고\\)");
+    private static final Pattern K_LOW = Pattern.compile(
+            "^((사진|동영상|이모티콘|파일|음성 ?메시지|스티커)(을|를)? ?(\\d+장 ?)?보냈습니다\\.?|[ㅋㅎㅠㅜ.!~^ ]+|"
+                    + "(ㅇㅇ|ㅇㅋ|ㅇㅋㅇㅋ|넵|네|넹|예|응|웅|굿|ok|오케이|오키|감사합니다|고마워|ㄱㅅ|ㄳ|ㅊㅋ|축하해)[.!~ ]*)$", Pattern.CASE_INSENSITIVE);
+    private static final String[][] K_RULES = {
+            {"응급", "4", "병원|응급|사고|다쳤|다치|수술|입원|부고|돌아가셨|장례|119|구급|경찰"},
+            {"급함", "3", "급해|급함|급한|급하|긴급|빨리|당장|asap|중요|필독|서둘"},
+            {"부탁", "2", "부탁|확인\\s?(해|좀|부탁|바랍|요|하)|검토|회신|답장|답\\s?좀|연락\\s?(줘|주|바랍|부탁)|전화\\s?(줘|주|해|좀|부탁|가능|받)|콜백|가능(해|한|하|할)|될까|되나요|해\\s?줄|해\\s?주(세요|실|라|어)|보내\\s?(줘|주)"},
+            {"일정", "2", "회의|미팅|약속|일정|예약|마감|기한|까지|오늘|내일|모레|이번\\s?주|다음\\s?주|\\d{1,2}\\s?시|\\d{1,2}:\\d{2}|\\d{1,2}월\\s?\\d{1,2}일|몇\\s?시|언제"},
+            {"업무", "2", "결재|승인|보고서?|자료|견적|계약|발주|납품|공문|품의|기안|정산"},
+            {"돈", "2", "입금|송금|계좌|이체|\\d[\\d,]*\\s?(만\\s?)?원|돈"},
+    };
+
+    /** 카톡 알림 하나의 중요도 (vip·mute: 폰에 저장한 사람·방 이름). 글이 없거나(미리보기 꺼짐) 판단할 수 없으면 null. 3점 이상이면 중요. */
+    static KakaoNote judgeKakao(String who, String room, String text, boolean group, List<String> vip, List<String> mute) {
+        KakaoNote k = new KakaoNote();
+        k.who = cut(who == null ? "" : who.trim(), 40);
+        k.room = cut(room == null ? "" : room.trim(), 40);
+        k.text = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        k.group = group;
+        if (k.text.isEmpty() || K_NO_PREVIEW.matcher(k.text).matches()) return null;
+        if (inNames(mute, k.who) || (group && inNames(mute, k.room))) {
+            k.why.add("알림 끔");
+            k.score = -100;
+            return k;
+        }
+        if (inNames(vip, k.who) || (group && inNames(vip, k.room))) {
+            k.score += 5;
+            k.why.add("⭐ 늘 알림");
+        }
+        if (K_AD.matcher(k.text).find() || K_AD.matcher(k.who).find()) {
+            k.score -= 5;
+            k.why.add("광고");
+        }
+        if (K_LOW.matcher(k.text).matches()) {
+            k.score -= 2;
+            k.why.add("짧은 반응");
+        }
+        for (String[] r : K_RULES)
+            if (Pattern.compile(r[2], Pattern.CASE_INSENSITIVE).matcher(k.text).find()) {
+                k.score += Integer.parseInt(r[1]);
+                k.why.add(r[0]);
+            }
+        if (k.text.contains("?")) {
+            k.score += 1;
+            k.why.add("질문");
+        }
+        if (k.text.contains("@")) k.score += 1;
+        if (k.text.length() >= 40) k.score += 1;
+        k.score += group ? -1 : 1;
+        if (!group) k.why.add("1:1");
+        k.important = k.score >= 3;
+        return k;
+    }
+
+    private static boolean inNames(List<String> names, String n) {
+        if (names == null || n == null || n.isEmpty()) return false;
+        for (String x : names) if (x != null && norm(x).equals(norm(n))) return true;
+        return false;
     }
 }

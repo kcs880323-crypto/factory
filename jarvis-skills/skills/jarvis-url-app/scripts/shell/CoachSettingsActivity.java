@@ -202,6 +202,40 @@ public class CoachSettingsActivity extends Activity {
         follow.setOnCheckedChangeListener((v, checked) -> CoachService.setFollow(this, checked));
         panel.addView(follow);
 
+        // 1.23 찰스님 "카카오톡 화면 읽기는 허용해 주고, 카톡 오면 미리 보기로 알려 줄 수 있나? 중요 내용이라 판단되는 것들"
+        CheckBox kread = new CheckBox(this);
+        kread.setText("💬 카톡 화면 읽기 — ✨ 지금 봐줘·🎙 시키기 때만 카톡 화면을 자비스 PC로 보내요 (자동 보기는 안 함, 텔레그램·문자·금융 앱은 계속 안 봄)");
+        kread.setTextSize(13.5f);
+        kread.setTextColor(INK);
+        kread.setChecked(CoachService.kakaoRead(this));
+        kread.setOnCheckedChangeListener((v, checked) -> CoachService.setKakaoRead(this, checked));
+        panel.addView(kread);
+        CheckBox kalert = new CheckBox(this);
+        kalert.setText("🔔 중요 카톡 미리보기 — 카톡 알림을 폰 안에서만 보고 일정·부탁·급한 일·1:1 질문이면 얼굴 말풍선으로 (서버로 0바이트). "
+                + "카톡 설정 → 알림 → '메시지 미리보기'가 켜져 있어야 내용을 알 수 있어요");
+        kalert.setTextSize(13.5f);
+        kalert.setTextColor(INK);
+        kalert.setChecked(CoachService.kakaoAlert(this));
+        kalert.setOnCheckedChangeListener((v, checked) -> {
+            CoachService.setKakaoAlert(this, checked);
+            render();
+        });
+        panel.addView(kalert);
+        if (CoachService.kakaoAlert(this)) {
+            for (String key : new String[]{"kakao_vip", "kakao_mute"}) {
+                java.util.List<String> l = CoachService.kakaoList(this, key);
+                if (l.isEmpty()) continue;
+                text(key.equals("kakao_vip") ? "⭐ 늘 알림" : "🔕 알림 끔", 13, INK, true);
+                for (String n : l) {
+                    final String nn = n, kk = key;
+                    button("'" + n + "'   ✕ 지우기", v -> {
+                        CoachService.kakaoListPut(this, kk, nn, false);
+                        render();
+                    });
+                }
+            }
+        }
+
         text("접근성: " + (acc ? "켜짐 ✅" : "꺼짐 — 아래 [접근성 켜기] → 설치된 앱 → '자비스 코치' → 사용"), 14, acc ? GREEN : RED, true);
         if (!acc) {
             button("접근성 켜기", v -> openAccessibility());
