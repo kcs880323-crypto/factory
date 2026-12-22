@@ -195,3 +195,5 @@
 
 - [x] **1.2** (찰스님 "자비스 코치 앱 여니까 자비스만 열리는데?"): 앱 아이콘 → 코치 화면(CoachSettingsActivity 가 LAUNCHER, singleTask+clearTaskOnLaunch, 사이트 화면엔 LAUNCHER 없음), 코치 화면에 [🔑 자비스 로그인 · 대화 열기], 업데이트 확인도 코치 화면에서.
   selftest 137/137, coach-v2.apk 전달, app-releases 12373c0 (복호화 SAME). 1.1 사용자는 1.2 APK 를 그냥 위에 설치(같은 키).
+- [ ] **1.3** (찰스님 "설치했는데 캐릭터가 안 떠"): 접근성 켜면 코치 자동 켜짐 + 코치 화면 '상태 점검' ①~④ + 얼굴 다시 띄우기 + 멈춘 이유 표시.
+  coach-v3.apk 찰스님께 전달함. selftest 진행 중($SP/selftestcoach3.log) → 통과하면 app-releases 게시(publish app.jarvis.web.myjarvis.coach). 찰스님 상태 점검 캡처 기다림.

@@ -64,11 +64,19 @@ public class CoachSettingsActivity extends Activity {
         setContentView(root);
     }
 
+    private String crash;
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (crash == null) crash = CrashLog.take(this); // 코치가 멈췄으면 그 이유 (이 앱은 이 창으로 열리므로 여기서)
         render();
         checkServer();
+        // 접근성 설정에서 막 돌아오면 서비스 연결이 조금 늦다 — 잠시 뒤 다시 본다
+        if (panel != null) {
+            panel.postDelayed(() -> { if (!isFinishing()) render(); }, 1200);
+            panel.postDelayed(() -> { if (!isFinishing()) render(); }, 3500);
+        }
         if (AppUpdater.enabled(this)) AppUpdater.check(this, false); // 앱 안 업데이트 (6시간에 한 번 — 이 앱은 이 창으로 열리므로 여기서)
     }
 
@@ -111,10 +119,34 @@ public class CoachSettingsActivity extends Activity {
     private void render() {
         panel.removeAllViews();
         boolean on = CoachService.on(this), acc = CoachService.accessibilityOn(this);
+        CoachService svc = CoachService.instance;
+        boolean linked = svc != null, shown = linked && svc.faceShown();
         text("👁 자비스 코치", 19, INK, true);
         text("보고 있는 앱에서 도움이 될 때만 작은 얼굴이 말풍선으로 조용히 알려 드리고, 🎙 시키기로 말하면 대신 눌러 드려요.", 13, GRAY, false);
-        if (on && acc && !needLogin) {
-            text("✅ 준비됐어요 — 다른 앱(쇼핑·지도·유튜브 등)을 열면 오른쪽 아래에 작은 얼굴이 떠요.", 13.5f, GREEN, true);
+        // 1.3 상태 점검 (찰스님 "설치했는데 캐릭터가 안 떠"): 어느 단계에서 막혔는지 한눈에
+        text("상태 점검", 14, INK, true);
+        text((on ? "✅" : "❌") + " ① 코치 켜기" + (on ? "" : " — 아래 '코치 켜기'를 체크"), 13.5f, on ? GREEN : RED, false);
+        text((acc ? "✅" : "❌") + " ② 폰 설정의 접근성" + (acc ? "" : " — 아래 [접근성 켜기]"), 13.5f, acc ? GREEN : RED, false);
+        if (acc) {
+            text((linked ? "✅" : "❌") + " ③ 코치 연결" + (linked ? ""
+                    : " — 접근성은 켜졌는데 코치가 붙지 않았어요. 접근성에서 '자비스 코치'를 껐다가 다시 켜 주세요 (안 되면 폰 다시 시작)"),
+                    13.5f, linked ? GREEN : RED, false);
+        }
+        if (on && linked) {
+            String why = CoachService.faceError;
+            text((shown ? "✅ ④ 얼굴 떠 있음 — 화면 오른쪽, 가운데보다 조금 아래의 동그란 찰스 얼굴" : "❌ ④ 얼굴이 안 떠 있어요"
+                    + (why != null ? " (" + why + ")" : "")), 13.5f, shown ? GREEN : RED, !shown);
+            button(shown ? "얼굴 제자리로" : "얼굴 다시 띄우기", v -> {
+                CoachService s = CoachService.instance;
+                if (s == null) return;
+                CoachService.prefs(this).edit().remove("face_x").remove("face_y").apply();
+                s.main.post(s::reshowFace);
+                panel.postDelayed(this::render, 600);
+            });
+        }
+        if (crash != null) {
+            text("⚠ 지난번에 멈춘 이유 (같은 일이 되풀이되면 이 화면을 캡처해 보내 주세요)", 13, RED, true);
+            text(crash.length() > 600 ? crash.substring(0, 600) + "…" : crash, 11.5f, GRAY, false);
         }
 
         CheckBox sw = new CheckBox(this);

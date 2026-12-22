@@ -76,7 +76,7 @@ public class CoachService extends AccessibilityService {
 
     static volatile CoachService instance;
 
-    private final Handler main = new Handler(Looper.getMainLooper());
+    final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private HandlerThread planThread;
     private Handler plan;
@@ -169,6 +169,20 @@ public class CoachService extends AccessibilityService {
 
     // ---------- 생명 주기 ----------
 
+    /** 1.3 상태 점검: 얼굴을 띄우지 못한 이유 (코치 화면에 보인다). */
+    static volatile String faceError;
+
+    /** 얼굴이 지금 화면에 붙어 있는지. */
+    boolean faceShown() {
+        return face != null && face.getParent() != null;
+    }
+
+    /** 코치 화면의 [얼굴 다시 띄우기]: 떼었다가 다시 붙인다. */
+    void reshowFace() {
+        removeOverlay();
+        applyOn();
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -177,7 +191,14 @@ public class CoachService extends AccessibilityService {
         planThread = new HandlerThread("coach-plan");
         planThread.start();
         plan = new Handler(planThread.getLooper());
-        applyOn();
+        // 1.3: 접근성을 켠 것 자체가 '코치를 쓰겠다'는 뜻 — 코치 켜기를 한 번도 만진 적 없으면 같이 켠다
+        // (1.2 까지는 '코치 켜기'와 접근성을 따로 켜야 해서, 접근성만 켜면 얼굴이 안 떴다)
+        if (!prefs(this).contains("on")) prefs(this).edit().putBoolean("on", true).apply();
+        try {
+            applyOn();
+        } catch (RuntimeException e) { // 서비스가 죽으면 안드로이드가 접근성을 꺼 버리므로, 이유만 남기고 살아 있는다
+            faceError = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
     }
 
     @Override
@@ -1023,7 +1044,9 @@ public class CoachService extends AccessibilityService {
         face.setOnTouchListener(new FaceTouch());
         try {
             wm.addView(face, faceLp);
+            faceError = null;
         } catch (RuntimeException e) {
+            faceError = e.getClass().getSimpleName() + ": " + e.getMessage();
             face = null;
         }
     }
