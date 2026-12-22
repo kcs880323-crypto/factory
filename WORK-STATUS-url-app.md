@@ -213,6 +213,6 @@
 - [x] **1.8** (찰스님: 1.7 카톡 열기·사진 정리 OK + 카톡 채팅방 별명·'와이프 채팅방 요약해서 답장 보내 줘'): 별명(prefs kakao_alias, 설정 UI·말로 저장),
   kakao_send 별명 치환, runKakaoReply(카톡 열기→방 찾기→보이는 대화 chat_log→/plan task summarize_reply→확인 카드 승인 후 전송). CoachTests 162.
   연락 창구 20261222-102714-app-29b3 (서버 task summarize_reply·open_room 지원 부탁). coach-v8.apk 전달. selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(별명·요약·답장)와 29b3 답 기다림.
-- [ ] **1.9** (찰스님: '메세지 열어서 안 읽은 메세지 다 읽음 처리'가 막힘 → "카톡이든 메세지든 가능해야지"): 말에 이름을 부른 대화 앱은 끝까지 시키기
+- [x] **1.9** (찰스님: '메세지 열어서 안 읽은 메세지 다 읽음 처리'가 막힘 → "카톡이든 메세지든 가능해야지"): 말에 이름을 부른 대화 앱은 끝까지 시키기
   (blockedForControl(pkg,label,Command)·userNamed 동의어). CoachTests 170. 연락 창구 20261222-123709-app-3a6c. coach-v9.apk 전달.
-  selftest 진행 중($SP/selftestcoach9.log) → 통과하면 publish.
+  selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(메시지 읽음 처리)와 3a6c·29b3 답 기다림.
