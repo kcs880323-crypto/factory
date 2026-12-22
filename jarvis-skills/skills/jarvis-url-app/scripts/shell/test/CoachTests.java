@@ -707,6 +707,14 @@ public class CoachTests {
         r.mem.shop = true;
         a = walk(r, 412, 850, CoachScreens.CT2_TODAY);
         check("두 번째 달력: '25마감'은 고를 수 없다고 말함", a.contains("12월 25일은 고를 수 없음"), a);
+        r = req(bi, "2026-12-30", "18:30", 3);
+        r.searched = true;
+        String bare = CoachScreens.CT2_COVER.substring(0, CoachScreens.CT2_COVER.indexOf("@0,0,932,672*;;"));
+        a = walk(r, 932, 672, CoachScreens.CT2_COVER, bare, bare);
+        check("목록의 '예약금 0원' 표시가 있어도 안내 창을 닫고 가게를 누름, '비슷한 이런 맛집' 제목은 안 누름", a.startsWith("close:닫기 > tap:" + bi) && !a.contains("비슷한"), a);
+        String login = CoachScreens.CT2_COVER.replaceAll("이제 저장한 매장을[^@]*@", "로그인이 필요해요@");
+        a = walk(req(bi, "2026-12-30", "18:30", 3), 932, 672, login);
+        check("덮은 창이 로그인 창이면 닫지 않음", !a.startsWith("close"), a);
         r = req(bi, "2026-12-29", "19:00", 4);
         r.mem.shop = r.mem.sheet = r.mem.people = r.mem.date = r.mem.time = true;
         r.mem.after = 7;

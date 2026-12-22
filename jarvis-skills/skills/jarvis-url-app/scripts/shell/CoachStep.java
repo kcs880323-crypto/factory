@@ -217,7 +217,7 @@ final class CoachStep {
     static Move popup(List<Cell> c, int W, int H, boolean hard) {
         for (int i = c.size() - 1; i >= 0; i--) if (c.get(i).enabled && NEVER.matcher(c.get(i).s()).matches()) return new Move(CLOSE, i, "안내 창 '" + c.get(i).s() + "'");
         if (formish(c)) return null;
-        for (int i = 0; i < c.size(); i++) if (GATE.matcher(c.get(i).s()).find() && c.get(i).s().length() < 40 && !chip(c, i)) return null;
+        for (int i = layer(c, W, H); i < c.size(); i++) if (GATE.matcher(c.get(i).s()).find() && c.get(i).s().length() < 40 && !chip(c, i) && !(FREE.matcher(c.get(i).s()).matches() && !lastPage(c))) return null;
         boolean thin = sparse(c);
         for (int i = c.size() - 1; i >= 0; i--) {
             Cell x = c.get(i);
@@ -242,6 +242,14 @@ final class CoachStep {
             if (best >= 0 && (hard || c.size() <= 12)) return new Move(CLOSE, best, "오른쪽 위 ✕ 모양 단추");
         }
         return null;
+    }
+
+    private static final Pattern FREE = Pattern.compile("예약금 ?(0 ?원|없음)( ?결제)?");
+
+    /** 1.32 화면 전체를 덮은 막의 자리 (그 뒤에 나오는 칸이 창 안의 것). 막이 없으면 0. 뒤에 깔린 목록의 '예약금 0원' 표시를 결제 창으로 보고 안내 창을 못 닫던 것. */
+    private static int layer(List<Cell> c, int W, int H) {
+        for (int i = c.size() - 1; i > 0; i--) if (c.get(i).click && c.get(i).w() >= W * 0.95 && c.get(i).h() >= H * 0.85 && (c.get(i).s().isEmpty() || SHUT.matcher(c.get(i).s()).matches())) return i;
+        return 0;
     }
 
     /** 같은 화면의 같은 창은 한 번만 닫아 본다. */
@@ -568,6 +576,7 @@ final class CoachStep {
                 Matcher m = INFO.matcher(y.s());
                 if (m.find()) info.add(m.group());
             }
+            if (!same && Pattern.compile("비슷한|어때요|추천|이런 ?맛집|함께 ?본").matcher(x.s()).find()) continue; // 1.32 '○○와 비슷한 이런 맛집은 어때요?' 는 제목
             if (!same && x.s().matches(".*(사진|이미지|프로필|지도|검색).*") && s.length() < want.length() + 12) continue;
             score[i] += Math.min(4, info.size()) + (x.click ? 1 : 0) - (covered(c, i) ? 3 : 0);
             out.add(i);
