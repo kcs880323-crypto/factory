@@ -354,6 +354,66 @@ final class CoachPolicy {
         return c;
     }
 
+    // ---------- 1.5 카톡 보내기: 찰스님이 🎙 시키기로 직접 한 말 ----------
+    // 찰스님 "카톡이 안 돼" (1.4): 서버 /command 가 kind=kakao_send 로 읽지 못하면 코치가 지금 화면의 목표로 바꿔 계획을 받고,
+    // 그 계획의 open_app 카카오톡이 '대화 앱'으로 막혔다. 시키기 창의 글은 찰스님이 직접 말·입력한 명령이므로(사이트·화면 글이 아니다)
+    // 폰에서도 '카톡 + 보내' 를 읽어 kakao_send 로 맞춘다. 마지막 전송은 그대로 [보내기 승인] 카드에서만.
+
+    private static final Pattern KAKAO_WORD = Pattern.compile("카카오톡|카톡|kakao ?talk|kakao", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SEND_WORD = Pattern.compile("보내|전송|전해|카톡 ?해|카톡 ?좀 ?해|send", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TO_WHOM = Pattern.compile("^(.*?)([가-힣A-Za-z0-9]+)\\s*(한테|에게|께)\\s*(.*)$");
+    private static final Pattern TAIL = Pattern.compile(
+            "\\s*(이?라고|고)?\\s*(좀\\s*)?(보내|전송해|전송|전해|해)\\s*(줘요|줘|주세요|줄래요|줄래|봐|라|요)?\\s*[.!?~]*\\s*$");
+
+    /** 직접 한 말이 카톡 보내기면 {받는 사람, 내용} (모르면 빈 글), 아니면 null. */
+    static String[] kakaoSend(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!KAKAO_WORD.matcher(s).find() || !SEND_WORD.matcher(s).find()) return null;
+        String body = s.replaceAll("(카카오톡|카톡)\\s*(좀\\s*)?(해|하)\\s*(줘|주세요)?", " ")
+                .replaceAll("(?i)(카카오톡|카톡|kakao ?talk|kakao)\\s*(으로|로|에서|에)?", " ")
+                .replaceAll("\\s+", " ").trim();
+        String to = "", msg = body;
+        Matcher m = TO_WHOM.matcher(body);
+        if (m.find()) {
+            to = m.group(2);
+            msg = (m.group(1).trim() + " " + m.group(4).trim()).trim();
+        }
+        msg = TAIL.matcher(msg).replaceAll("").trim();
+        return new String[]{cut(to, 60), cut(msg, TYPE_MAX)};
+    }
+
+    /**
+     * 시키기 창에서 직접 한 말(userText)로 명령을 맞춘다: 카톡 보내기인데 서버가 kakao_send 로 읽지 못했으면
+     * kind 를 kakao_send 로, 받는 사람·내용이 비었으면 채우고, 카카오톡 열기를 먼저 넣는다. 막힌 명령(blocked)은 건드리지 않는다.
+     * 바꿨으면 true.
+     */
+    static boolean explicitKakao(Command c, String userText) {
+        if (c == null || c.blocked) return false;
+        String[] k = kakaoSend(userText);
+        if (k == null) return false;
+        boolean changed = !KIND_KAKAO.equals(c.kind);
+        c.kind = KIND_KAKAO;
+        c.explicit = true;
+        if (c.recipient.isEmpty()) c.recipient = k[0];
+        if (c.message.isEmpty()) c.message = k[1];
+        if (c.goal.isEmpty()) c.goal = cut(userText.trim(), GOAL_MAX);
+        boolean opens = false;
+        for (Action a : c.initial) if ("open_app".equals(a.type)) opens = true;
+        if (!opens) {
+            Action o = new Action();
+            o.type = "open_app";
+            o.pkg = KAKAO;
+            o.appName = "카카오톡";
+            List<Action> list = new ArrayList<>();
+            list.add(o);
+            list.addAll(c.initial);
+            c.initial = list;
+            changed = true;
+        }
+        return changed;
+    }
+
     /** 확인 카드 글: 카톡 보내기면 '[받는 사람: ○○ / 내용: …] 보낼까요?', 아니면 서버의 이유(없으면 버튼 글자). */
     static String confirmText(Command c, Action a) {
         if (c != null && KIND_KAKAO.equals(c.kind)) {

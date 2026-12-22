@@ -572,6 +572,8 @@ public class CoachService extends AccessibilityService {
             cmd.goal = text;
             cmd.explicit = true;
         }
+        // 1.5: 찰스님이 직접 한 '카톡으로 ○○한테 … 보내 줘' 는 서버가 못 읽어도 카톡 보내기로 (전송은 [보내기 승인] 에서만)
+        CoachPolicy.explicitKakao(cmd, text);
         runCommand(cmd);
     }
 

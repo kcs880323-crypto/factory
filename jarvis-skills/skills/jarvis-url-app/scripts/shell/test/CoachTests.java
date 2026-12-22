@@ -136,6 +136,52 @@ public class CoachTests {
         check("confirm_summary 가 없으면 받는 사람·내용으로", CoachPolicy.confirmText(c, null).equals("받는 사람: 엄마 / 내용: 안녕 — 보낼까요?"),
                 CoachPolicy.confirmText(c, null));
 
+        System.out.println("카톡 보내기: 직접 한 말 (1.5 — 서버가 kakao_send 로 못 읽어도)");
+        String[] k1 = CoachPolicy.kakaoSend("카톡으로 엄마한테 곧 도착 보내 줘");
+        check("'카톡으로 엄마한테 곧 도착 보내 줘' → 엄마 / 곧 도착", k1 != null && k1[0].equals("엄마") && k1[1].equals("곧 도착"),
+                k1 == null ? null : Arrays.toString(k1));
+        String[] k2 = CoachPolicy.kakaoSend("김철수에게 카카오톡으로 내일 10시에 보자고 보내줘");
+        check("'김철수에게 카카오톡으로 내일 10시에 보자고 보내줘' → 김철수 / 내일 10시에 보자",
+                k2 != null && k2[0].equals("김철수") && k2[1].equals("내일 10시에 보자"), k2 == null ? null : Arrays.toString(k2));
+        String[] k3 = CoachPolicy.kakaoSend("엄마한테 카톡해 줘 저녁 먹었어");
+        check("'엄마한테 카톡해 줘 저녁 먹었어' → 엄마 / 저녁 먹었어", k3 != null && k3[0].equals("엄마") && k3[1].equals("저녁 먹었어"),
+                k3 == null ? null : Arrays.toString(k3));
+        String[] k4 = CoachPolicy.kakaoSend("카톡 보내줘");
+        check("'카톡 보내줘' → 카톡 보내기 (받는 사람·내용 모름)", k4 != null && k4[0].isEmpty() && k4[1].isEmpty(),
+                k4 == null ? null : Arrays.toString(k4));
+        String[] k5 = CoachPolicy.kakaoSend("동생한테 사진 잘 받았다고 카톡 보내 줘요.");
+        check("'동생한테 사진 잘 받았다고 카톡 보내 줘요.' → 동생 / 사진 잘 받았다", k5 != null && k5[0].equals("동생")
+                && k5[1].equals("사진 잘 받았다"), k5 == null ? null : Arrays.toString(k5));
+        check("보내기 말이 없으면 아님 ('카톡 열어 줘', '카톡 읽어 줘')",
+                CoachPolicy.kakaoSend("카톡 열어 줘") == null && CoachPolicy.kakaoSend("카톡 읽어 줘") == null, "");
+        check("카톡이 아니면 아님 ('문자로 엄마한테 보내 줘', '유튜브 열어 줘')",
+                CoachPolicy.kakaoSend("문자로 엄마한테 보내 줘") == null && CoachPolicy.kakaoSend("유튜브 열어 줘") == null
+                        && CoachPolicy.kakaoSend(null) == null, "");
+        CoachPolicy.Command g = new CoachPolicy.Command();
+        g.goal = "카톡으로 엄마한테 곧 도착 보내 줘";
+        check("서버가 못 읽은 목표 → kakao_send + 카카오톡 열기 먼저 + 받는 사람·내용",
+                CoachPolicy.explicitKakao(g, g.goal) && CoachPolicy.KIND_KAKAO.equals(g.kind) && g.initial.size() == 1
+                        && "open_app".equals(g.initial.get(0).type) && CoachPolicy.KAKAO.equals(g.initial.get(0).pkg)
+                        && g.recipient.equals("엄마") && g.message.equals("곧 도착") && g.explicit, g.initial);
+        check("그 뒤 카카오톡은 시키기에서 열림 (보기는 그대로 막힘)",
+                !CoachPolicy.blockedForControl(CoachPolicy.KAKAO, "카카오톡", g.kind)
+                        && CoachPolicy.blockedForWatch(CoachPolicy.KAKAO, "카카오톡"), "");
+        check("확인 카드 = 받는 사람·내용", CoachPolicy.confirmText(g, null).equals("받는 사람: 엄마 / 내용: 곧 도착 — 보낼까요?"),
+                CoachPolicy.confirmText(g, null));
+        CoachPolicy.Command ks = CoachPolicy.command(new JSONObject().put("matched", true).put("command", new JSONObject()
+                .put("kind", "kakao_send").put("recipient", "엄마").put("message", "안녕").put("goal", "x")
+                .put("initial_actions", new JSONArray().put(new JSONObject().put("type", "open_app").put("package", "com.kakao.talk")))));
+        check("서버가 이미 kakao_send 면 그대로 (받는 사람·열기 겹치지 않음)", ks != null && !CoachPolicy.explicitKakao(ks, "카톡으로 아빠한테 보내")
+                && ks.recipient.equals("엄마") && ks.initial.size() == 1, ks == null ? null : ks.initial);
+        CoachPolicy.Command bl = new CoachPolicy.Command();
+        bl.goal = "카톡으로 보내";
+        bl.blocked = true;
+        check("서버가 막은 명령(blocked)은 바꾸지 않음", !CoachPolicy.explicitKakao(bl, bl.goal) && bl.kind.isEmpty(), "");
+        CoachPolicy.Command tg = new CoachPolicy.Command();
+        tg.goal = "텔레그램으로 보내 줘";
+        check("텔레그램·문자는 그대로 막힘", !CoachPolicy.explicitKakao(tg, tg.goal)
+                && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", CoachPolicy.KIND_KAKAO), "");
+
         System.out.println("앱 찾기 (설치된 앱 이름으로, 대소문자·띄어쓰기 무시)");
         List<String[]> apps = Arrays.asList(new String[]{"com.google.android.youtube", "YouTube"},
                 new String[]{"com.google.android.apps.youtube.music", "YouTube Music"},
