@@ -125,7 +125,6 @@ public class MainActivity extends Activity {
     private Voice voice;
     private VoiceChat chat;
     private boolean pageReady;  // 자기 사이트 페이지를 다 읽었다
-    private boolean coachAsked; // --coach: 이 화면에서 코치 설정 창을 한 번 띄웠다
     private boolean micPending; // 마이크 단추로 열렸다: 페이지가 뜨면 음성 대화를 시작한다
     private boolean micAsking;
     private boolean resumed;    // 앱이 앞에 보이는 중 (사이트의 듣기는 이때만)
@@ -973,7 +972,7 @@ public class MainActivity extends Activity {
             }
             if (c == null) return false;
             boolean ok = CoachService.command(getApplicationContext(), c);
-            if (!ok) runOnUiThread(() -> toast(t("자비스 코치가 꺼져 있어요 — 앱 아이콘을 길게 눌러 '코치 설정'에서 켜 주세요",
+            if (!ok) runOnUiThread(() -> toast(t("자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요",
                     "Coach is off — long-press the app icon → Coach settings")));
             return ok;
         }
@@ -1925,14 +1924,6 @@ public class MainActivity extends Activity {
             WidgetProvider.refresh(this);      // 혹시 남아 있는 "새로고침 중…"을 지운다
         }
         if (AppUpdater.enabled(this)) AppUpdater.check(this, false); // 새 버전 확인 (6시간에 한 번, 새 버전이면 묻는다)
-        if (!coachAsked && web != null && CoachApi.enabled(this)) { // --coach: 코치가 아직 준비 안 됐으면 설정 창을 먼저 (앱을 열 때 한 번)
-            coachAsked = true;
-            if (CoachSettingsActivity.needsSetup(this)) {
-                web.postDelayed(() -> {
-                    if (!isFinishing()) startActivity(new Intent(this, CoachSettingsActivity.class));
-                }, 900);
-            }
-        }
         if (CarBt.enabled(this) && web != null) {
             carStartWatching();
             web.postDelayed(this::carCheck, 600);       // 나가 있는 동안 차에 타거나 내렸으면

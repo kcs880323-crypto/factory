@@ -1100,9 +1100,17 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
         </service>
         <activity
             android:name="app.jarvis.urlapp.CoachSettingsActivity"
-            android:exported="false"
+            android:exported="true"
             android:theme="@style/VoiceTheme"
-            android:label="@string/sc_coach" />
+            android:launchMode="singleTask"
+            android:clearTaskOnLaunch="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
         <activity
             android:name="app.jarvis.urlapp.CoachAskActivity"
             android:exported="false"
@@ -1121,6 +1129,10 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
                    else "\n    <queries>" + launcher_q + "\n    </queries>")
     # 호출어 앱의 네이티브 라이브러리(Vosk·JNA)는 설치할 때 풀어 둔다 (APK 안에 압축해 넣으므로)
     native_attr = '\n        android:extractNativeLibs="true"' if hotword else ""
+    # --coach (1.2, 찰스님 "자비스 코치 앱 여니까 자비스만 열리는데?"): 앱 아이콘은 코치 화면(CoachSettingsActivity)을 바로 연다.
+    # 사이트 화면(로그인·대화)은 코치 화면의 [자비스 로그인 · 대화] 로. 아이콘이 둘 생기지 않게 사이트 화면에서는 LAUNCHER 를 뺀다.
+    main_launcher = "" if coach else '\n                <category android:name="android.intent.category.LAUNCHER" />'
+    main_shortcuts = "" if coach else '\n            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />'
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="{app_id}">
@@ -1147,10 +1159,8 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>{view_filter}
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />{prop}
+                <action android:name="android.intent.action.MAIN" />{main_launcher}
+            </intent-filter>{view_filter}{main_shortcuts}{prop}
         </activity>{receiver}{card_parts}
     </application>
 </manifest>
@@ -4447,11 +4457,14 @@ def cmd_selftest(args):
             svc_co = "" if _i < 0 else mfco[mfco.rfind("E: ", 0, _i):_i + (_k.start() if _k else len(mfco))]
             perms_co = re.findall(r'E: uses-permission[^\n]*\n\s+A: [^\n]*name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mfco)
             no_exp_co = r"exported\(0x[0-9a-f]+\)=(false|\(type 0x12\)0x0\b)"
-            check("코치(--coach): 접근성 서비스(시스템만 연결 — BIND_ACCESSIBILITY_SERVICE·action·설정 xml)·설정 창·시키기 창(내보내지 않음)·"
+            check("코치(--coach): 접근성 서비스(시스템만 연결 — BIND_ACCESSIBILITY_SERVICE·action·설정 xml)·앱 아이콘 = 코치 화면"
+                  "(사이트 화면엔 LAUNCHER 없음 — 아이콘 하나)·시키기 창(내보내지 않음)·"
                   "LAUNCHER queries·바로가기 '코치 설정'·설정 coach·Coach 클래스·urlappMobileControl",
                   'permission(0x01010006)="android.permission.BIND_ACCESSIBILITY_SERVICE"' in svc_co
+                  and "android.intent.category.LAUNCHER" in block(mfco, "app.jarvis.urlapp.CoachSettingsActivity")
+                  and "android.intent.category.LAUNCHER" not in block(mfco, SHELL_CLASS)
+                  and "android.intent.category.LAUNCHER" in block(mff, SHELL_CLASS)
                   and "android.accessibilityservice.AccessibilityService" in svc_co and "urlapp_coach_service" in resco
-                  and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachSettingsActivity")) is not None
                   and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachAskActivity")) is not None
                   and re.search(r"E: queries[\s\S]*android.intent.category.LAUNCHER", mfco) is not None
                   and "app.jarvis.urlapp.CoachSettingsActivity" in scco and '"coach"' in scco

@@ -1,6 +1,7 @@
 package app.jarvis.urlapp;
 
-// 모바일 라이브 코치 설정 (--coach): 앱을 열 때 코치가 아직 준비되지 않았으면, 또는 앱 아이콘을 길게 눌러 '코치 설정'.
+// 모바일 라이브 코치 화면 (--coach): 앱 아이콘을 누르면 바로 이 창 (1.2 — 찰스님 "자비스 코치 앱 여니까 자비스만 열리는데?").
+//   · [🔑 자비스 로그인 · 대화] → 사이트 화면 (코치가 서버를 부르려면 이 앱에서 한 번 로그인)
 //   · 코치 켜기 (작은 얼굴 버블, 기본 끔) · 자동으로 봐 주기 (기본 켬)
 //   · 접근성: 켜짐/꺼짐 + [접근성 켜기] (안드로이드 13+ 에서 '제한된 설정' 이 뜨면 [앱 정보] → ⋮ → '제한된 설정 허용')
 //   · 서버: /api/mobile_coach/status (로그인 필요·연결됨·오늘 팁 수)
@@ -68,6 +69,19 @@ public class CoachSettingsActivity extends Activity {
         super.onResume();
         render();
         checkServer();
+        if (AppUpdater.enabled(this)) AppUpdater.check(this, false); // 앱 안 업데이트 (6시간에 한 번 — 이 앱은 이 창으로 열리므로 여기서)
+    }
+
+    private boolean needLogin;
+
+    private void openSite() {
+        // 이 창은 닫지 않는다: 사이트 화면에서 뒤로 가면 이 창으로 돌아와 서버 상태를 다시 보고,
+        // 앱 아이콘을 다시 누르면 (singleTask·clearTaskOnLaunch) 사이트 화면이 아니라 늘 이 창이 열린다.
+        try {
+            startActivity(new Intent(this, MainActivity.class));
+        } catch (RuntimeException ignored) {
+            // 화면 없음
+        }
     }
 
     private int dp(float v) {
@@ -99,6 +113,9 @@ public class CoachSettingsActivity extends Activity {
         boolean on = CoachService.on(this), acc = CoachService.accessibilityOn(this);
         text("👁 자비스 코치", 19, INK, true);
         text("보고 있는 앱에서 도움이 될 때만 작은 얼굴이 말풍선으로 조용히 알려 드리고, 🎙 시키기로 말하면 대신 눌러 드려요.", 13, GRAY, false);
+        if (on && acc && !needLogin) {
+            text("✅ 준비됐어요 — 다른 앱(쇼핑·지도·유튜브 등)을 열면 오른쪽 아래에 작은 얼굴이 떠요.", 13.5f, GREEN, true);
+        }
 
         CheckBox sw = new CheckBox(this);
         sw.setText("코치 켜기 (작은 얼굴 버블)");
@@ -137,6 +154,7 @@ public class CoachSettingsActivity extends Activity {
             });
         }
         text("서버: " + server, 14, serverColor, true);
+        button(needLogin ? "🔑 먼저 자비스에 로그인하기" : "🔑 자비스 로그인 · 대화 열기", v -> openSite());
         long until = CoachService.snoozeUntil(this);
         if (until > System.currentTimeMillis()) {
             text("😴 쉬는 중 (" + new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(until)) + "까지)", 14, GRAY, false);
@@ -176,8 +194,9 @@ public class CoachSettingsActivity extends Activity {
             CoachApi.Res r = CoachApi.get(getApplicationContext(), "/api/mobile_coach/status");
             String s;
             int color;
-            if (r.code == 401 || r.code == 403) {
-                s = "로그인 필요 — 이 창을 닫고 자비스 화면에서 로그인해 주세요";
+            final boolean login = r.code == 401 || r.code == 403;
+            if (login) {
+                s = "로그인 필요 — 아래 [🔑 먼저 자비스에 로그인하기]";
                 color = RED;
             } else if (r.ok()) {
                 JSONObject m = r.body.optJSONObject("mobile_coach");
@@ -196,13 +215,10 @@ public class CoachSettingsActivity extends Activity {
                 if (my != seq || isFinishing()) return;
                 server = s;
                 serverColor = color;
+                needLogin = login;
                 render();
             });
         }, "coach-status").start();
     }
 
-    /** 앱을 열 때 이 창을 먼저 보일지: 코치가 꺼져 있거나 접근성이 꺼져 있으면. */
-    static boolean needsSetup(android.content.Context c) {
-        return !CoachService.on(c) || !CoachService.accessibilityOn(c);
-    }
 }

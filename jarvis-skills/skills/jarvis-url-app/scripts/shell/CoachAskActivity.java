@@ -93,7 +93,7 @@ public class CoachAskActivity extends Activity {
         setContentView(root);
         input.requestFocus();
         if (!CoachService.on(this) || CoachService.instance == null) {
-            Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 앱 아이콘을 길게 눌러 '코치 설정'에서 켜 주세요", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -136,7 +136,7 @@ public class CoachAskActivity extends Activity {
         String t = input.getText().toString().trim();
         if (t.isEmpty()) return;
         if (!CoachService.goal(getApplicationContext(), t)) {
-            Toast.makeText(this, "자비스 코치가 꺼져 있어요 — '코치 설정'에서 켜 주세요", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요", Toast.LENGTH_LONG).show();
             return;
         }
         finish();

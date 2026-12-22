@@ -463,7 +463,7 @@ public class CoachService extends AccessibilityService {
             setRing("error");
             if (manual || !loginWarned) {
                 loginWarned = true;
-                showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 자비스에 로그인해 주세요. 로그인하면 코치가 다시 봐 드려요.", false);
+                showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 [🔑 자비스 로그인]으로 한 번 로그인해 주세요. 그 뒤로 코치가 다시 봐 드려요.", false);
             }
             return;
         }
