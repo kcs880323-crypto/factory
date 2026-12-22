@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 23,
- "version_name": "1.23",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v23.bin",
- "sha256": "06daefa54653f9b6779f9b67b2ee48a0638519cec5553658e7e349cc1b831b02",
- "size": 599633,
- "notes": "카톡 화면 읽기 허용(스위치), 중요 카톡 미리보기(폰 안에서만 판단)",
- "published_at": "2026-12-22 09:35",
+ "version_code": 25,
+ "version_name": "1.25",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v25.bin",
+ "sha256": "29b1668bf95782bfeb04164ea73df578dc16087d761382085e40003ba08efbb7",
+ "size": 632401,
+ "notes": "식당 예약·취소를 폰의 앱에서, 누르기가 안 먹던 것 고침, 막히면 PC에 맡기기",
+ "published_at": "2026-12-22 10:01",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "01514de56cbeb921788d72a289fbebc4a4636a20db2052b41ce5b943332e9927"
+ "apk_sha256": "7e6a085ef3834f50f2a5baf080b52424e7a6e86f874a4727b5f181d0d4db8830"
 }
