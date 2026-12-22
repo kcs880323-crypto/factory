@@ -234,6 +234,6 @@
 - [x] **1.15** (찰스님 캡처: 내 파일 '항목 선택' 화면에 '구버전 APK 정리 팁 — 최신(1.9)만 남기고…'만 뜨고 멈춤 + "삭제까지 하라고 했는데 진행까지" + 학습시키기 버튼):
   fileCleanup(목록 훑기→옛 버전 APK(버전 숫자 비교 1.14>1.9)·(1) 복사본 고르기→개수 확인→확인 카드→삭제→휴지통으로 이동), 계획이 말만 주면 need_actions 로 한 번 더,
   팁 [▶ 이대로 해 줘], 결과 뒤 60초 자동 팁 쉼, 📘 학습시키기(할 일 적고 보여 주기). CoachTests 258. 연락 창구 6af9(analyze 버전 숫자 비교·need_actions). coach-v15.apk 전달. selftest 137/137, app-releases 게시 030dbdc(복호화 cmp SAME). 찰스님 실기와 6af9 답 기다림.
-- [ ] **1.16** (찰스님 캡처: 내 파일에 jarvis-coach-1.1·1.2·1.3 이 보이는데 '지울 옛 버전·복사본이 없어요 (파일 7개 확인)'):
+- [x] **1.16** (찰스님 캡처: 내 파일에 jarvis-coach-1.1·1.2·1.3 이 보이는데 '지울 옛 버전·복사본이 없어요 (파일 7개 확인)'):
   '중복'에도 옛 버전 포함, scrollList(목록 자체를 넘기고 움직였는지 확인, 안 되면 목록 안에서 밀기), normName(보이지 않는 글자), 파일 앱에서 '필요 없는 거 지워 줘',
-  지울 게 없으면 본 파일 이름을 말풍선에만(localNote — 서버 기록엔 개수만). CoachTests 269. coach-v16.apk 전달. selftest 진행 중($SP/selftestcoach16.log) → 통과하면 publish.
+  지울 게 없으면 본 파일 이름을 말풍선에만(localNote — 서버 기록엔 개수만). CoachTests 269. coach-v16.apk 전달. selftest 137/137, app-releases 게시 cfc8e39(복호화 cmp SAME). 찰스님 실기 기다림.
