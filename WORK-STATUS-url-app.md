@@ -231,3 +231,6 @@
   long_click 동작, 기본 요령(삼성 내 파일·구글 Files·모든 앱 길게 누르기), 배우기(말로 '기억해'·막히면 다음 말 설명으로 다시 하고 되면 저장·[👀 보여 줄게요]로 누른 곳 기록 → 비슷한 말이면 따라 하기),
   /plan·/command 에 learned, 코치 화면 📘 배운 것. 새 권한 없음. CoachTests 240. coach-v14.apk 전달, selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 실기(내 파일 삭제·보여 주기)와 ea7a 답 기다림.
   PC 부탁: long_click 허용(validate_actions·프롬프트), learned 참고 — 연락 창구 20261222-143748-app-ea7a.
+- [ ] **1.15** (찰스님 캡처: 내 파일 '항목 선택' 화면에 '구버전 APK 정리 팁 — 최신(1.9)만 남기고…'만 뜨고 멈춤 + "삭제까지 하라고 했는데 진행까지" + 학습시키기 버튼):
+  fileCleanup(목록 훑기→옛 버전 APK(버전 숫자 비교 1.14>1.9)·(1) 복사본 고르기→개수 확인→확인 카드→삭제→휴지통으로 이동), 계획이 말만 주면 need_actions 로 한 번 더,
+  팁 [▶ 이대로 해 줘], 결과 뒤 60초 자동 팁 쉼, 📘 학습시키기(할 일 적고 보여 주기). CoachTests 258. coach-v15.apk 전달. selftest 진행 중($SP/selftestcoach15.log) → 통과하면 publish.

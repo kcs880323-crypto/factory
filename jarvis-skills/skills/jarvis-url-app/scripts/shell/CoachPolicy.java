@@ -342,6 +342,7 @@ final class CoachPolicy {
         String kind = "", pkg = "", appName = "", goal = "", say = "", confirmSummary = "", recipient = "", message = "";
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
+        boolean fileWanted, fileOld, fileCopies, fileTried; // 1.15 파일 정리 (구버전 APK·복사본)
         List<Action> initial = new ArrayList<>();
     }
 
@@ -1351,5 +1352,186 @@ final class CoachPolicy {
             total += s.length();
         }
         return a;
+    }
+
+    // ---------- 1.15 파일 정리 끝까지 (찰스님 캡처: 내 파일 '항목 선택' 화면에 '💡 구버전 APK 정리 팁 … 길게 눌러 선택 후 삭제'만 뜨고 멈춤 +
+    //            "나는 삭제까지 하라고 했는데 방법을 알려 주고 멈추면 어떡해 — 진행까지 해야지") ----------
+    // 파일 목록 화면이면 코치가 폰 안에서 이름·크기만 읽어(서버로 안 보냄) 지울 것(옛 버전 APK·'(1)' 복사본)과 남길 것(최신)을 정하고,
+    // 길게 눌러 고르기 → 하나씩 고르기 → 고른 개수 확인 → [확인 카드: 지울 파일 목록·남길 것] → 삭제 → '휴지통으로 이동'까지 한다.
+    // 버전은 숫자로 비교한다 (1.14 > 1.9 — 그 팁은 1.9 를 최신이라고 잘못 말했다).
+
+    static final class FileRow {
+        final String name, size;
+
+        FileRow(String name, String size) {
+            this.name = name == null ? "" : name;
+            this.size = size == null ? "" : size;
+        }
+    }
+
+    private static final Pattern FILE_NAME = Pattern.compile("^[^/\\\\:*?\"<>|\\n]{1,150}\\.([A-Za-z0-9]{1,6})$");
+    private static final Pattern FILE_SIZE = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s?(B|KB|MB|GB|바이트)(?![A-Za-z])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern APK_VER = Pattern.compile("^(.*?)[-_ ]?v?(\\d+(?:\\.\\d+){1,3})(?:\\s*\\((\\d{1,3})\\))?\\.apk$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern COPY_NAME = Pattern.compile("^(.+?)\\s*\\((\\d{1,3})\\)(\\.[A-Za-z0-9]{1,6})$");
+    private static final Pattern APK_WORD = Pattern.compile("apk|에이피케이|설치 ?파일", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OLD_WORD = Pattern.compile("구 ?버전|옛 ?버전|옛날|이전 ?버전|예전|오래된|지난 ?버전|낮은 ?버전|old", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DUPFILE_WORD = Pattern.compile("중복|복사본|겹치는|같은 ?파일|두 ?개씩", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NEEDLESS_WORD = Pattern.compile("필요 ?없|안 ?쓰는|쓸모 ?없|불필요|정리", Pattern.CASE_INSENSITIVE);
+
+    /** 파일 이름처럼 보이는 글자인지 (확장자에 글자가 하나는 있어야 — '1.9'·'12.40' 은 아님). */
+    static boolean fileName(String s) {
+        if (s == null) return false;
+        Matcher m = FILE_NAME.matcher(s.trim());
+        return m.matches() && m.group(1).matches(".*[A-Za-z].*") && !lower(s).startsWith("http");
+    }
+
+    /** "534 KB" → "534KB" (같은 줄의 크기 글자), 없으면 빈 글. */
+    static String sizeOf(String s) {
+        if (s == null) return "";
+        Matcher m = FILE_SIZE.matcher(s);
+        return m.find() ? m.group(1).replace(',', '.') + m.group(2).toUpperCase(Locale.ROOT) : "";
+    }
+
+    /** 버전 숫자 비교: "1.14" > "1.9". */
+    static int cmpVer(String a, String b) {
+        String[] x = a.split("\\."), y = b.split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            long p = i < x.length ? parseLong(x[i]) : 0, q = i < y.length ? parseLong(y[i]) : 0;
+            if (p != q) return p < q ? -1 : 1;
+        }
+        return 0;
+    }
+
+    private static long parseLong(String s) {
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** 파일 정리 말이면 {옛 버전 APK 지우기, 복사본 지우기}, 아니면 null. 사진 말은 1.7 사진 정리 창, 다른 앱(드라이브 등) 말은 평소 계획으로. */
+    static boolean[] fileCleanup(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!DELETE_WORD.matcher(s).find() || photoCleanup(s) != null || OTHER_APP_WORD.matcher(s).find()) return null;
+        boolean apk = APK_WORD.matcher(s).find();
+        if (!apk && !FILE_WORD.matcher(s).find()) return null;
+        boolean old = OLD_WORD.matcher(s).find(), dup = DUPFILE_WORD.matcher(s).find(), needless = NEEDLESS_WORD.matcher(s).find();
+        boolean apkOld = (apk && (old || dup || needless)) || needless || (old && !apk);
+        boolean copies = dup || needless;
+        return apkOld || copies ? new boolean[]{apkOld, copies} : null;
+    }
+
+    private static final class Ver {
+        final String name, ver;
+        final int copy;
+
+        Ver(String name, String ver, int copy) {
+            this.name = name;
+            this.ver = ver;
+            this.copy = copy;
+        }
+    }
+
+    /** 지울 것·남길 것 [지울 이름들, 남길 이름들]: 같은 이름의 APK 는 가장 높은 버전(복사본 아닌 것)만 남김, '(1)' 복사본은 원본(크기가 다르면 아님)을 남김. */
+    static List<List<String>> cleanupTargets(List<FileRow> rows, boolean apkOld, boolean copies) {
+        java.util.Map<String, FileRow> byName = new java.util.LinkedHashMap<>();
+        if (rows != null) for (FileRow r : rows) if (r != null && fileName(r.name)) byName.putIfAbsent(r.name, r);
+        java.util.LinkedHashSet<String> del = new java.util.LinkedHashSet<>(), keep = new java.util.LinkedHashSet<>();
+        if (apkOld) {
+            java.util.Map<String, List<Ver>> groups = new java.util.LinkedHashMap<>();
+            for (String n : byName.keySet()) {
+                Matcher m = APK_VER.matcher(n);
+                if (!m.matches()) continue;
+                String key = lower(m.group(1)).replaceAll("[-_ ]+$", "");
+                if (key.isEmpty()) continue;
+                groups.computeIfAbsent(key, k -> new ArrayList<>()).add(new Ver(n, m.group(2), m.group(3) == null ? 0 : (int) parseLong(m.group(3))));
+            }
+            for (List<Ver> g : groups.values()) {
+                if (g.size() < 2) continue;
+                Ver best = g.get(0);
+                for (Ver v : g) {
+                    int c = cmpVer(v.ver, best.ver);
+                    if (c > 0 || (c == 0 && v.copy < best.copy)) best = v;
+                }
+                keep.add(best.name);
+                for (Ver v : g) {
+                    if (v == best) continue;
+                    if (cmpVer(v.ver, best.ver) < 0 || copies) del.add(v.name);
+                    else keep.add(v.name);
+                }
+            }
+        }
+        if (copies) {
+            java.util.Map<String, List<String[]>> orphan = new java.util.LinkedHashMap<>();
+            for (FileRow r : byName.values()) {
+                Matcher m = COPY_NAME.matcher(r.name);
+                if (!m.matches()) continue;
+                String orig = m.group(1).trim() + m.group(3);
+                FileRow o = byName.get(orig);
+                if (o != null) {
+                    if (!o.size.isEmpty() && !r.size.isEmpty() && !o.size.equals(r.size)) continue; // 크기가 다르면 다른 파일
+                    if (!del.contains(orig)) keep.add(orig);
+                    del.add(r.name);
+                } else {
+                    orphan.computeIfAbsent(orig, k -> new ArrayList<>()).add(new String[]{r.name, m.group(2), r.size});
+                }
+            }
+            for (List<String[]> g : orphan.values()) { // 원본 없이 (1)·(2) 만: 가장 작은 번호를 남기고 크기가 같은 나머지
+                if (g.size() < 2) continue;
+                String[] best = g.get(0);
+                for (String[] x : g) if (parseLong(x[1]) < parseLong(best[1])) best = x;
+                keep.add(best[0]);
+                for (String[] x : g) if (x != best && !x[2].isEmpty() && x[2].equals(best[2])) del.add(x[0]);
+            }
+        }
+        del.removeAll(keep);
+        List<List<String>> out = new ArrayList<>();
+        out.add(new ArrayList<>(del));
+        out.add(new ArrayList<>(keep));
+        return out;
+    }
+
+    private static final Pattern SELECTED_N = Pattern.compile("(\\d+)\\s*개(?:\\s*항목)?\\s*선택|(\\d+)\\s+selected", Pattern.CASE_INSENSITIVE);
+
+    /** 화면 글자에서 '3개 선택됨' 의 숫자 (없으면 -1). */
+    static int selectedCount(List<String> texts) {
+        if (texts != null) for (String t : texts) {
+            if (t == null) continue;
+            Matcher m = SELECTED_N.matcher(t);
+            if (m.find()) return (int) parseLong(m.group(1) != null ? m.group(1) : m.group(2));
+        }
+        return -1;
+    }
+
+    /** 고르는 화면(선택 모드)인지: '항목 선택'·'N개 선택' 글자. (체크 칸은 화면에서 따로 본다) */
+    static boolean selectTitle(List<String> texts) {
+        if (texts != null) for (String t : texts) if (t != null && (t.contains("항목 선택") || SELECTED_N.matcher(t).find() || "Select items".equalsIgnoreCase(t.trim()))) return true;
+        return false;
+    }
+
+    /** 지우기 확인 카드 글. */
+    static String cleanupConfirm(List<String> del, List<String> keep) {
+        StringBuilder b = new StringBuilder("🗑 휴지통으로 옮길 파일 " + del.size() + "개:\n");
+        for (int i = 0; i < del.size() && i < 10; i++) b.append("· ").append(del.get(i)).append('\n');
+        if (del.size() > 10) b.append("… 외 ").append(del.size() - 10).append("개\n");
+        if (keep != null && !keep.isEmpty()) {
+            b.append("남길 것(최신·원본): ");
+            for (int i = 0; i < keep.size() && i < 4; i++) b.append(i == 0 ? "" : ", ").append(keep.get(i));
+            if (keep.size() > 4) b.append(" 외 ").append(keep.size() - 4).append("개");
+            b.append('\n');
+        }
+        return b.append("휴지통에서 30일 안에 되살릴 수 있어요.").toString();
+    }
+
+    static String lowerCls(CharSequence c) {
+        return c == null ? "" : lower(c.toString());
+    }
+
+    /** 1.15 계획이 동작 없이 말만 돌려줄 때 한 번 더 부탁하는 목표 꼬리. */
+    static String needActions(String goal) {
+        return cut(goal + " (방법 설명만 하지 말고 지금 화면에서 할 동작을 actions 로 주세요 — 길게 누르기는 long_click, 삭제 같은 버튼은 confirm_required)", GOAL_MAX + 120);
     }
 }

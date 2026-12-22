@@ -610,6 +610,71 @@ public class CoachTests {
         check("Tip2 저장·읽기, 빈 내용은 버림", CoachPolicy.Tip2.of(new JSONObject(tp1.json().toString())).text.equals("길게 누르면 삭제")
                 && CoachPolicy.Tip2.of(new JSONObject().put("text", "")) == null, "");
 
+
+        System.out.println("1.15 파일 정리 끝까지 (찰스님 '삭제까지 하라고 했는데 방법만 알려 주고 멈추면 어떡해')");
+        check("파일 이름 알아보기: apk·json·png 는 맞고 시간·버전 숫자·주소는 아님", CoachPolicy.fileName("jarvis-coach-1.7.apk")
+                && CoachPolicy.fileName("download-20261222-123824.json") && CoachPolicy.fileName("1727912182871.png")
+                && !CoachPolicy.fileName("12.40") && !CoachPolicy.fileName("1.9") && !CoachPolicy.fileName("https://a.com/x.apk")
+                && !CoachPolicy.fileName("12월 22일 오후 12:40"), "");
+        check("크기 글자: '534 KB' → 534KB, '1.2 MB'", "534KB".equals(CoachPolicy.sizeOf("jarvis-coach-1.4.apk MTP 호스트 534 KB"))
+                && "1.2MB".equals(CoachPolicy.sizeOf("1.2 MB")) && CoachPolicy.sizeOf("없음").isEmpty(), CoachPolicy.sizeOf("534 KB"));
+        check("버전은 숫자로: 1.14 > 1.9, 1.10 > 1.9, 2.0 > 1.99, 1.0 = 1", CoachPolicy.cmpVer("1.14", "1.9") > 0 && CoachPolicy.cmpVer("1.10", "1.9") > 0
+                && CoachPolicy.cmpVer("2.0", "1.99") > 0 && CoachPolicy.cmpVer("1.0", "1") == 0, "");
+        boolean[] f1 = CoachPolicy.fileCleanup("구버전 APK를 길게 눌러 선택 후 삭제");
+        boolean[] f2 = CoachPolicy.fileCleanup("내파일 열어서 필요없거나 중복되는 파일 삭제해 줘");
+        boolean[] f3 = CoachPolicy.fileCleanup("중복 파일 지워 줘");
+        check("파일 정리 말: 팁의 할 일('구버전 APK … 삭제') → 옛 버전 APK", f1 != null && f1[0] && !f1[1], Arrays.toString(f1));
+        check("파일 정리 말: '필요없거나 중복되는 파일 삭제' → 옛 버전 + 복사본", f2 != null && f2[0] && f2[1], Arrays.toString(f2));
+        check("파일 정리 말: '중복 파일 지워 줘' → 복사본 (+같은 APK 옛 버전은 아님)", f3 != null && f3[1] && !f3[0], Arrays.toString(f3));
+        check("파일 정리 아님: 사진 말(1.7 사진 정리 창)·드라이브·지우기 말 없음",
+                CoachPolicy.fileCleanup("중복 사진 지워 줘") == null && CoachPolicy.fileCleanup("드라이브에서 중복 파일 지워 줘") == null
+                        && CoachPolicy.fileCleanup("내 파일 열어 줘") == null && CoachPolicy.fileCleanup("유튜브 열어 줘") == null, "");
+
+        List<CoachPolicy.FileRow> rows = new java.util.ArrayList<>();
+        for (String fnm : new String[]{"jarvis-coach-1.9.apk", "jarvis-coach-1.7.apk", "jarvis-coach-1.6.apk", "jarvis-coach-1.4.apk",
+                "jarvis-coach-1.14.apk", "jarvis-coach-1.13.apk", "jarvis-coach-1.13 (1).apk", "jarvis-1.51.apk", "jarvis-1.50.apk",
+                "download-20261222-123824.json", "1727912182871.png", "jarvis-call-1.2.apk"}) rows.add(new CoachPolicy.FileRow(fnm, "500KB"));
+        List<List<String>> tk = CoachPolicy.cleanupTargets(rows, true, false);
+        List<String> del1 = tk.get(0), keep1 = tk.get(1);
+        check("옛 버전 APK: 코치는 1.14 를 남기고(1.9 아님!) 1.4·1.6·1.7·1.9·1.13 을 지움", keep1.contains("jarvis-coach-1.14.apk")
+                && !keep1.contains("jarvis-coach-1.9.apk") && del1.containsAll(Arrays.asList("jarvis-coach-1.9.apk", "jarvis-coach-1.7.apk",
+                "jarvis-coach-1.6.apk", "jarvis-coach-1.4.apk", "jarvis-coach-1.13.apk", "jarvis-coach-1.13 (1).apk"))
+                && !del1.contains("jarvis-coach-1.14.apk"), del1 + " / " + keep1);
+        check("옛 버전 APK: 앱 이름별로 따로 (자비스 1.51 남기고 1.50, 하나뿐인 통화 앱·json·png 는 그대로)",
+                keep1.contains("jarvis-1.51.apk") && del1.contains("jarvis-1.50.apk") && !del1.contains("jarvis-call-1.2.apk")
+                        && !del1.contains("download-20261222-123824.json") && !del1.contains("1727912182871.png"), del1);
+        List<CoachPolicy.FileRow> rows2 = new java.util.ArrayList<>();
+        rows2.add(new CoachPolicy.FileRow("jarvis-coach-1.14.apk", "542KB"));
+        rows2.add(new CoachPolicy.FileRow("jarvis-coach-1.14 (1).apk", "542KB"));
+        List<List<String>> tk2 = CoachPolicy.cleanupTargets(rows2, true, false);
+        check("최신의 복사본은 '옛 버전'만이면 남기고, 복사본도 지우라면 지움", tk2.get(0).isEmpty()
+                && CoachPolicy.cleanupTargets(rows2, true, true).get(0).contains("jarvis-coach-1.14 (1).apk"), tk2);
+        List<CoachPolicy.FileRow> rows3 = new java.util.ArrayList<>();
+        rows3.add(new CoachPolicy.FileRow("보고서.pdf", "1.2MB"));
+        rows3.add(new CoachPolicy.FileRow("보고서 (1).pdf", "1.2MB"));
+        rows3.add(new CoachPolicy.FileRow("계약서.docx", "30KB"));
+        rows3.add(new CoachPolicy.FileRow("계약서 (1).docx", "31KB"));
+        rows3.add(new CoachPolicy.FileRow("사진 (1).jpg", "2MB"));
+        rows3.add(new CoachPolicy.FileRow("사진 (2).jpg", "2MB"));
+        List<List<String>> tk3 = CoachPolicy.cleanupTargets(rows3, false, true);
+        check("복사본: 크기가 같은 '보고서 (1).pdf' 는 지우고 원본은 남김, 크기가 다른 '계약서 (1)' 은 그대로",
+                tk3.get(0).contains("보고서 (1).pdf") && tk3.get(1).contains("보고서.pdf") && !tk3.get(0).contains("계약서 (1).docx")
+                        && !tk3.get(0).contains("계약서.docx"), tk3);
+        check("복사본: 원본 없이 (1)·(2) 만 있으면 (1) 남기고 크기가 같은 (2)", tk3.get(0).contains("사진 (2).jpg") && tk3.get(1).contains("사진 (1).jpg"), tk3);
+        check("지울 것과 남길 것은 겹치지 않음", java.util.Collections.disjoint(tk.get(0), tk.get(1)) && java.util.Collections.disjoint(tk3.get(0), tk3.get(1)), "");
+        check("고른 개수 읽기: '3개 선택됨'·'12 selected', 없으면 -1", CoachPolicy.selectedCount(Arrays.asList("내 파일", "3개 선택됨")) == 3
+                && CoachPolicy.selectedCount(Arrays.asList("12 selected")) == 12 && CoachPolicy.selectedCount(Arrays.asList("항목 선택", "전체")) == -1, "");
+        check("고르는 화면 글자: '항목 선택'·'1개 선택됨'", CoachPolicy.selectTitle(Arrays.asList("항목 선택")) && CoachPolicy.selectTitle(Arrays.asList("1개 선택됨"))
+                && !CoachPolicy.selectTitle(Arrays.asList("다운로드", "전체")), "");
+        String cc = CoachPolicy.cleanupConfirm(del1, keep1);
+        check("확인 카드: 지울 개수·파일 이름·남길 것·되살리기", cc.contains("휴지통으로 옮길 파일 " + del1.size() + "개") && cc.contains("jarvis-coach-1.9.apk")
+                && cc.contains("남길 것") && cc.contains("jarvis-coach-1.14.apk") && cc.contains("30일"), cc);
+        List<String> many2 = new java.util.ArrayList<>();
+        for (int i = 0; i < 25; i++) many2.add("a-1." + i + ".apk");
+        check("확인 카드: 10개까지 이름, 나머지는 '외 N개'", CoachPolicy.cleanupConfirm(many2, new java.util.ArrayList<>()).contains("외 15개"), "");
+        check("말만 온 계획에 다시 부탁하는 목표: long_click·confirm_required 안내", CoachPolicy.needActions("파일 지우기").contains("long_click")
+                && CoachPolicy.needActions("파일 지우기").startsWith("파일 지우기"), "");
+
         System.out.println();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);

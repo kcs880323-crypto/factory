@@ -258,6 +258,15 @@ public class CoachSettingsActivity extends Activity {
                 render();
             });
         }
+        button("👀 학습시키기 — 지금부터 할 일 적고 보여 주기", v -> {
+            try {
+                startActivity(new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(CoachAskActivity.EXTRA_TEACH, true));
+                finish();
+            } catch (RuntimeException e) {
+                Toast.makeText(this, "학습시키기 창을 열 수 없어요", Toast.LENGTH_SHORT).show();
+            }
+        });
         button("＋ 기억할 것 적기", v -> addTipDialog());
         text("배운 것은 이 폰에만 저장해요. 시킬 때 그 앱 것만 PC 자비스 계획에 참고로 보내요. 보여 주기는 누른 버튼 이름만 적고 "
                 + "입력한 글자·비밀번호 칸·금융/인증 앱은 적지 않아요. 따라 할 때도 삭제·보내기 같은 버튼은 확인을 받아요.", 12.5f, GRAY, false);

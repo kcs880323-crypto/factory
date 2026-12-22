@@ -73,7 +73,7 @@ public class CoachService extends AccessibilityService {
     static final int EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
     /** 1.14 보여 주기 동안만 (찰스님이 [👀 보여 줄게요]를 누른 뒤 ~ [✅ 다 했어요]) 누른 곳도 받는다. 평소엔 받지 않는다. */
     static final int TEACH_EVENTS = EVENTS | AccessibilityEvent.TYPE_VIEW_CLICKED | AccessibilityEvent.TYPE_VIEW_LONG_CLICKED;
-    static final long TEACH_MAX_MS = 5 * 60_000L, STUCK_FRESH_MS = 3 * 60_000L;
+    static final long TEACH_MAX_MS = 5 * 60_000L, STUCK_FRESH_MS = 3 * 60_000L, RESULT_HOLD_MS = 60_000L;
     static final long SETTLE_MS = 1500, SETTLE_MAX_MS = 5000, AUTO_GAP_MS = 12_000, TIP_SHOW_MS = 15_000;
     static final long SNOOZE_MS = 30 * 60_000L, AUTH_BACKOFF_MS = 10 * 60_000L, CONFIRM_WAIT_S = 90;
 
@@ -115,7 +115,9 @@ public class CoachService extends AccessibilityService {
     private volatile long stuckAt;
     private volatile String lastPkg = "", lastLabel = "";
     private volatile String pendingHint, extraHint;
-    private LinearLayout rowTeach, rowOffer;
+    private LinearLayout rowTeach, rowOffer, rowDo;
+    private volatile long taskEndAt;
+    private CoachPolicy.Tip tipShown;
     private TextView bOffer;
     private boolean ttsReady;
     private String ttsPending;
@@ -481,6 +483,7 @@ public class CoachService extends AccessibilityService {
         public void run() {
             pendingSince = 0;
             if (!on(CoachService.this) || planRunning || analyzing || confirmQ != null || teaching) return;
+            if (System.currentTimeMillis() - taskEndAt < RESULT_HOLD_MS) return; // 1.15 시킨 일의 결과를 자동 팁이 덮지 않게
             if (snoozed() || !auto(CoachService.this)) return;
             if (authFailAt > 0 && System.currentTimeMillis() - authFailAt < AUTH_BACKOFF_MS) return;
             long gap = System.currentTimeMillis() - lastAnalyzeAt;
@@ -780,6 +783,13 @@ public class CoachService extends AccessibilityService {
         CoachPolicy.explicitKakao(cmd, kt);
         if (CoachPolicy.KIND_KAKAO.equals(cmd.kind)) CoachPolicy.applyAlias(cmd, al); // 1.8: '와이프' → 진짜 방 이름
         cmd.heard = kt;
+        boolean[] fc = CoachPolicy.fileCleanup(text); // 1.15 파일 목록 화면에 닿으면 폰 안에서 끝까지
+        if (fc != null) {
+            cmd.fileWanted = true;
+            cmd.fileOld = fc[0];
+            cmd.fileCopies = fc[1];
+            if (cmd.goal.isEmpty()) cmd.goal = text;
+        }
         runCommand(cmd);
     }
 
@@ -1192,6 +1202,7 @@ public class CoachService extends AccessibilityService {
             if (r != null) return r;
         }
         if (cmd.goal.isEmpty()) return "✅ " + (cmd.say.isEmpty() ? "했어요." : cmd.say);
+        boolean nudge = false, nudged = false;
         for (int step = 1; step <= CoachPolicy.MAX_STEPS; step++) {
             if (planStop) return "■ 멈췄어요.";
             waitSettle();
@@ -1207,6 +1218,11 @@ public class CoachService extends AccessibilityService {
             }
             lastPkg = s.pkg;
             lastLabel = s.label;
+            if (cmd.fileWanted && !cmd.fileTried) { // 1.15 파일 목록 화면이면 폰 안에서 끝까지 (옛 버전 APK·복사본)
+                String fr = fileCleanup(cmd);
+                if (fr != null) return fr;
+                if (cmd.fileTried) continue; // 삭제 버튼을 못 찾아 목표를 바꿈 → 화면을 다시 보고 계획
+            }
             JSONObject body = new JSONObject();
             try {
                 JSONArray learned = CoachPolicy.learnedFor(s.pkg, tips(this), recipes(this)); // 1.14 배운 것 (이 앱 것만)
@@ -1216,10 +1232,11 @@ public class CoachService extends AccessibilityService {
                     for (int k = 0; k < learned.length() && l2.length() < 8; k++) l2.put(learned.optString(k));
                     learned = l2;
                 }
-                body.put("goal", cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
+                body.put("goal", nudge ? CoachPolicy.needActions(cmd.goal) : cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
                         .put("nodes", s.nodes).put("step", step).put("explicit_command", true).put("history", historyJson())
                         .put("learned", learned);
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
+                if (nudge) body.put("need_actions", true);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -1242,7 +1259,16 @@ public class CoachService extends AccessibilityService {
                 if (res != null) return res;
             }
             if (o.optBoolean("done", false)) return "✅ " + (say.isEmpty() ? "다 했어요." : say);
-            if (acts.isEmpty()) return say.isEmpty() ? "더 할 일이 없다고 해요." : say;
+            if (acts.isEmpty()) {
+                // 1.15 (찰스님 "방법을 알려 주고 멈추면 어떡해 — 진행까지"): 말만 오면 한 번 더 '동작으로' 부탁
+                if (!nudged) {
+                    nudged = true;
+                    nudge = true;
+                    continue;
+                }
+                return say.isEmpty() ? "더 할 일이 없다고 해요." : say;
+            }
+            nudge = false;
         }
         return "열 번까지 해 봤지만 끝나지 않아 멈췄어요. 남은 건 직접 해 주세요.";
     }
@@ -1903,7 +1929,11 @@ public class CoachService extends AccessibilityService {
         rowMain.addView(pill("✨ 지금 봐줘", ink, soft, v -> lookNow()));
         rowMain.addView(pill("🎙 시키기", ink, soft, v -> openAsk()));
         balloon.addView(rowMain);
+        rowDo = row(); // 1.15 팁이 할 일을 말하면 [▶ 이대로 해 줘] — 방법만 알려 주고 멈추지 않게
+        rowDo.addView(pill("▶ 이대로 해 줘", Color.WHITE, Color.rgb(37, 99, 235), v -> doTip()));
+        balloon.addView(rowDo);
         rowMain2 = row();
+        rowMain2.addView(pill("📘 학습시키기", ink, soft, v -> openTeachAsk()));
         rowMain2.addView(pill("😴 30분", ink, soft, v -> snooze()));
         rowMain2.addView(pill("✕ 닫기", ink, soft, v -> hideBalloon()));
         balloon.addView(rowMain2);
@@ -1967,6 +1997,7 @@ public class CoachService extends AccessibilityService {
         rowRun.setVisibility("run".equals(mode) ? View.VISIBLE : View.GONE);
         rowTeach.setVisibility("teach".equals(mode) ? View.VISIBLE : View.GONE);
         rowOffer.setVisibility("offer".equals(mode) ? View.VISIBLE : View.GONE);
+        rowDo.setVisibility(View.GONE);
         place();
         main.removeCallbacks(autoHide);
         try {
@@ -1996,6 +2027,8 @@ public class CoachService extends AccessibilityService {
         bAction.setText(t.action.isEmpty() ? "" : "👉 " + t.action);
         bAction.setVisibility(t.action.isEmpty() ? View.GONE : View.VISIBLE);
         showBalloon("main");
+        tipShown = t;
+        rowDo.setVisibility(t.action.isEmpty() || planRunning ? View.GONE : View.VISIBLE);
         if (autoShown) main.postDelayed(autoHide, TIP_SHOW_MS);
     }
 
@@ -2456,10 +2489,258 @@ public class CoachService extends AccessibilityService {
         return null;
     }
 
+    // ---------- 1.15 팁 → 해 주기 · 학습시키기 · 파일 정리 끝까지 ----------
+
+    /** 팁의 [▶ 이대로 해 줘]: 팁이 말한 할 일을 지금 화면에서 시킨다 (찰스님이 누른 것 = 직접 시킨 일). */
+    private void doTip() {
+        CoachPolicy.Tip t = tipShown;
+        if (t == null || planRunning) return;
+        String g = CoachPolicy.cut(t.action.isEmpty() ? t.title : t.action, CoachPolicy.GOAL_MAX);
+        if (g.isEmpty()) return;
+        hideBalloon();
+        showRunning("▶ " + g);
+        plan.post(() -> runGoal(g));
+    }
+
+    /** 📘 학습시키기: 지금부터 할 일을 적으면(말해도 됨) 보여 주기를 시작한다. */
+    private void openTeachAsk() {
+        if (planRunning) return;
+        hideBalloon();
+        Intent i = new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(CoachAskActivity.EXTRA_TEACH, true);
+        try {
+            startActivity(i);
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "학습시키기 창을 열 수 없어요", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 학습시키기 창·코치 화면에서: 지금부터 할 일 → 보여 주기 시작. 코치가 꺼져 있으면 false. */
+    static boolean teach(Context c, String goal) {
+        CoachService s = instance;
+        if (s == null || !on(c) || goal == null || goal.trim().isEmpty()) return false;
+        final String g = goal.trim();
+        s.main.postDelayed(() -> {
+            if (s.planRunning) s.showMessage("📘 학습시키기", "지금 하던 일이 끝난 뒤에 다시 눌러 주세요.", false);
+            else s.startTeach(g);
+        }, 700); // 창이 닫히고 원래 앱이 앞에 오기를 기다린다
+        return true;
+    }
+
+    /** 지금 앱 창에 보이는 글자 (최대 1500 노드 — 폰 안에서만). */
+    private List<String> screenTexts() {
+        List<String> out = new ArrayList<>();
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return out;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.getText() != null && n.getText().length() > 0 && !n.isPassword()) out.add(n.getText().toString());
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return out;
+    }
+
+    /** 지금 화면의 파일 줄: 이름(확장자 있는 글자)과 같은 줄의 크기. */
+    private List<CoachPolicy.FileRow> fileRows() {
+        List<CoachPolicy.FileRow> out = new ArrayList<>();
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null || root.getPackageName() == null || getPackageName().contentEquals(root.getPackageName())) return out;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t != null && !n.isEditable() && CoachPolicy.fileName(t.toString().trim())) {
+                AccessibilityNodeInfo row = n;
+                while (row != null && !row.isClickable()) row = row.getParent();
+                out.add(new CoachPolicy.FileRow(t.toString().trim(), row == null ? "" : CoachPolicy.sizeOf(texts(row))));
+            }
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return out;
+    }
+
+    /** 이름이 꼭 같은 파일의 줄(누를 수 있는 조상). */
+    private AccessibilityNodeInfo rowOf(String name) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        try {
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(name)) {
+                if (!n.isVisibleToUser() || !name.contentEquals(str(n.getText()).trim())) continue;
+                AccessibilityNodeInfo row = n;
+                while (row != null && !row.isClickable() && !row.isLongClickable()) row = row.getParent();
+                return row == null ? n : row;
+            }
+        } catch (RuntimeException ignored) {
+            // 화면이 바뀌는 중
+        }
+        return null;
+    }
+
+    /** 줄 안의 체크 칸 상태 (없으면 null). */
+    private static Boolean checkedOf(AccessibilityNodeInfo row) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(row);
+        int k = 0;
+        while (!q.isEmpty() && k++ < 25) {
+            AccessibilityNodeInfo x = q.poll();
+            if (x == null) continue;
+            if (x.isCheckable()) return x.isChecked();
+            for (int i = 0; i < x.getChildCount(); i++) q.add(x.getChild(i));
+        }
+        return null;
+    }
+
+    /** 고르는 화면인지: 체크 칸이 보이거나 '항목 선택'·'N개 선택' 글자. */
+    private boolean selectMode() {
+        if (CoachPolicy.selectTitle(screenTexts())) return true;
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return false;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 800) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.isCheckable() && CoachPolicy.lowerCls(n.getClassName()).contains("checkbox")) return true;
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return false;
+    }
+
+    /** 글자가 꼭 같은 보이는 버튼 (앞의 글자부터). */
+    private AccessibilityNodeInfo findButton(String... words) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        for (String w : words) {
+            try {
+                for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(w)) {
+                    if (!n.isVisibleToUser()) continue;
+                    if (!w.contentEquals(str(n.getText()).trim()) && !w.contentEquals(str(n.getContentDescription()).trim())) continue;
+                    AccessibilityNodeInfo b = n;
+                    while (b != null && !b.isClickable()) b = b.getParent();
+                    if (b != null) return b;
+                }
+            } catch (RuntimeException ignored) {
+                // 못 찾음
+            }
+        }
+        return null;
+    }
+
+    private String namesSig() {
+        StringBuilder b = new StringBuilder();
+        for (CoachPolicy.FileRow r : fileRows()) b.append(r.name).append('|');
+        return b.toString();
+    }
+
+    private void scrollTop() {
+        String last = namesSig();
+        for (int i = 0; i < 10 && !planStop; i++) {
+            scroll("up");
+            if (!sleep(450)) return;
+            String now = namesSig();
+            if (now.equals(last)) return;
+            last = now;
+        }
+    }
+
+    /**
+     * 1.15 파일 정리 끝까지: 파일 목록 화면이 아니면 null(계획이 그 화면으로 데려간다). 목록이면 이름·크기만 폰 안에서 읽어 지울 것을 정하고
+     * 고르기 → 개수 확인 → 확인 카드 → 삭제 → 휴지통으로 이동. 끝 글을 돌려준다 (삭제 버튼을 못 찾으면 목표를 바꾸고 null).
+     */
+    private String fileCleanup(CoachPolicy.Command cmd) {
+        if (fileRows().isEmpty()) return null;
+        cmd.fileTried = true;
+        progress("🔎 파일 목록을 훑는 중… (이름·크기만, 폰 안에서)");
+        boolean wasSelect = selectMode();
+        scrollTop();
+        Map<String, CoachPolicy.FileRow> all = new java.util.LinkedHashMap<>();
+        int still = 0;
+        for (int page = 0; page < 14 && still < 2; page++) {
+            int before = all.size();
+            for (CoachPolicy.FileRow r : fileRows()) all.putIfAbsent(r.name, r);
+            still = all.size() == before ? still + 1 : 0;
+            scroll("down");
+            if (!sleep(450)) return "■ 멈췄어요.";
+        }
+        List<List<String>> tk = CoachPolicy.cleanupTargets(new ArrayList<>(all.values()), cmd.fileOld, cmd.fileCopies);
+        List<String> del = tk.get(0), keep = tk.get(1);
+        if (del.isEmpty()) return "✅ 지울 옛 버전·복사본이 없어요 (파일 " + all.size() + "개 확인"
+                + (keep.isEmpty() ? "" : " · 최신: " + String.join(", ", keep.subList(0, Math.min(3, keep.size())))) + ").";
+        progress("🗂 지울 것 " + del.size() + "개 · 남길 것 " + keep.size() + "개 — 고르는 중…");
+        scrollTop();
+        java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
+        int idle = 0;
+        for (int page = 0; page < 16 && picked.size() < del.size() && idle < 3; page++) {
+            boolean any = false;
+            for (String name : del) {
+                if (planStop) return "■ 멈췄어요.";
+                if (picked.contains(name)) continue;
+                AccessibilityNodeInfo row = rowOf(name);
+                if (row == null) continue;
+                if (Boolean.TRUE.equals(checkedOf(row))) {
+                    picked.add(name);
+                    any = true;
+                    continue;
+                }
+                boolean sel = wasSelect || selectMode();
+                Rect rc = new Rect();
+                row.getBoundsInScreen(rc);
+                if (!press(row, rc.centerX(), rc.centerY(), !sel)) continue; // 고르는 화면이 아니면 길게 눌러 시작
+                if (!sleep(sel ? 350 : 900)) return "■ 멈췄어요.";
+                if (!sel && !selectMode()) return "파일을 길게 눌렀는데 고르는 화면이 뜨지 않아 멈췄어요 — 남은 건 직접 해 주세요.";
+                wasSelect = true;
+                picked.add(name);
+                any = true;
+            }
+            if (picked.size() >= del.size()) break;
+            idle = any ? 0 : idle + 1;
+            scroll("down");
+            if (!sleep(450)) return "■ 멈췄어요.";
+        }
+        if (picked.isEmpty()) return "지울 파일을 화면에서 고르지 못했어요 — 남은 건 직접 해 주세요.";
+        int shown = CoachPolicy.selectedCount(screenTexts());
+        if (shown >= 0 && shown != picked.size())
+            return "고른 개수가 맞지 않아(예상 " + picked.size() + "개, 화면 " + shown + "개) 지우지 않았어요 — 화면을 확인해 주세요.";
+        for (String k : keep) {
+            AccessibilityNodeInfo row = rowOf(k);
+            if (row != null && Boolean.TRUE.equals(checkedOf(row))) return "남길 파일('" + k + "')이 골라져 있어 지우지 않았어요 — 그 파일 체크를 풀어 주세요.";
+        }
+        AccessibilityNodeInfo delBtn = findButton("삭제", "휴지통으로 이동", "Delete", "Move to trash");
+        List<String> pl = new ArrayList<>(picked);
+        if (delBtn == null) { // 더보기(⋮) 안에 있을 수 있다 → 고른 그대로 계획에 넘긴다 (삭제는 확인 카드)
+            cmd.goal = "지금 고른 파일 " + pl.size() + "개만 삭제(휴지통으로 이동)해 줘 — 고른 것을 바꾸지 말 것";
+            return null;
+        }
+        if (!confirm(CoachPolicy.cleanupConfirm(pl, keep), false)) return "취소했어요 — 지우지 않았어요 (고른 표시는 그대로예요).";
+        Rect rc = new Rect();
+        delBtn.getBoundsInScreen(rc);
+        if (!press(delBtn, rc.centerX(), rc.centerY(), false)) return "삭제 버튼을 누르지 못했어요.";
+        if (!sleep(900)) return "■ 멈췄어요.";
+        waitSettle();
+        AccessibilityNodeInfo ok = findButton("휴지통으로 이동", "이동", "삭제", "Move to Trash", "Move to trash", "Delete"); // 승인받은 같은 일의 확인 창
+        if (ok != null) {
+            ok.getBoundsInScreen(rc);
+            press(ok, rc.centerX(), rc.centerY(), false);
+            sleep(1200);
+            waitSettle();
+        }
+        return "✅ 고른 " + pl.size() + "개를 휴지통으로 옮겼어요" + (keep.isEmpty() ? "" : " (남김: " + String.join(", ", keep.subList(0, Math.min(3, keep.size()))) + ")")
+                + ". 내 파일 → 휴지통에서 30일 안에 되살릴 수 있어요.";
+    }
+
     // ---------- 1.12 이어서 대화 ----------
 
     /** 일이 끝났을 때: 기록(최근 3번)하고, 이어서 대화가 켜져 있으면 결과를 읽을 틈을 준 뒤 아래 막대로 다시 듣는다. */
     private void afterTask(String heard, String result) {
+        taskEndAt = System.currentTimeMillis();
         synchronized (history) {
             history.addLast(new String[]{CoachPolicy.cut(heard == null ? "" : heard, 200), CoachPolicy.cut(result == null ? "" : result, 300)});
             while (history.size() > 3) history.removeFirst();

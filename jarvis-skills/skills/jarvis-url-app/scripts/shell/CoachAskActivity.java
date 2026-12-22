@@ -43,6 +43,8 @@ public class CoachAskActivity extends Activity {
     static final String EXTRA_VOICE = "voice";
     /** 1.12 이어서 대화: 일이 끝난 뒤 코치가 다시 연 막대 — 말이 없으면 조용히 닫히고, '그만'·✕ 면 대화를 끝낸다. */
     static final String EXTRA_FOLLOW = "follow";
+    /** 1.15 📘 학습시키기: 지금부터 할 일을 적으면(말해도 됨) 보여 주기를 시작 (시키지 않는다). */
+    static final String EXTRA_TEACH = "teach";
 
     private static final int REQ_VOICE = 61, REQ_MIC = 62;
     private static final int INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139);
@@ -51,7 +53,7 @@ public class CoachAskActivity extends Activity {
     private FrameLayout root;
     private EditText input;
     private SpeechRecognizer sr;
-    private boolean listening, submitted, micAsked, follow;
+    private boolean listening, submitted, micAsked, follow, teach;
     private TextView barText, barMic;
     private GradientDrawable glow;
 
@@ -65,6 +67,7 @@ public class CoachAskActivity extends Activity {
             Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요", Toast.LENGTH_LONG).show();
         }
         follow = getIntent().getBooleanExtra(EXTRA_FOLLOW, false);
+        teach = getIntent().getBooleanExtra(EXTRA_TEACH, false);
         if (getIntent().getBooleanExtra(EXTRA_VOICE, false)) showBar();
         else showText();
     }
@@ -75,7 +78,9 @@ public class CoachAskActivity extends Activity {
         setIntent(intent);
         submitted = false;
         follow = intent.getBooleanExtra(EXTRA_FOLLOW, false);
+        teach = intent.getBooleanExtra(EXTRA_TEACH, false);
         if (intent.getBooleanExtra(EXTRA_VOICE, false)) showBar();
+        else if (teach) showText();
     }
 
     private int dp(float v) {
@@ -108,7 +113,7 @@ public class CoachAskActivity extends Activity {
         pill.addView(barMic, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         barText = new TextView(this);
-        barText.setText(follow ? "이어서 말씀하세요… ('그만'이면 끝)" : "듣는 중…");
+        barText.setText(teach ? "📘 지금부터 할 일을 말해 주세요…" : follow ? "이어서 말씀하세요… ('그만'이면 끝)" : "듣는 중…");
         barText.setTextSize(16);
         barText.setTextColor(GRAY);
         barText.setMaxLines(2);
@@ -369,13 +374,16 @@ public class CoachAskActivity extends Activity {
         panel.setBackground(bg);
 
         TextView title = new TextView(this);
-        title.setText("🎙 자비스 코치에게 시키기");
+        title.setText(teach ? "📘 학습시키기" : "🎙 자비스 코치에게 시키기");
         title.setTextSize(17);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(INK);
         panel.addView(title);
         TextView hint = new TextView(this);
-        hint.setText("예: 이 상품 낮은가격순으로 정렬해 줘 · 유튜브 열어서 아이유 검색해 줘 · 카톡으로 엄마한테 곧 도착 보내 줘"
+        if (teach) hint.setText("지금부터 무엇을 할지 적고 [배우기 시작]을 누른 뒤 직접 해 보여 주세요. 누른 버튼 이름만 적어 두었다가, "
+                + "다음에 같은(비슷한) 말을 하시면 제가 그대로 해요. 다 하시면 얼굴을 눌러 [✅ 다 했어요].\n"
+                + "입력하는 글자·비밀번호 칸·금융 앱은 적지 않아요. 따라 할 때도 삭제·보내기는 확인을 받아요.");
+        else hint.setText("예: 이 상품 낮은가격순으로 정렬해 줘 · 유튜브 열어서 아이유 검색해 줘 · 카톡으로 엄마한테 곧 도착 보내 줘"
                 + " · 사진첩에서 캡처한 사진이랑 중복 사진 지워 줘 · 와이프 채팅방 요약해서 답장 보내 줘 · 메세지 열어서 안 읽은 거 다 읽음 처리해 줘\n"
                 + "결제·전송·삭제 같은 버튼은 확인 카드에서 직접 승인해야 눌러요.");
         hint.setTextSize(12.5f);
@@ -384,7 +392,7 @@ public class CoachAskActivity extends Activity {
         panel.addView(hint);
 
         input = new EditText(this);
-        input.setHint("무엇을 해 드릴까요?");
+        input.setHint(teach ? "예: 내 파일에서 구버전 APK 지우기" : "무엇을 해 드릴까요?");
         input.setMinLines(2);
         input.setMaxLines(4);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
@@ -403,7 +411,7 @@ public class CoachAskActivity extends Activity {
         row.setPadding(0, dp(8), 0, 0);
         row.addView(button("🎤 말로", v -> showBar()));
         row.addView(button("취소", v -> close()));
-        Button go = button("시키기", v -> submit(input.getText().toString()));
+        Button go = button(teach ? "배우기 시작" : "시키기", v -> submit(input.getText().toString()));
         go.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(go);
         panel.addView(row);
@@ -437,7 +445,8 @@ public class CoachAskActivity extends Activity {
     private void submit(String text) {
         String t = text == null ? "" : text.trim();
         if (t.isEmpty() || submitted) return;
-        if (!CoachService.goal(getApplicationContext(), t, true)) { // 1.12: 직접 시킨 말 → 끝나면 이어서 대화
+        if (teach ? !CoachService.teach(getApplicationContext(), t) // 1.15 학습시키기: 이 말을 이름으로 보여 주기 시작
+                : !CoachService.goal(getApplicationContext(), t, true)) { // 1.12: 직접 시킨 말 → 끝나면 이어서 대화
             Toast.makeText(this, "자비스 코치가 꺼져 있어요 — 자비스 코치 앱을 열어 '코치 켜기'를 켜 주세요", Toast.LENGTH_LONG).show();
             return;
         }
