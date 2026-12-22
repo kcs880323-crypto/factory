@@ -2155,6 +2155,11 @@ final class CoachPolicy {
         return null;
     }
 
+    /** 1.28 PC 의 되풀이 막기가 보낸 물음 ('같은 버튼을 눌러도 화면이 바뀌지 않아요 … 직접 눌러 주실래요?') — 폰이 아직 해 볼 것이 있으면 끝내지 않는다. */
+    static boolean stuckAsk(String text) {
+        return text != null && java.util.regex.Pattern.compile("같은 ?(버튼|단추|동작|화면).{0,24}(바뀌지|그대로|되풀이|반복)|화면이 ?(바뀌지 ?않|그대로)").matcher(text).find();
+    }
+
     static String recoverGoal(String goal, String why) {
         return cut(goal, GOAL_MAX) + " — (코치: " + cut(why, 150) + ")";
     }

@@ -23,6 +23,181 @@ public class CoachTests {
         System.out.println("  [" + (cond ? "통과" : "실패") + "] " + label + (cond ? "" : " — " + detail));
     }
 
+    private static final int W = 1248, H = 1972;
+
+    /** 화면 조각: "글@l,t,r,b" + 표시(*=누를 수 있음, ~=입력칸, +=골라짐, !=못 누름). 앞에 "d:"면 설명 글. */
+    static java.util.List<CoachStep.Cell> cs(String... a) {
+        java.util.List<CoachStep.Cell> out = new java.util.ArrayList<>();
+        for (String x : a) {
+            CoachStep.Cell c = new CoachStep.Cell();
+            int at = x.lastIndexOf('@');
+            String t = x.substring(0, at), p = x.substring(at + 1);
+            if (t.startsWith("d:")) c.desc = t.substring(2);
+            else c.text = t;
+            c.click = p.contains("*");
+            c.edit = p.contains("~");
+            c.on = p.contains("+");
+            c.enabled = !p.contains("!");
+            String[] n = p.replaceAll("[*~+!]", "").split(",");
+            c.l = Integer.parseInt(n[0]);
+            c.t = Integer.parseInt(n[1]);
+            c.r = Integer.parseInt(n[2]);
+            c.b = Integer.parseInt(n[3]);
+            out.add(c);
+        }
+        return out;
+    }
+
+    static CoachBook.Req req(String place, String date, String time, int people) {
+        CoachBook.Req r = new CoachBook.Req();
+        r.place = r.now = place;
+        r.date = date;
+        r.time = time;
+        r.people = people;
+        r.searched = true;
+        return r;
+    }
+
+    static String mv(CoachBook.Req r, java.util.List<CoachStep.Cell> c) {
+        CoachStep.Move m = CoachStep.next(r, c, W, H, r.mem, java.time.LocalDate.of(2026, 12, 22));
+        return m == null ? "모름" : m.kind + ":" + (m.cell < 0 ? "" : c.get(m.cell).s()) + (m.kind.equals("end") ? "|" + m.why : "");
+    }
+
+    /** 달력 한 달. first = 1일의 요일(일=0), tail = 다음 달 며칠이 이어지는지, lead = 앞 달 끝 날짜를 보여 주는지. */
+    static void month(java.util.List<String> o, int top, int first, int len, int tail, boolean lead, int today) {
+        int k = 0;
+        for (int i = 0; i < first; i++, k++) if (lead) o.add((30 - first + 1 + i) + "@" + (60 + k % 7 * 160) + "," + (top + k / 7 * 100) + "," + (180 + k % 7 * 160) + "," + (top + 80 + k / 7 * 100) + "*");
+        for (int d = 1; d <= len + tail; d++, k++)
+            o.add((d > len ? d - len : d) + "@" + (60 + k % 7 * 160) + "," + (top + k / 7 * 100) + "," + (180 + k % 7 * 160) + "," + (top + 80 + k / 7 * 100) + "*" + (d < today ? "!" : ""));
+    }
+
+    static java.util.List<CoachStep.Cell> cs(java.util.List<String> l) {
+        return cs(l.toArray(new String[0]));
+    }
+
+    /** 1.28 찰스님 캡처(7:55 캐치테이블 안내 창, 7:57 '같은 버튼을 눌러도 화면이 바뀌지 않아요') — 예약의 뻔한 단계를 폰이 직접. */
+    private static void v128() {
+        System.out.println("1.28 예약을 폰이 직접");
+        String[] list = {"송도갈비 문정역점@150,150,900,220~", "날짜 · 인원@940,150,1160,220*", "예약 1@980,290,1110,360*", "d:내주변@1040,790,1200,890*", "추천순@60,1000,260,1090*",
+                "송도갈비 문정역점@52,1160,700,1220*", "5.0 (1)@52,1240,300,1290", "d:매장 사진@52,1312,546,1700*", "d:매장 사진 2@550,1312,864,1700*", "영업중 • 11:30-22:00@52,1720,430,1780", "점심 2 - 5만원 • 저녁 3 - 8만원@52,1780,560,1840"};
+        java.util.List<String> over = new java.util.ArrayList<>(java.util.Arrays.asList(list));
+        over.add("@569,1590,679,1700*"); // 캡처 그대로: 가운데 아래 글자 없는 ✕
+        CoachBook.Req r = req("송도갈비 문정역점", "2026-12-23", "13:00", 4);
+        check("캡처: 뒤가 같이 읽히는 안내 창의 ✕", mv(r, cs(over)).equals("close:"), mv(req("송도갈비 문정역점", "2026-12-23", "13:00", 4), cs(over)));
+        check("같은 창은 한 번만 닫아 보고 가게로", mv(r, cs(over)).equals("tap:송도갈비 문정역점"), "");
+        check("캡처: 안내 창만 읽힐 때", mv(req("송도갈비", "2026-12-23", "13:00", 4), cs("d:저장 매장 안내@191,409,1057,1527", "@569,1590,679,1700*")).equals("close:"), "");
+        check("다시 보지 않기", mv(req("송도갈비", "2026-12-23", "13:00", 4), cs("연말 이벤트@200,500,900,560", "오늘 하루 보지 않기@200,1500,600,1580*", "닫기@700,1500,1000,1580*")).equals("close:오늘 하루 보지 않기"), "");
+        java.util.List<CoachStep.Cell> card = cs("매장 카드@50,1300,1200,1700*", "@569,1590,679,1700*", "매장 이름@60,500,400,560", "리뷰 보기@60,600,400,660", "하나@60,700,400,760", "두울@60,800,400,860", "세엣@60,900,400,960", "네엣@60,1000,400,1060");
+        card.get(1).up = 0;
+        check("카드 안의 글자 없는 단추(찜 등)는 창 닫기가 아님", CoachStep.popup(card, W, H, false) == null, "");
+        check("안내 창 없으면 바로 가게", mv(req("송도갈비 문정역점", "2026-12-23", "13:00", 4), cs(list)).equals("tap:송도갈비 문정역점"), "");
+        check("로그인·결제 화면은 닫지 않음", CoachStep.popup(cs("로그인이 필요해요@200,800,900,860", "닫기@300,1500,900,1580*"), W, H, true) == null
+                && CoachStep.popup(cs("예약금 결제@200,800,900,860", "@569,1590,679,1700*"), W, H, true) == null, "");
+        check("인터넷 창 맨 위의 '닫기'는 안 누름", CoachStep.popup(cs("닫기@20,120,140,200*", "네이버 예약@300,120,800,200"), W, H, true) == null, "");
+        check("지도 목록의 다른 가게는 안 고름", CoachStep.shopCell(cs("송도갈비탕 본점@50,900,600,960*", "송도갈비 파주교하점@50,1200,600,1260*"), "송도갈비 문정역점", H) == -1, "");
+
+        // 네이버 지도: 가게 화면의 '예약'은 누르고, 앱 맨 아래 메뉴의 '예약' 탭은 아님
+        String[] nav = {"홈@20,1860,220,1950*", "발견@260,1860,460,1950*", "예약@500,1860,700,1950*", "대중교통@740,1860,960,1950*", "MY@1000,1860,1200,1950*"};
+        String[] place = {"송도갈비 문정역점@60,900,700,970", "육류,고기요리@60,980,400,1030", "출발@60,1100,200,1180*", "도착@220,1100,360,1180*", "저장@400,1100,500,1180*", "공유@520,1100,640,1180*", "전화@660,1100,800,1180*",
+                "홈@60,1300,200,1380*", "메뉴@220,1300,360,1380*", "리뷰@380,1300,520,1380*"};
+        java.util.List<String> p1 = new java.util.ArrayList<>(java.util.Arrays.asList(place));
+        p1.add(5, "예약@820,1100,960,1180*");
+        p1.addAll(java.util.Arrays.asList(nav));
+        check("가게 화면의 예약 단추", mv(req("송도갈비 문정역점", "2026-12-23", "13:00", 4), cs(p1)).equals("press:예약"), "");
+        java.util.List<String> p2 = new java.util.ArrayList<>(java.util.Arrays.asList(place));
+        p2.add("02-123-4567@60,1500,400,1560*");
+        p2.addAll(java.util.Arrays.asList(nav));
+        CoachBook.Req no = req("송도갈비 문정역점", "2026-12-23", "13:00", 4);
+        String a1 = mv(no, cs(p2)), a2 = mv(no, cs(p2)), a3 = mv(no, cs(p2));
+        check("온라인 예약이 없는 가게 → 내려 보고 전화번호까지", a1.equals("down:") && a2.equals("down:") && a3.startsWith("end:") && a3.contains("예약 단추가 없음") && a3.contains("02-123-4567") && CoachBook.phone(a3).equals("02-123-4567"), a3);
+        check("그 까닭은 다음 앱으로", CoachBook.outcome("❓ 예약불가: 가게 화면에 온라인 예약 단추가 없음, 전화 예약 02-123-4567", 0, false).equals(CoachBook.NEXT), "");
+        check("여러 가게 목록은 가게 화면이 아님", !CoachStep.detail(cs("송도갈비 문정역점@60,500,700,560", "출발@60,600,200,680*", "도착@220,600,360,680*", "저장@400,600,500,680*", "송도갈비 위례점@60,900,700,960", "출발@60,1000,200,1080*", "도착@220,1000,360,1080*"), H), "");
+
+        // 예약 창: 인원 → 날짜 → 시간 → 다음
+        java.util.List<String> f = new java.util.ArrayList<>();
+        for (int i = 1; i <= 6; i++) f.add(i + "명@" + (i * 180 - 120) + ",300," + (i * 180 + 30) + ",380*" + (i == 2 ? "+" : ""));
+        f.add("2026년 12월@400,450,800,510");
+        f.add("@860,450,920,510*");
+        month(f, 600, 2, 31, 2, true, 22); // 2026-12-01 은 화요일, 뒤에 1월 1·2일
+        f.add("오전@60,1250,160,1300");
+        f.add("11:30@60,1310,260,1380*");
+        f.add("오후@60,1400,160,1450");
+        f.add("12:00@60,1460,260,1530*");
+        f.add("1:00@280,1460,480,1530*");
+        f.add("5:30@500,1460,700,1530*!");
+        f.add("다음@60,1800,1180,1900*");
+        CoachBook.Req q = req("송도갈비 문정역점", "2026-12-23", "13:00", 4);
+        String s1 = mv(q, cs(f)), s2 = mv(q, cs(f)), s3 = mv(q, cs(f)), s4 = mv(q, cs(f));
+        check("인원 → 날짜 → 시간 → 다음", s1.equals("choose:4명") && s2.equals("choose:23") && s3.equals("choose:1:00") && s4.equals("press:다음"), s1 + " " + s2 + " " + s3 + " " + s4);
+        java.util.List<CoachStep.Cell> fc = cs(f);
+        check("앞·뒤 달의 같은 숫자와 안 헷갈림", fc.get(CoachStep.dateCell(fc, java.time.LocalDate.of(2026, 12, 30), java.time.LocalDate.of(2026, 12, 22))[0]).t > 900
+                && fc.get(CoachStep.dateCell(fc, java.time.LocalDate.of(2026, 12, 23), java.time.LocalDate.of(2026, 12, 22))[0]).t == 900, "");
+        int[] nm = CoachStep.dateCell(fc, java.time.LocalDate.of(2027, 1, 2), java.time.LocalDate.of(2026, 12, 22));
+        check("다음 달은 달을 넘겨서 (이어 보이는 1·2일을 누르지 않고)", nm[0] == -2 && nm[1] >= 0 && fc.get(nm[1]).l == 860, java.util.Arrays.toString(nm));
+        CoachBook.Req off = req("송도갈비 문정역점", "2026-12-23", "17:30", 4);
+        mv(off, cs(f));
+        mv(off, cs(f));
+        String e1 = mv(off, cs(f));
+        check("마감이면 지어내지 않고 보이는 시간만", e1.startsWith("end:") && e1.contains("오후 5시 30분 마감") && e1.contains("오후 1시") && !e1.contains("5시 30분·"), e1);
+        CoachBook.Req gone = req("송도갈비 문정역점", "2026-12-23", "20:00", 4);
+        String e2 = "";
+        for (int i = 0; i < 9 && !e2.startsWith("end:"); i++) e2 = mv(gone, cs(f));
+        check("없는 시간은 더 찾아보고 말함", e2.contains("오후 8시 자리가 화면에 없음") && e2.contains("가능한 시간"), e2);
+        CoachBook.Req big = req("송도갈비 문정역점", "2026-12-23", "13:00", 8);
+        check("안 보이는 인원은 줄을 넘김", mv(big, cs(f)).equals("swipe:6명"), "");
+        check("다른 날짜 시간표에서는 시간을 안 고름", !mv(req("송도갈비 문정역점", "2026-12-25", "13:00", 4), cs("오늘 12.22(화) · 2명@60,300,800,380", "오후 12:00@60,500,300,560*", "오후 1:00@320,500,560,560*", "오후 5:00@580,500,800,560*")).contains("1:00"), "");
+        check("영업시간은 시간표가 아님", CoachStep.times(cs("11:30-22:00@0,0,10,10*", "22:00 영업 종료@0,0,10,10*", "21:00 라스트오더@0,0,10,10*"), null).isEmpty(), "");
+        java.util.List<String> at = new java.util.ArrayList<>();
+        CoachStep.times(cs("오전 11:30@0,0,9,9*", "오후 12:00@0,0,9,9*", "13:00@0,0,9,9*", "오후 7시 30분@0,0,9,9*", "PM 6:00@0,0,9,9*"), at);
+        check("시간 글 읽기", at.toString().equals("[11:30, 12:00, 13:00, 19:30, 18:00]"), at.toString());
+        check("가게 화면에 시간표가 같이 있으면 날짜·인원 칸부터", mv(req("송도갈비 문정역점", "2026-12-25", "13:00", 4), cs("송도갈비 문정역점@60,200,700,260", "홈@60,300,200,380*", "메뉴@220,300,360,380*", "리뷰@380,300,520,380*", "12.22 (화) · 2명@60,500,800,580*",
+                "오후 12:00@60,700,300,760*", "오후 1:00@320,700,560,760*", "오후 5:00@580,700,800,760*", "예약하기@60,1800,1180,1900*")).equals("tap:12.22 (화) · 2명"), "");
+        CoachBook.Req fin = req("송도갈비 문정역점", "2026-12-23", "13:00", 4);
+        fin.pressed = 2;
+        check("마지막 단추를 누른 뒤엔 더 안 누름", mv(fin, cs(f)).equals("모름") && mv(fin, cs(list)).equals("모름"), "");
+        CoachBook.Req can = req("송도갈비 문정역점", "2026-12-23", "13:00", 4);
+        can.cancel = true;
+        check("취소는 그대로 PC 길", mv(can, cs(f)).equals("모름") && mv(can, cs(list)).equals("모름"), "");
+        check("예약자·약관 화면은 PC 가 보고 확인 카드로", mv(req("송도갈비 문정역점", "2026-12-23", "13:00", 4), cs("예약자 정보@60,300,500,360", "송도갈비 문정역점@60,400,700,460*", "약관 동의@60,900,500,960*", "예약 신청하기@60,1800,1180,1900*")).equals("모름"), "");
+
+        // 처음부터 끝까지: 안내 창 → 목록 → 가게 → 예약 창(다음 달) → 확인 단추
+        CoachBook.Req g = req("송도갈비 문정역점", "2027-01-08", "18:00", 4);
+        String at0 = "popup";
+        StringBuilder path = new StringBuilder();
+        boolean ppl = false, day = false, tm = false;
+        for (int i = 0; i < 20 && !at0.equals("final") && !at0.equals("bad"); i++) {
+            java.util.List<String> scr = new java.util.ArrayList<>();
+            if (at0.equals("popup")) scr = over;
+            else if (at0.equals("list")) scr.addAll(java.util.Arrays.asList(list));
+            else if (at0.equals("place")) scr = p1;
+            else {
+                for (int k = 1; k <= 6; k++) scr.add(k + "명@" + (k * 180 - 120) + ",300," + (k * 180 + 30) + ",380*" + (ppl && k == 4 ? "+" : ""));
+                scr.add((at0.equals("dec") ? "2026년 12월" : "2027년 1월") + "@400,450,800,510");
+                scr.add("@860,450,920,510*");
+                if (at0.equals("dec")) month(scr, 600, 2, 31, 0, true, 22);
+                else month(scr, 600, 5, 31, 0, true, 0);
+                if (day) for (String t : new String[]{"오후 5:00@60,1310,260,1380*", "오후 6:00@280,1310,480,1380*", "오후 7:00@500,1310,700,1380*"}) scr.add(t);
+                scr.add("다음@60,1800,1180,1900*");
+            }
+            String m = mv(g, cs(scr));
+            path.append(m).append(" → ");
+            if (at0.equals("popup") && m.equals("close:")) at0 = "list";
+            else if (at0.equals("list") && m.equals("tap:송도갈비 문정역점")) at0 = "place";
+            else if (at0.equals("place") && m.equals("press:예약")) at0 = "dec";
+            else if (m.equals("choose:4명")) ppl = true;
+            else if (at0.equals("dec") && m.equals("tap:")) at0 = "jan";
+            else if (at0.equals("jan") && m.equals("choose:8")) day = true;
+            else if (m.equals("choose:오후 6:00")) tm = true;
+            else if (m.equals("press:다음") && ppl && day && tm) at0 = "final";
+            else if (!m.startsWith("wait")) at0 = "bad";
+        }
+        check("가짜 예약 앱을 처음부터 확인 단추까지", at0.equals("final"), path.toString());
+        check("막힌 곳을 그대로 말함", new CoachStep.Mem().where("").contains("가게 화면까지 가지 못했어요") && g.mem.where("").contains("골랐는데"), "");
+        check("PC 의 되풀이 멈춤을 알아봄 (캡처)", CoachPolicy.stuckAsk("같은 버튼을 눌러도 화면이 바뀌지 않아요. 다른 앱으로 열거나 직접 눌러 주실래요?") && !CoachPolicy.stuckAsk("어느 지점으로 예약할까요?") && !CoachPolicy.stuckAsk("예약불가: 7시 마감"), "");
+        check("고르는 칸은 두 번 안 누름", CoachStep.choice("4명") && CoachStep.choice("오후 1:00") && CoachStep.choice("23") && !CoachStep.choice("예약하기") && !CoachStep.choice("송도갈비 문정역점"), "");
+        check("예약 때 먼저 보낼 글", CoachBook.useful(q, "송도갈비 문정역점") && CoachBook.useful(q, "오후 1:00") && !CoachBook.useful(q, "블루리본"), "");
+    }
+
     /** 1.27 (main 이 너무 길어 이름이 겹쳐 따로). */
     private static void v127(java.time.LocalDate td) throws Exception {
         // ---------- 1.27 ----------
@@ -1198,6 +1373,7 @@ public class CoachTests {
 
         System.out.println();
         v127(td);
+        v128();
         System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
         if (fail > 0) System.exit(1);
     }

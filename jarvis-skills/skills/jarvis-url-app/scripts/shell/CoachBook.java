@@ -21,7 +21,7 @@ final class CoachBook {
     private CoachBook() {
     }
 
-    static final int STEPS = 24, PLACES = 3;
+    static final int STEPS = 24, PLACES = 3, PHONE_MOVES = 40; // PHONE_MOVES = 1.28 폰이 PC 에 묻지 않고 스스로 할 수 있는 횟수 (앱 하나)
     static final String NAVER_MAP = "com.nhn.android.nmap", NAVER = "com.nhn.android.search";
 
     /** 예약 부탁 하나. 모르는 것은 빈 글·0. */
@@ -41,6 +41,7 @@ final class CoachBook {
         boolean picked;     // 1.27 지점까지 정해졌는지 (찰스님이 골랐거나 말한 지역과 맞는 곳이 하나)
         boolean searched, told; // 1.27 이 앱에서 검색한 뒤인지 (첫 화면의 '최근 본 가게'만 보고 정하지 않게) · 검색부터 하라고 한 번 알렸는지
         final List<Branch> asked = new ArrayList<>(); // 1.27 지금 물어본 지점들
+        CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
         String spot() {
@@ -312,6 +313,12 @@ final class CoachBook {
         if (r.people == 0) l.add("인원");
         if (r.area.isEmpty() && r.place.isEmpty() && r.places.isEmpty()) l.add("지역(또는 가게 이름)");
         return String.join("·", l);
+    }
+
+    /** '13:00' → '오후 1시', '19:30' → '오후 7시 30분'. */
+    static String clock(String hm) {
+        int h = Integer.parseInt(hm.substring(0, 2)), mi = Integer.parseInt(hm.substring(3));
+        return (h < 12 ? "오전 " : "오후 ") + (h > 12 ? h - 12 : h == 0 ? 12 : h) + "시" + (mi == 0 ? "" : " " + mi + "분");
     }
 
     static String when(Req r) {
@@ -712,6 +719,14 @@ final class CoachBook {
         if (!ob.isEmpty()) b.append("⚠ 화면의 가게는 '").append(ob).append("'이에요 — 이 지점이 맞는지 봐 주세요.\n");
         return b.append("🍽 ").append(label(r)).append("\n").append(r.appLabel).append("에서 '").append(CoachPolicy.cut(button, 30)).append("'을(를) 누르려고 해요.\n화면에서 확인: ")
                 .append(seen(r, screen)).append(seen(r, screen).contains("❓") ? "\n❓는 화면에서 못 찾은 것 — 뒤 화면을 봐 주세요." : "").toString();
+    }
+
+    private static final Pattern USEFUL = Pattern.compile("예약|인원|날짜|시간표|\\d ?명|오전|오후|\\d{1,2}:\\d{2}|다음|확인|닫기|검색|취소|웨이팅|전화");
+
+    /** 예약할 때 PC 에 먼저 보낼 글 (한 화면에 60개까지라 지도·광고 글에 밀리지 않게). */
+    static boolean useful(Req r, String text) {
+        String b = brand(r);
+        return text != null && !text.isEmpty() && text.length() < 80 && (USEFUL.matcher(text).find() || b.length() > 1 && text.replace(" ", "").contains(b.replace(" ", "")));
     }
 
     static String screenText(JSONArray nodes) {
