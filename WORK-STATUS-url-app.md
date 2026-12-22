@@ -185,5 +185,10 @@
 
 진행 상황:
 - [x] CoachPolicy + CoachTests 108/0, 전체 JVM 시험(Call 282·Voice 53·BtMic 25·Feed 35)·JS 시험 통과, 시험 빌드 OK(권한 INTERNET·ACCESS_NETWORK_STATE 뿐)
-- [ ] selftest (진행 중: $SP/selftestcoach.log)
-- [ ] 실제 빌드 → 찰스님께 APK·새 키 백업 → app-releases 게시 → zip·커밋·push → 연락 창구(type_text 글 필드 이름 등 질문)
+- [x] selftest 137/137
+- [x] 실제 빌드: ~/.jarvis-url-app/apk/coach-v1.apk (자비스 코치 1.1, 코드 1, 502KB, 서명 bf8d4ff3… = 자비스와 같은 새 키)
+- [x] 찰스님께 jarvis-coach-1.1.apk + jarvis-app-keys-backup-2.zip(코치 업데이트 열쇠 포함) 전달
+- [x] app-releases 1d9fa8e (app.jarvis.web.myjarvis.coach.json + -v1.bin, 복호화 cmp SAME)
+- [x] zip·커밋·push
+- [ ] 연락 창구 알림 (type_text 글 필드·wait ms 필드 확인 부탁, 자비스 본 앱 채팅에서 코치로 넘기는 1.52 제안)
+- [ ] 찰스님 실기: 설치 → 앱 열면 코치 설정 창 → 코치 켜기 → 접근성(제한된 설정 허용) → 자비스 로그인 → 쿠팡 등에서 버블·팁·시키기
