@@ -303,3 +303,10 @@
   모르는 것(실기기 미검증): 캐치테이블 앱이 새 검색 주소를 받아 검색어를 바꾸는지, 검색 막대를 누르면 글 쓰는 화면이 뜨는지, 판단 답이 90초 안에 오는지. 다음 🧾 기록의 [길] 줄로 본다.
   다음: PC 쪽 답(20261222-233450-app-f6b6) 아직 없음.
   selftest 137/137, app-releases 게시 bba1b95(복호화 cmp SAME, 올린 bin·json 도 SAME).
+- [ ] **1.32** (찰스님 기록 2026-12-23 00:10~00:14, 펼친 폰: 캐치테이블 예약 창에서 24일만 고르고 멈춤):
+  까닭: '4명' 동그라미가 안드로이드에서는 [□]+'4'+'명'으로 쪼개져 읽힘 → 인원 칸 0개 → PC 계획이 '오늘'·'닫기'를 누름. 실제 사이트로 재현함.
+  고친 것: CoachStep(tidy·opening·loading·form·finish·swipe·NO_TIME)·CoachService(FULL_LIST 주소, formStuck, stillOpen, 이어서 하기)·CoachBook(CHOOSE_END, screenText). 자세한 것은 SKILL.md --coach 항목의 1.32.
+  시험: CoachTests 718. 실제 캐치테이블·네이버 예약 사이트를 코치 판단 코드로 움직여 마지막 단추 앞까지 감(누르지 않음).
+  모르는 것(실기기 미검증): 폰에서의 결과, '확인' 다음 예약자 화면, 캐치테이블 앱이 FULL_LIST 를 받는지. 다음 🧾 기록의 [길] 줄로 본다.
+  다음: PC 쪽 답(20261222-233450-app-f6b6) 아직 없음.
+  selftest 진행 중($SP/selftestcoach32.log) → 통과하면 publish.

@@ -21,7 +21,7 @@ final class CoachBook {
     private CoachBook() {
     }
 
-    static final int STEPS = 24, PLACES = 3, PHONE_MOVES = 40; // PHONE_MOVES = 1.28 폰이 PC 에 묻지 않고 스스로 할 수 있는 횟수 (앱 하나)
+    static final int STEPS = 24, PLACES = 3, PHONE_MOVES = 60; // PHONE_MOVES = 1.28 폰이 PC 에 묻지 않고 스스로 할 수 있는 횟수 (앱 하나)
     static final String NAVER_MAP = "com.nhn.android.nmap", NAVER = "com.nhn.android.search";
 
     /** 예약 부탁 하나. 모르는 것은 빈 글·0. */
@@ -48,6 +48,7 @@ final class CoachBook {
         boolean wide;       // 1.31 '있다니까 다시 찾아' → 지역 + 이름으로 넓게
         int insist;         // 1.31 같은 말을 거듭한 횟수
         String tel = "";    // 1.31 가게 전화 (말로 '전화해 줘')
+        String openAt = "", openPkg = "", openWhat = ""; // 1.32 예약 창을 열어 둔 가게와 앱 ('이어서 해 줘'에 거기서부터)
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
@@ -794,7 +795,7 @@ final class CoachBook {
 
     static int pressLevel(String label) {
         String b = label == null ? "" : label.replace(" ", "");
-        return b.matches("(바로|지금)?예약(하기)?|다음|계속") ? 1 : 2;
+        return b.matches("(바로|지금)?예약(하기)?|다음|계속|(약관)?(모두|전체|전부)동의.{0,8}|위내용을확인.*동의합니다\\.?") ? 1 : 2; // 1.32 약관 네모 칸은 마지막 누르기가 아니다
     }
 
     static boolean pay(String label) {
@@ -886,7 +887,7 @@ final class CoachBook {
             if (!t.isEmpty()) b.append(t).append(" | ");
             if (!d.isEmpty() && !d.equals(t)) b.append(d).append(" | ");
         }
-        return b.toString();
+        return b.toString().replaceAll("(?<!\\d)(\\d{1,3}) \\| (명|인|석)(?= \\|)", "$1$2"); // 1.32 웹 화면은 '4' + '명' 으로 나뉘어 온다
     }
 
     private static final Pattern DONE = Pattern.compile("예약\\s?(이\\s?|을\\s?)?(완료|확정|신청|접수)?\\s?(이\\s?|가\\s?)?(되었습니다|됐습니다|됐어요|되었어요|했습니다|했어요)|예약\\s?(신청|접수)?\\s?완료(?!\\s?(후|시|되면|하기|이|를|까지))|"
@@ -910,6 +911,7 @@ final class CoachBook {
 
     static final String OK = "ok", UNSURE = "unsure", NEXT = "next", DECLINED = "declined", STOP = "stop", LOGIN = "login", PAYMENT = "pay", OFFLINE = "offline";
     static final String PAY_END = "💳 결제(예약금) 화면이에요", NO_END = "취소했어요 — 누르지 않았어요.";
+    static final String CHOOSE_END = "❓ 고르는 중: "; // 1.32 예약 창은 열렸는데 다 고르지 못함 (다른 가게로 넘어가지 않는다)
 
     /**
      * 앱 하나에서 끝난 글 → 다음에 할 일. pressed = Req.pressed, done = 완료 글을 봤는지.

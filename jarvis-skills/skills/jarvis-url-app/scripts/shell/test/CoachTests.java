@@ -603,6 +603,125 @@ public class CoachTests {
         return b.toString();
     }
 
+    /** 화면이 차례로 바뀌는 동안의 움직임 (1.32: 안드로이드가 읽는 모양 그대로라 tidy 부터). */
+    static String walk(CoachBook.Req r, int W, int H, String... screens) {
+        StringBuilder b = new StringBuilder();
+        for (String s : screens) {
+            java.util.List<CoachStep.Cell> c = real(s);
+            CoachStep.tidy(c);
+            CoachStep.Move m = CoachStep.next(r, c, W, H, r.mem, java.time.LocalDate.of(2026, 12, 23));
+            b.append(b.length() == 0 ? "" : " > ").append(m == null ? "모름" : m.kind + (m.cell < 0 ? "" : ":" + c.get(m.cell).s()) + (m.kind.equals("end") ? "|" + m.why : ""));
+        }
+        return b.toString();
+    }
+
+    private static CoachStep.Cell cell(String text, int l, int t, int r, int b, boolean click) {
+        CoachStep.Cell c = new CoachStep.Cell();
+        c.text = text;
+        c.l = l;
+        c.t = t;
+        c.r = r;
+        c.b = b;
+        c.click = click;
+        return c;
+    }
+
+    /** 1.32 (찰스님 기록 00:10~00:14, 펼친 폰): 실제 사이트를 안드로이드가 읽는 모양으로 바꿔 끝까지 걸어 본다. */
+    private static void v132() {
+        System.out.println("1.32 펼친 폰의 실제 예약 화면");
+        String mj = "문정송도갈비", d = "2026-12-24", t = "13:00";
+        java.util.List<CoachStep.Cell> c = real(CoachScreens.CTW_OPEN);
+        int before = c.size();
+        check("쪼개진 '4'+'명'은 그대로 보면 인원 칸이 하나도 없음 (실패의 까닭)", CoachStep.peopleChips(c).isEmpty(), "" + CoachStep.peopleChips(c).size());
+        CoachStep.tidy(c);
+        java.util.List<Integer> pc = CoachStep.peopleChips(c);
+        StringBuilder b = new StringBuilder();
+        for (int i : pc) b.append(c.get(i).s()).append(c.get(i).click ? "*" : "").append(c.get(i).on ? "+ " : " ");
+        check("붙여 읽으면 누를 수 있는 2명~10명, 골라진 것은 2명", b.toString().startsWith("2명*+ 3명* 4명* 5명*") && pc.size() == 9 && c.size() == before, b + "" + c.size());
+        CoachBook.Req r = req(mj, d, t, 4);
+        r.searched = true;
+        String a = walk(r, 932, 672, CoachScreens.CTW_SHOP, CoachScreens.CTW_SHOP, CoachScreens.CTW_OPEN);
+        check("가게 → 예약하기 → 화면이 그대로면 기다림 → 인원", a.equals("press:예약하기 > wait > choose:4명"), a);
+        r = req(mj, d, t, 4);
+        r.searched = true;
+        String four = CoachScreens.CTW_TIME, on = pick(four, "4"), shop = CoachScreens.CTW_SHOP;
+        a = walk(r, 932, 672, shop, pick(CoachScreens.CTW_OPEN, "2"), pick(CoachScreens.CTW_OPEN, "4"), on, shop, shop, CoachScreens.CTW_VISIT);
+        check("예약하기 → 4명 → 24일 → 오후 1시 → (창이 닫힌 동안 기다림) → 확인", a.equals("press:예약하기 > choose:4명 > choose:24 > choose:오후 1:00 > wait > wait > press:확인"), a);
+        r = req(mj, d, t, 4);
+        r.searched = true;
+        a = walk(r, 932, 672, shop, pick(CoachScreens.CTW_OPEN, "2"), pick(CoachScreens.CTW_OPEN, "2"), pick(CoachScreens.CTW_OPEN, "4"));
+        check("누른 인원이 처음 값(2명)으로 되돌아가면 다시 누름", a.equals("press:예약하기 > choose:4명 > choose:4명 > choose:24"), a);
+        r = req(mj, d, t, 4);
+        r.searched = true;
+        String grey = on.replaceAll("((오전|오후) \\d{1,2}:\\d{2}@[\\d,]+)\\*", "$1!");
+        a = walk(r, 932, 672, shop, pick(CoachScreens.CTW_OPEN, "4"), grey, grey, on);
+        check("시간 단추가 모두 꺼져 있으면 '마감'이 아니라 불러오는 중", a.equals("press:예약하기 > choose:24 > wait > wait > choose:오후 1:00"), a);
+        r = req(mj, d, t, 4);
+        r.searched = true;
+        a = walk(r, 932, 672, shop, on, on, shop, shop, shop, shop, shop, shop, shop, shop);
+        check("기다려도 다음 창이 안 뜨면 예약하기를 다시 눌러 처음부터", a.endsWith("wait > wait > wait > press:예약하기"), a);
+        r = req(mj, "2026-12-23", t, 1);
+        r.searched = true;
+        r.date = "2027-01-06";
+        a = walk(r, 932, 672, shop, CoachScreens.CTW_ONE, CoachScreens.CTW_ONE, CoachScreens.CTW_ONE, CoachScreens.CTW_ONE);
+        check("시간 대신 뜬 안내를 그대로 말함", a.endsWith("end:1인 예약은 전화로 확인해주세요|'1인 예약은 전화로 확인해주세요' 라고 나옴"), a);
+
+        String nm = "가온식탁";
+        r = req(nm, "2026-12-24", "17:30", 4);
+        r.searched = true;
+        r.mem.opening = 5;
+        a = walk(r, 932, 672, CoachScreens.NVW_LOAD, CoachScreens.NVW_LOAD);
+        check("네이버: '로딩중'인 예약 창을 닫지 않고 기다림", a.equals("wait > wait"), a);
+        r.mem.people = r.mem.date = true;
+        a = walk(r, 932, 672, CoachScreens.NVW_AM, CoachScreens.NVW_PM);
+        check("네이버: 오전 줄만 보이면 아래로 내려 오후 시간을 고름", a.equals("down:11:30 > choose:5:30"), a);
+        c = real(CoachScreens.NVW_AM);
+        CoachStep.tidy(c);
+        java.time.LocalDate now = java.time.LocalDate.of(2026, 12, 23);
+        int x = CoachStep.dateCell(c, java.time.LocalDate.of(2026, 12, 25), now)[0], n = CoachStep.dateCell(c, java.time.LocalDate.of(2027, 1, 7), now)[0];
+        check("네이버: '25성탄절' 칸, 쪼개진 '2026 . 12' 제목에서 다음 달", x >= 0 && c.get(x).s().startsWith("25") && n == -2, x + " " + n);
+        r = req(nm, "2026-12-24", "12:30", 4);
+        r.mem.people = r.mem.date = true;
+        a = walk(r, 932, 672, CoachScreens.NVW_PM);
+        check("마감이면 뒤쪽의 가능한 시간까지 알려 줌", a.contains("오후 12시 30분 마감, 가능한 시간") && a.contains("오후 1시·"), a);
+
+        org.json.JSONArray ns = new org.json.JSONArray();
+        for (CoachStep.Cell q : real(CoachScreens.CTW_VISIT)) ns.put(new org.json.JSONObject().put("text", q.text).put("desc", q.desc));
+        check("확인 카드: 쪼개진 '4'+'명'도 ✅", CoachBook.seen(req(mj, d, t, 4), CoachBook.screenText(ns)).equals("날짜 ✅ · 시간 ✅ · 인원 ✅ · 가게 ✅"), CoachBook.seen(req(mj, d, t, 4), CoachBook.screenText(ns)));
+
+        // 예약자 화면·최종 확정 창 (로그인이 필요해 직접 못 본다 → 캐치테이블 사이트 코드의 글로 만든 화면)
+        java.util.List<CoachStep.Cell> f = new java.util.ArrayList<>();
+        f.add(cell("예약자 정보", 246, 80, 400, 110, false));
+        f.add(cell("모두 동의합니다.", 280, 420, 420, 445, false));
+        f.add(cell("", 246, 420, 270, 444, true));
+        f.add(cell("예약하기", 246, 600, 686, 650, true));
+        r = req(mj, d, t, 4);
+        r.mem.shop = r.mem.sheet = r.mem.people = r.mem.date = r.mem.time = true;
+        CoachStep.Move m1 = CoachStep.next(r, f, 932, 672, r.mem, now), m2 = CoachStep.next(r, f, 932, 672, r.mem, now), m3 = CoachStep.next(r, f, 932, 672, r.mem, now);
+        check("예약자 화면: 약관 동의(확인 카드) → 예약하기(확인 카드), 같은 화면에서 또 누르지 않음", m1 != null && m1.ask && m1.why.contains("동의") && m2 != null && m2.kind.equals("press") && f.get(m2.cell).s().equals("예약하기") && m3 == null, (m1 == null ? "" : m1.why) + "/" + (m2 == null ? "" : m2.why) + "/" + (m3 == null ? "" : m3.why));
+        java.util.List<CoachStep.Cell> s = new java.util.ArrayList<>();
+        s.add(cell("예약을 최종 확정하시겠어요?", 246, 300, 686, 330, false));
+        s.add(cell("다시 보지 않기", 246, 400, 400, 425, true));
+        s.add(cell("취소", 246, 600, 460, 650, true));
+        s.add(cell("예약 확정", 470, 600, 686, 650, true));
+        CoachStep.Move m4 = CoachStep.next(r, s, 932, 672, r.mem, now);
+        check("최종 확정 창: '다시 보지 않기'·취소가 아니라 '예약 확정'", m4 != null && s.get(m4.cell).s().equals("예약 확정") && CoachBook.finalPress(r, "예약 확정", "예약을 최종 확정하시겠어요?") && CoachBook.pressLevel("예약 확정") == 2, m4 == null ? "모름" : s.get(m4.cell).s());
+        r.pressed = 2;
+        check("마지막 단추를 누른 뒤에는 폰이 더 누르지 않음", CoachStep.next(r, s, 932, 672, r.mem, now) == null, "");
+        check("결제 단추는 여전히 멈춤", CoachBook.pay("결제하기") && CoachBook.pay("밀어서 결제하기") && CoachBook.pay("50,000원 결제하기") && CoachBook.pay("예약금 0원으로 예약하기"), "");
+    }
+
+    /** 골라진 인원만 바꾼 같은 화면. */
+    private static String pick(String screen, String people) {
+        String[] x = screen.split(";;");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < x.length; i++) {
+            boolean radio = x[i].startsWith("@") && x[i].contains("*") && i + 1 < x.length && x[i + 1].matches("\\d{1,2}@.*");
+            b.append(radio ? x[i].replace("+", "").replace("*", x[i + 1].startsWith(people + "@") ? "*+" : "*") : x[i]).append(";;");
+        }
+        return b.toString();
+    }
+
     /** 1.29 실제 캐치테이블·네이버 화면으로 (1.28 은 여기서 안내 창을 못 닫고 날짜를 못 알아봤다). */
     private static void v129() {
         System.out.println("1.29 실제 예약 화면");
@@ -649,8 +768,8 @@ public class CoachTests {
         a = go(req("가온식탁", "2026-12-24", t, 2), CoachScreens.NV_SHOP, 1);
         check("네이버: 예약 단추", a.equals("press:예약@473"), a);
         check("네이버: 예약 상품까지 내려 보기 → 예약하기", go(req("가온식탁", "2026-12-24", t, 2), CoachScreens.NV_BIZ, 1).equals("down") && go(req("가온식탁", "2026-12-24", t, 2), CoachScreens.NV_ITEM, 1).equals("press:예약하기@689"), go(req("가온식탁", "2026-12-24", t, 2), CoachScreens.NV_ITEM, 1));
-        a = go(req("가온식탁", "2026-12-24", t, 2), CoachScreens.NV_FORM, 5);
-        check("네이버: 인원 → 날짜 → 기다림, 꺼진 '다음'은 안 누름", a.equals("choose:2명@208 > choose:24@589 > wait > 모름"), a);
+        a = go(req("가온식탁", "2026-12-24", t, 2), CoachScreens.NV_FORM, 9);
+        check("네이버: 인원 → 날짜 → 기다림(1.32 부터 네 번), 꺼진 '다음'은 끝내 안 누름", a.equals("choose:2명@208 > choose:24@589 > wait > wait > wait > wait > 모름"), a);
         a = go(req("가온식탁", "2027-01-08", t, 2), CoachScreens.NV_FORM, 2);
         check("네이버: '2026 . 12' 달력에서 다음 달", a.equals("choose:2명@208 > tap:다음달@331"), a);
         a = go(req("가온식탁", "2026-12-24", t, 8), CoachScreens.NV_FORM, 3);
@@ -1989,6 +2108,7 @@ public class CoachTests {
         v127(td);
         v128();
         v129();
+        v132();
         v130();
         v130book();
         v130think();
