@@ -1406,7 +1406,8 @@ public class CoachService extends AccessibilityService {
 
     private void openAsk() {
         hideBalloon();
-        Intent i = new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        Intent i = new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(CoachAskActivity.EXTRA_VOICE, true); // 1.6: 바로 아래 막대로 듣는다 (⌨ 로 글쓰기)
         try {
             startActivity(i);
         } catch (RuntimeException e) {

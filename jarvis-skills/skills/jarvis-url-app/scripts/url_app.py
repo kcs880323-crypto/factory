@@ -1125,6 +1125,15 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>"""
+        # 1.6 (찰스님 "말로 시킬 때 구글 창 말고 아래 '듣는 중'만"): 🎙 시키기는 앱 안에서 직접 듣는다(SpeechRecognizer) —
+        # 마이크 권한(처음 한 번 묻는다, 거절하면 예전처럼 폰의 음성 입력 창)과 안드로이드 11+ 의 음성 인식 서비스 queries.
+        if "android.speech.RecognitionService" not in queries:
+            launcher_q += """
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>"""
+        if "RECORD_AUDIO" not in card_perm:
+            card_perm += '\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />'
         queries = (queries.replace("\n    </queries>", launcher_q + "\n    </queries>") if queries
                    else "\n    <queries>" + launcher_q + "\n    </queries>")
     # 호출어 앱의 네이티브 라이브러리(Vosk·JNA)는 설치할 때 풀어 둔다 (APK 안에 압축해 넣으므로)
@@ -3450,7 +3459,7 @@ def cmd_build(args):
             "이어 붙이고(폰 인식 엔진도 같은 말 안에서 다시 켜 조각 글을 잇고, 쉼 뒤 엔진이 중간 글을 새로 써도 앞 글을 먼저 모은다), "
             "말 끝 '보내'·'전송'이나 사이트의 window.urlappCallSendNow() 면 바로 보낸다)")
     if opt["coach"]:
-        say("  모바일 라이브 코치: 있음 (접근성 서비스 '자비스 코치' — 폰 설정의 접근성을 켜면 코치도 켜진다(앱의 '코치 켜기'로 끄고 켬). "
+        say("  모바일 라이브 코치: 있음 (접근성 서비스 '자비스 코치' — 폰 설정의 접근성을 켜면 코치도 켜진다(앱의 '코치 켜기'로 끄고 켬). 🎙 시키기는 아래 '듣는 중' 막대(마이크 권한). "
             "작은 얼굴 버블(접근성 오버레이, 다른 앱 위 표시 권한 없음)·글자 말풍선만 조용히 [🔊 듣기][✨ 지금 봐줘][🎙 시키기][😴 30분][✕], "
             "자동 코칭 POST /api/mobile_coach/analyze (화면이 바뀌면 12초 간격), 시키기 /command → /plan 최대 10번. "
             "금융·결제·인증서·비밀번호 앱은 읽지도 보내지도 시키지도 않음(0바이트), 카톡·텔레그램·문자는 평소 보지 않고 직접 시킨 카톡 보내기만, "
@@ -4473,11 +4482,15 @@ def cmd_selftest(args):
                                                                                    "CoachAskActivity", "CoachSettingsActivity"))
                   and b"urlappMobileControl" in dexco and b"/api/mobile_coach/plan" in dexco and b"/api/mobile_coach/analyze" in dexco,
                   (svc_co[:300], cfgco.get("coach")))
-            check("코치: 화면 글자 읽기·손짓·창/내용 바뀜만, 권한은 인터넷뿐 (다른 앱 위 표시·마이크·모든 앱 보기·위치·SMS 없음)",
+            check("코치: 화면 글자 읽기·손짓·창/내용 바뀜만, 권한은 인터넷·마이크(🎙 시키기 막대, 1.6)뿐 "
+                  "(다른 앱 위 표시·모든 앱 보기·위치·SMS 없음)·음성 인식 서비스 queries",
                   re.search(r"canRetrieveWindowContent\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
                   and re.search(r"canPerformGestures\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
                   and re.search(r"accessibilityEventTypes\(0x[0-9a-f]+\)=0x0*820\b", accx) is not None
-                  and set(perms_co) <= {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"},
+                  and set(perms_co) <= {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
+                                        "android.permission.RECORD_AUDIO"}
+                  and "android.permission.RECORD_AUDIO" in perms_co
+                  and re.search(r"E: queries[\s\S]*android.speech.RecognitionService", mfco) is not None,
                   (perms_co, accx[-400:]))
             check("코치: 접근성 설명에 막는 앱·비밀번호·승인 안내 (설정 화면에서 찰스님이 읽는 글)",
                   all(w in strco for w in ("은행", "비밀번호", "카카오톡", "승인")), "")
