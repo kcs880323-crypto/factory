@@ -556,6 +556,19 @@ public class CoachService extends AccessibilityService {
             ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
             return;
         }
+        // 1.7: 사진 정리(캡처·중복)는 서버에 묻지 않고 폰 안에서 — 사진 정리 창이 개수를 보여 주고, 안드로이드 확인 창에서 허용해야 휴지통으로
+        boolean[] photos = CoachPolicy.photoCleanup(text);
+        if (photos != null) {
+            ui(() -> {
+                try {
+                    PhotoCleanActivity.start(this, photos[0], photos[1]);
+                    showMessage("🧹 사진 정리", "사진첩에서 찾는 중이에요 — 정리 창에서 확인해 주세요.", true);
+                } catch (RuntimeException e) {
+                    showMessage("시키기", "사진 정리 창을 열지 못했어요.", false);
+                }
+            });
+            return;
+        }
         CoachPolicy.Command cmd = null;
         try {
             CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/command", new JSONObject().put("text", text), 25_000);
@@ -574,6 +587,7 @@ public class CoachService extends AccessibilityService {
         }
         // 1.5: 찰스님이 직접 한 '카톡으로 ○○한테 … 보내 줘' 는 서버가 못 읽어도 카톡 보내기로 (전송은 [보내기 승인] 에서만)
         CoachPolicy.explicitKakao(cmd, text);
+        cmd.heard = text;
         runCommand(cmd);
     }
 
@@ -663,7 +677,7 @@ public class CoachService extends AccessibilityService {
                 performGlobalAction(GLOBAL_ACTION_HOME);
                 return sleep(600) ? null : "■ 멈췄어요.";
             case "open_app":
-                return openApp(a, cmd);
+                return openApp(a, cmd, s == null);
             case "click":
                 return click(a, s, cmd);
             case "type_text":
@@ -676,13 +690,23 @@ public class CoachService extends AccessibilityService {
         }
     }
 
-    private String openApp(CoachPolicy.Action a, CoachPolicy.Command cmd) {
+    /** initial = 시킨 말의 첫 동작(서버가 찰스님 말을 읽은 것), 아니면 화면을 보고 받은 계획의 동작. */
+    private String openApp(CoachPolicy.Action a, CoachPolicy.Command cmd, boolean initial) {
         String want = !a.pkg.isEmpty() ? a.pkg : cmd.pkg;
         String name = !a.appName.isEmpty() ? a.appName : cmd.appName;
         String pkg = CoachPolicy.matchApp(apps(), want, name);
         if (pkg == null) return "'" + (name.isEmpty() ? want : name) + "' 앱을 찾지 못했어요.";
         String label = label(pkg);
-        if (CoachPolicy.blockedForControl(pkg, label, cmd.kind)) return "🔒 '" + (label.isEmpty() ? pkg : label) + "'은(는) 시킬 수 없는 앱이에요.";
+        String shown = label.isEmpty() ? pkg : label;
+        boolean launchOnly = false;
+        if (CoachPolicy.blockedForControl(pkg, label, cmd.kind)) {
+            // 1.7 (찰스님 "여전히 카톡은 못 열어"): 찰스님이 직접 '카톡 열어 줘' 하면 대화 앱도 열기만 한다 — 그 안의 화면은 읽지도 누르지도 않고 멈춘다.
+            // 화면 글을 보고 받은 계획이 스스로 대화 앱을 열려는 것은 찰스님 말에 그 앱 이름이 있을 때만. 금융·인증 앱은 늘 막는다.
+            launchOnly = CoachPolicy.launchOnly(pkg, label, cmd.kind, cmd.explicit) && (initial || CoachPolicy.userNamed(cmd.heard, pkg, label));
+            if (!launchOnly) {
+                return "🔒 '" + shown + "'은(는) 시킬 수 없는 앱이에요." + (cmd.heard.isEmpty() ? "" : "\n들은 말: \u201c" + cmd.heard + "\u201d");
+            }
+        }
         Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
         if (i == null) return "'" + label + "' 앱을 열 수 없어요.";
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -691,7 +715,11 @@ public class CoachService extends AccessibilityService {
         } catch (RuntimeException e) {
             return "'" + label + "' 앱을 열 수 없어요.";
         }
-        progress("📱 " + (label.isEmpty() ? pkg : label) + " 여는 중…");
+        progress("📱 " + shown + " 여는 중…");
+        if (launchOnly) {
+            return "✅ '" + shown + "'을(를) 열었어요. 대화 앱이라 그 안의 화면은 읽지도 누르지도 않아요."
+                    + (CoachPolicy.KAKAO.equals(pkg) ? "\n보낼 땐 '카톡으로 엄마한테 곧 도착 보내 줘'처럼 말해 주세요 (전송은 [보내기 승인]에서)." : "");
+        }
         return sleep(1800) ? null : "■ 멈췄어요.";
     }
 

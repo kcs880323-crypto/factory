@@ -207,3 +207,6 @@
 - [x] **1.6** (찰스님 캡처 2장: 구글 음성 입력 창이 크게 뜸 → 빅스비처럼 아래 '듣는 중'만): CoachAskActivity 다시 씀 — 막대 모드(SpeechRecognizer 직접, 마이크 권한)·⌨ 글 모드·권한 거절 시 구글 창.
   url_app.py: coach 면 RECORD_AUDIO + RecognitionService queries, selftest 권한 검사 갱신. coach-v6.apk 전달.
   selftest 137/137, app-releases 게시(복호화 SAME). 찰스님 1.6 막대·1.5 카톡 실기 결과, 연락 창구(ba61) 답 기다림.
+- [ ] **1.7** (찰스님: 1.6 막대 OK, 카톡은 여전히 '시킬 수 없는 앱' + 사진첩 캡처·중복 사진 지우기 요청): 대화 앱 열기만(launchOnly·userNamed, 막힌 글에 '들은 말'),
+  사진 정리 창 PhotoCleanActivity(MediaStore·SHA-256 중복·createTrashRequest — 안드로이드 확인 창 허용 후 휴지통). 사진 보기 권한 3개 추가, selftest 검사 갱신.
+  CoachTests 137. coach-v7.apk 전달. selftest 진행 중($SP/selftestcoach7.log) → 통과하면 publish → app-releases.

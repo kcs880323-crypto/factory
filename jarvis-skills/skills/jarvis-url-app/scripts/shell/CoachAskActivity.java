@@ -356,7 +356,8 @@ public class CoachAskActivity extends Activity {
         title.setTextColor(INK);
         panel.addView(title);
         TextView hint = new TextView(this);
-        hint.setText("예: 이 상품 낮은가격순으로 정렬해 줘 · 유튜브 열어서 아이유 검색해 줘 · 카톡으로 엄마한테 곧 도착 보내 줘\n"
+        hint.setText("예: 이 상품 낮은가격순으로 정렬해 줘 · 유튜브 열어서 아이유 검색해 줘 · 카톡으로 엄마한테 곧 도착 보내 줘"
+                + " · 사진첩에서 캡처한 사진이랑 중복 사진 지워 줘\n"
                 + "결제·전송·삭제 같은 버튼은 확인 카드에서 직접 승인해야 눌러요.");
         hint.setTextSize(12.5f);
         hint.setTextColor(GRAY);

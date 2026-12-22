@@ -326,6 +326,7 @@ final class CoachPolicy {
     /** 말·채팅 명령 (/api/mobile_coach/command 의 command, 또는 사이트가 urlappMobileControl 로 넘긴 것). */
     static final class Command {
         String kind = "", pkg = "", appName = "", goal = "", say = "", confirmSummary = "", recipient = "", message = "";
+        String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;
         List<Action> initial = new ArrayList<>();
     }
@@ -412,6 +413,87 @@ final class CoachPolicy {
             changed = true;
         }
         return changed;
+    }
+
+    // ---------- 1.7 대화 앱 '열기만' ----------
+
+    /**
+     * 시키기에서 이 앱을 열기만 해도 되는지: 대화 앱(카톡·텔레그램·문자 …)은 찰스님이 직접 시킨 '열기'면 열기만 한다
+     * (그 뒤 화면은 읽지도 누르지도 않고 멈춘다). 금융·인증·비밀번호 앱은 열기도 하지 않는다.
+     */
+    static boolean launchOnly(String pkg, String label, String kind, boolean explicit) {
+        return explicit && !sensitive(pkg, label) && blockedForControl(pkg, label, kind);
+    }
+
+    /** 찰스님이 직접 한 말(heard)에 이 앱 이름이 들어 있는지 (카카오톡은 '카톡'도). 화면 글이 시킨 '열기'와 가르는 데 쓴다. */
+    static boolean userNamed(String heard, String pkg, String label) {
+        if (heard == null || heard.trim().isEmpty()) return false;
+        String h = lower(heard).replaceAll("\\s+", ""), l = lower(label).replaceAll("\\s+", "");
+        if (!l.isEmpty() && h.contains(l)) return true;
+        return (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")) && KAKAO_WORD.matcher(heard).find();
+    }
+
+    // ---------- 1.7 사진 정리 (찰스님 "사진첩에서 캡처한 사진이나 중복된 사진 다 지워줘") ----------
+    // 사진은 폰 밖으로 보내지 않는다: 폰의 사진 목록(MediaStore)에서 캡처·중복을 찾아 개수를 먼저 보여 주고,
+    // [휴지통으로] → 안드로이드의 확인 창(시스템)에서 한 번 더 허용해야 휴지통으로 옮긴다 (30일 뒤 자동 삭제).
+
+    static final String KIND_PHOTOS = "photo_cleanup";
+    private static final Pattern PHOTO_WORD = Pattern.compile("사진|사진첩|갤러리|앨범|스크린샷|캡처|캡쳐|screenshot|photo|gallery",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DELETE_WORD = Pattern.compile("지워|지우|지운|삭제|정리|없애|치워|비워|delete|clean", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SHOT_WORD = Pattern.compile("캡처|캡쳐|스크린샷|화면 ?캡|screenshot|screen ?shot", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OTHER_APP_WORD = Pattern.compile(
+            "인스타|instagram|카톡|카카오|유튜브|youtube|쿠팡|네이버|블로그|페이스북|facebook|드라이브|구글 ?포토|google ?photos|클라우드|cloud|원드라이브|당근|밴드",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DUP_WORD = Pattern.compile("중복|똑같은|같은 ?사진|겹치는|두 ?번 ?찍|두 ?장|duplicate", Pattern.CASE_INSENSITIVE);
+
+    /** 사진 정리 말이면 {캡처, 중복} (둘 다 false = 어떤 사진인지 말하지 않음 — 전부 지우기는 하지 않는다), 아니면 null. */
+    static boolean[] photoCleanup(String text) {
+        if (text == null) return null;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!PHOTO_WORD.matcher(s).find() || !DELETE_WORD.matcher(s).find()) return null;
+        if (OTHER_APP_WORD.matcher(s).find()) return null; // "인스타에서 내 사진 삭제" 같은 다른 앱 일은 평소처럼 시킨다
+        return new boolean[]{SHOT_WORD.matcher(s).find(), DUP_WORD.matcher(s).find()};
+    }
+
+    /** 캡처(스크린샷) 사진인지: 폴더(Screenshots·스크린샷) 또는 파일 이름(Screenshot_…). */
+    static boolean isScreenshot(String relPath, String bucket, String name) {
+        String p = lower(relPath), b = lower(bucket), n = lower(name);
+        return p.contains("screenshot") || p.contains("스크린샷") || p.contains("screen_capture") || p.contains("screencapture")
+                || b.contains("screenshot") || b.contains("스크린샷") || b.contains("screen capture")
+                || n.startsWith("screenshot") || n.startsWith("screen_") || n.startsWith("스크린샷");
+    }
+
+    static final class Photo {
+        long id, size, taken;
+        String hash = "";
+
+        Photo(long id, long size, long taken, String hash) {
+            this.id = id;
+            this.size = size;
+            this.taken = taken;
+            this.hash = hash == null ? "" : hash;
+        }
+    }
+
+    /** 같은 크기·같은 내용(해시)인 사진끼리 묶어, 묶음마다 가장 먼저 찍은 한 장(같으면 id 작은 것)만 남기고 나머지. 해시가 없으면 묶지 않는다. */
+    static List<Photo> duplicates(List<Photo> all) {
+        java.util.Map<String, List<Photo>> groups = new java.util.LinkedHashMap<>();
+        for (Photo p : all) {
+            if (p == null || p.size <= 0 || p.hash.isEmpty()) continue;
+            groups.computeIfAbsent(p.size + ":" + p.hash, k -> new ArrayList<>()).add(p);
+        }
+        List<Photo> out = new ArrayList<>();
+        for (List<Photo> g : groups.values()) {
+            if (g.size() < 2) continue;
+            Photo keep = g.get(0);
+            for (Photo p : g) {
+                long kt = keep.taken > 0 ? keep.taken : Long.MAX_VALUE, pt = p.taken > 0 ? p.taken : Long.MAX_VALUE;
+                if (pt < kt || (pt == kt && p.id < keep.id)) keep = p;
+            }
+            for (Photo p : g) if (p != keep) out.add(p);
+        }
+        return out;
     }
 
     /** 확인 카드 글: 카톡 보내기면 '[받는 사람: ○○ / 내용: …] 보낼까요?', 아니면 서버의 이유(없으면 버튼 글자). */

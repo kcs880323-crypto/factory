@@ -182,6 +182,50 @@ public class CoachTests {
         check("텔레그램·문자는 그대로 막힘", !CoachPolicy.explicitKakao(tg, tg.goal)
                 && CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", CoachPolicy.KIND_KAKAO), "");
 
+        System.out.println("대화 앱 '열기만' (1.7)");
+        check("직접 시킨 카톡 열기 → 열기만", CoachPolicy.launchOnly(CoachPolicy.KAKAO, "카카오톡", "", true), "");
+        check("카톡 보내기(kakao_send)는 열기만이 아니라 그대로 진행", !CoachPolicy.launchOnly(CoachPolicy.KAKAO, "카카오톡", CoachPolicy.KIND_KAKAO, true), "");
+        check("직접 시킨 게 아니면 열지 않음", !CoachPolicy.launchOnly(CoachPolicy.KAKAO, "카카오톡", "", false), "");
+        check("은행·인증 앱은 열기도 안 함", !CoachPolicy.launchOnly("com.kbstar.kbbank", "KB스타뱅킹", "", true)
+                && !CoachPolicy.launchOnly("com.sampleapp", "PASS", "", true), "");
+        check("보통 앱은 '열기만' 대상 아님 (그냥 시킨다)", !CoachPolicy.launchOnly("com.google.android.youtube", "YouTube", "", true), "");
+
+        System.out.println("사진 정리 말 (1.7)");
+        boolean[] p1 = CoachPolicy.photoCleanup("내 사진첩에서 캡처한 사진 다 지워줘");
+        check("'사진첩에서 캡처한 사진 다 지워줘' → 캡처", p1 != null && p1[0] && !p1[1], p1 == null ? null : Arrays.toString(p1));
+        boolean[] p2 = CoachPolicy.photoCleanup("중복된 사진 정리해 줘");
+        check("'중복된 사진 정리해 줘' → 중복", p2 != null && !p2[0] && p2[1], p2 == null ? null : Arrays.toString(p2));
+        boolean[] p3 = CoachPolicy.photoCleanup("갤러리에서 스크린샷이랑 똑같은 사진 삭제해");
+        check("'스크린샷이랑 똑같은 사진 삭제해' → 둘 다", p3 != null && p3[0] && p3[1], p3 == null ? null : Arrays.toString(p3));
+        boolean[] p4 = CoachPolicy.photoCleanup("사진 다 지워 줘");
+        check("'사진 다 지워 줘' → 어떤 사진인지 모름 (전부 지우기 안 함)", p4 != null && !p4[0] && !p4[1], p4 == null ? null : Arrays.toString(p4));
+        check("지우기 말이 없으면 아님 ('캡처한 사진 보여 줘', '유튜브 열어 줘')",
+                CoachPolicy.photoCleanup("캡처한 사진 보여 줘") == null && CoachPolicy.photoCleanup("유튜브 열어 줘") == null
+                        && CoachPolicy.photoCleanup(null) == null, "");
+        check("다른 앱 일은 사진 정리가 아님 ('인스타에서 내 사진 삭제해 줘')", CoachPolicy.photoCleanup("인스타에서 내 사진 삭제해 줘") == null
+                && CoachPolicy.photoCleanup("카톡 사진 지워 줘") == null, "");
+        check("직접 말에 앱 이름: '카톡 열어 줘' → 카카오톡", CoachPolicy.userNamed("카톡 열어 줘", CoachPolicy.KAKAO, "카카오톡")
+                && CoachPolicy.userNamed("텔레그램 켜 줘", "org.telegram.messenger", "Telegram") == false
+                && CoachPolicy.userNamed("텔레그램 켜 줘", "org.telegram.messenger", "텔레그램")
+                && !CoachPolicy.userNamed("유튜브 열어 줘", CoachPolicy.KAKAO, "카카오톡") && !CoachPolicy.userNamed("", CoachPolicy.KAKAO, "카카오톡"), "");
+        check("캡처 사진 알아보기: 폴더·이름", CoachPolicy.isScreenshot("DCIM/Screenshots/", "Screenshots", "a.jpg")
+                && CoachPolicy.isScreenshot("Pictures/", "Camera", "Screenshot_20261222-100101_YouTube.jpg")
+                && CoachPolicy.isScreenshot("Pictures/스크린샷/", "스크린샷", "x.png")
+                && !CoachPolicy.isScreenshot("DCIM/Camera/", "Camera", "20261222_100101.jpg")
+                && !CoachPolicy.isScreenshot(null, null, null), "");
+        List<CoachPolicy.Photo> ph = Arrays.asList(new CoachPolicy.Photo(1, 100, 3000, "aa"), new CoachPolicy.Photo(2, 100, 1000, "aa"),
+                new CoachPolicy.Photo(3, 100, 2000, "aa"), new CoachPolicy.Photo(4, 100, 1000, "bb"), new CoachPolicy.Photo(5, 200, 1000, "aa"),
+                new CoachPolicy.Photo(6, 300, 0, ""), new CoachPolicy.Photo(7, 300, 0, ""), new CoachPolicy.Photo(8, 400, 0, "cc"),
+                new CoachPolicy.Photo(9, 400, 0, "cc"));
+        List<CoachPolicy.Photo> dup = CoachPolicy.duplicates(ph);
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (CoachPolicy.Photo x : dup) ids.add(x.id);
+        check("중복: 같은 크기·같은 내용끼리, 가장 먼저 찍은 한 장(2번)은 남김 — 1·3번만", ids.contains(1L) && ids.contains(3L) && !ids.contains(2L),
+                ids);
+        check("중복: 내용이 다르거나(4) 크기가 다르면(5) 아님, 해시 없으면(6·7) 묶지 않음", !ids.contains(4L) && !ids.contains(5L)
+                && !ids.contains(6L) && !ids.contains(7L), ids);
+        check("중복: 찍은 시각이 없으면 id 작은 것(8)을 남김", ids.contains(9L) && !ids.contains(8L) && ids.size() == 3, ids);
+
         System.out.println("앱 찾기 (설치된 앱 이름으로, 대소문자·띄어쓰기 무시)");
         List<String[]> apps = Arrays.asList(new String[]{"com.google.android.youtube", "YouTube"},
                 new String[]{"com.google.android.apps.youtube.music", "YouTube Music"},

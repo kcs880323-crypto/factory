@@ -1119,7 +1119,15 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:windowSoftInputMode="stateVisible|adjustResize"
-            android:label="@string/coach_ask" />"""
+            android:label="@string/coach_ask" />
+        <activity
+            android:name="app.jarvis.urlapp.PhotoCleanActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:taskAffinity="{app_id}.coach"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:label="@string/app_name" />"""
         launcher_q = """
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -1134,6 +1142,11 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
         </intent>"""
         if "RECORD_AUDIO" not in card_perm:
             card_perm += '\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />'
+        # 1.7 (찰스님 "사진첩에서 캡처한 사진이나 중복된 사진 다 지워 줘"): 사진 정리 창이 폰의 사진 목록만 읽는다(폰 밖으로 보내지 않음).
+        # 지우기는 MediaStore 휴지통 요청 → 안드로이드 확인 창에서 허용해야 (쓰기 권한·모든 파일 권한은 쓰지 않는다).
+        card_perm += ('\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />'
+                      '\n    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />'
+                      '\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />')
         queries = (queries.replace("\n    </queries>", launcher_q + "\n    </queries>") if queries
                    else "\n    <queries>" + launcher_q + "\n    </queries>")
     # 호출어 앱의 네이티브 라이브러리(Vosk·JNA)는 설치할 때 풀어 둔다 (APK 안에 압축해 넣으므로)
@@ -3459,7 +3472,7 @@ def cmd_build(args):
             "이어 붙이고(폰 인식 엔진도 같은 말 안에서 다시 켜 조각 글을 잇고, 쉼 뒤 엔진이 중간 글을 새로 써도 앞 글을 먼저 모은다), "
             "말 끝 '보내'·'전송'이나 사이트의 window.urlappCallSendNow() 면 바로 보낸다)")
     if opt["coach"]:
-        say("  모바일 라이브 코치: 있음 (접근성 서비스 '자비스 코치' — 폰 설정의 접근성을 켜면 코치도 켜진다(앱의 '코치 켜기'로 끄고 켬). 🎙 시키기는 아래 '듣는 중' 막대(마이크 권한). "
+        say("  모바일 라이브 코치: 있음 (접근성 서비스 '자비스 코치' — 폰 설정의 접근성을 켜면 코치도 켜진다(앱의 '코치 켜기'로 끄고 켬). 🎙 시키기는 아래 '듣는 중' 막대(마이크 권한), '사진첩 캡처·중복 사진 지워 줘'는 사진 정리 창(사진 보기 권한, 안드로이드 확인 창에서 허용해야 휴지통으로). "
             "작은 얼굴 버블(접근성 오버레이, 다른 앱 위 표시 권한 없음)·글자 말풍선만 조용히 [🔊 듣기][✨ 지금 봐줘][🎙 시키기][😴 30분][✕], "
             "자동 코칭 POST /api/mobile_coach/analyze (화면이 바뀌면 12초 간격), 시키기 /command → /plan 최대 10번. "
             "금융·결제·인증서·비밀번호 앱은 읽지도 보내지도 시키지도 않음(0바이트), 카톡·텔레그램·문자는 평소 보지 않고 직접 시킨 카톡 보내기만, "
@@ -4475,20 +4488,26 @@ def cmd_selftest(args):
                   and "android.intent.category.LAUNCHER" in block(mff, SHELL_CLASS)
                   and "android.accessibilityservice.AccessibilityService" in svc_co and "urlapp_coach_service" in resco
                   and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachAskActivity")) is not None
+                  and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.PhotoCleanActivity")) is not None
                   and re.search(r"E: queries[\s\S]*android.intent.category.LAUNCHER", mfco) is not None
                   and "app.jarvis.urlapp.CoachSettingsActivity" in scco and '"coach"' in scco
                   and cfgco.get("coach", {}).get("interval_sec") == 12
                   and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexco for c in ("CoachService", "CoachPolicy", "CoachApi",
-                                                                                   "CoachAskActivity", "CoachSettingsActivity"))
+                                                                                   "CoachAskActivity", "CoachSettingsActivity",
+                                                                                   "PhotoCleanActivity"))
                   and b"urlappMobileControl" in dexco and b"/api/mobile_coach/plan" in dexco and b"/api/mobile_coach/analyze" in dexco,
                   (svc_co[:300], cfgco.get("coach")))
-            check("코치: 화면 글자 읽기·손짓·창/내용 바뀜만, 권한은 인터넷·마이크(🎙 시키기 막대, 1.6)뿐 "
-                  "(다른 앱 위 표시·모든 앱 보기·위치·SMS 없음)·음성 인식 서비스 queries",
+            check("코치: 화면 글자 읽기·손짓·창/내용 바뀜만, 권한은 인터넷·마이크(🎙 시키기 막대, 1.6)·사진 보기(사진 정리, 1.7 — "
+                  "옛 저장소 권한은 안드로이드 12까지만)뿐 (다른 앱 위 표시·모든 앱 보기·모든 파일·쓰기·위치·SMS 없음)·음성 인식 서비스 queries",
                   re.search(r"canRetrieveWindowContent\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
                   and re.search(r"canPerformGestures\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
                   and re.search(r"accessibilityEventTypes\(0x[0-9a-f]+\)=0x0*820\b", accx) is not None
                   and set(perms_co) <= {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
-                                        "android.permission.RECORD_AUDIO"}
+                                        "android.permission.RECORD_AUDIO", "android.permission.READ_MEDIA_IMAGES",
+                                        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+                                        "android.permission.READ_EXTERNAL_STORAGE"}
+                  and "android.permission.READ_MEDIA_IMAGES" in perms_co
+                  and re.search(r'READ_EXTERNAL_STORAGE"[^\n]*\n\s+A: [^\n]*maxSdkVersion\(0x[0-9a-f]+\)=(?:\(type 0x10\)0x20|32)', mfco) is not None
                   and "android.permission.RECORD_AUDIO" in perms_co
                   and re.search(r"E: queries[\s\S]*android.speech.RecognitionService", mfco) is not None,
                   (perms_co, accx[-400:]))
