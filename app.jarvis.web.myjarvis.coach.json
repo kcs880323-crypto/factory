@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 30,
- "version_name": "1.30",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v30.bin",
- "sha256": "ebe2df0d74079785e1aae0f9d28dceb8faeea70eac7574620dff5987d408aaaa",
- "size": 681553,
- "notes": "파일 정리와 예약 도움을 고쳤어요. 막히면 다른 방법을 찾아봐요.",
- "published_at": "2026-12-22 14:35",
+ "version_code": 31,
+ "version_name": "1.31",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v31.bin",
+ "sha256": "18a901ffb787f1b2a64ba56fcb2b242addfeb2c8be30ed3f716d5178586a82b9",
+ "size": 697937,
+ "notes": "이어서 말하기가 하던 일과 이어지게, 식당 예약 검색 고침, 하는 중 고쳐 말하기",
+ "published_at": "2026-12-22 15:05",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "c373e5e5df3af7b22882b7c94db69e8465210d709779897aac0f44a2c5ad767a"
+ "apk_sha256": "75c8bf0b21774074d83d7a84740eb47cbaa08d77e6364195be2c1510b02411a7"
 }
