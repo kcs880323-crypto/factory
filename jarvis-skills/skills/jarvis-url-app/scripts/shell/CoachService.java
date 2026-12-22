@@ -1,0 +1,1416 @@
+package app.jarvis.urlapp;
+
+// 모바일 라이브 코치 (--coach, '자비스 코치' 앱 — 찰스님 2026-12-22 "따로 앱으로 라이브코치 만들어줘").
+// PC 요청 20261221-145449-server-5c03 (얼굴 버블 + 접근성 코칭·앱 제어) · 155709-server-2af8 (말·채팅으로 앱 제어, 카톡은 확인 후 전송).
+//
+//  - 접근성 서비스가 화면 위에 작은 얼굴(56dp, 자비스 아이콘)을 띄운다 (접근성 오버레이 — '다른 앱 위에 표시' 권한이 따로 필요 없다).
+//    링 색: 지켜보는 중 청록 · 생각 중 파랑 · 팁 도착 황금 · 민감 앱 보호 중 회색(🔒 눈감기) · 쉬는 중 진회색 · 시키는 중 보라 · 로그인 필요 빨강.
+//    끌어서 옮기고, 누르면 말풍선, 길게 누르면 코치 끄기.
+//  - 말풍선(글자만 조용히, 자동 음성 없음): [🔊 듣기] [✨ 지금 봐줘] [🎙 시키기] [😴 30분] [✕]
+//  - 자동 코칭: 화면이 바뀌고 잠잠해지면(최소 12초 간격) 지금 앱의 이름·제목·노드(최대 60개)를 /api/mobile_coach/analyze 로.
+//  - 시키기: /api/mobile_coach/command 로 명령을 읽고(카톡 보내기·앱 열기 등) /api/mobile_coach/plan 을 최대 10번 — 답의 동작
+//    (click·type_text·scroll·back·home·open_app·wait·ask_user·done)을 차례로. confirm_required 이거나 버튼 글자가 위험해 보이면
+//    확인 카드에서 찰스님이 [실행 허용]/[보내기 승인]을 직접 누를 때만 누른다 (90초 안 누르면 취소).
+//  - 안전선은 CoachPolicy: 금융·결제·인증·비밀번호 앱은 읽지도 보내지도 시키지도 않고(0바이트), 메신저는 평소 보기에서 막고
+//    직접 시킨 카톡 보내기만, 비밀번호 칸은 비워 보내고 입력하지 않는다.
+//  - 코치 스위치(기본 끔)를 끄면 이벤트를 아예 받지 않는다 (접근성 설정을 켜 두어도).
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.GestureDescription;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.text.method.ScrollingMovementMethod;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+public class CoachService extends AccessibilityService {
+    static final String PREFS = "urlapp_coach";
+    static final int EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+    static final long SETTLE_MS = 1500, SETTLE_MAX_MS = 5000, AUTO_GAP_MS = 12_000, TIP_SHOW_MS = 15_000;
+    static final long SNOOZE_MS = 30 * 60_000L, AUTH_BACKOFF_MS = 10 * 60_000L, CONFIRM_WAIT_S = 90;
+
+    static volatile CoachService instance;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private HandlerThread planThread;
+    private Handler plan;
+
+    private WindowManager wm;
+    private FrameLayout face;
+    private TextView badge;
+    private GradientDrawable ring;
+    private WindowManager.LayoutParams faceLp, balloonLp;
+    private LinearLayout balloon, rowMain, rowMain2, rowConfirm, rowRun;
+    private TextView bTitle, bText, bAction, bAllow;
+
+    private volatile long lastEventAt, pendingSince;
+    private String fgPkg = "", lastSig = "";
+    private long lastAnalyzeAt, authFailAt;
+    private boolean analyzing, loginWarned;
+    private volatile boolean planRunning, planStop;
+    private CoachPolicy.Tip lastTip;
+    private String ringState = "watch";
+    private volatile ArrayBlockingQueue<Boolean> confirmQ;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private String ttsPending;
+    private List<String[]> appsCache;
+    private long appsAt;
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** 코치 스위치 (기본 끔). */
+    static boolean on(Context c) {
+        return prefs(c).getBoolean("on", false);
+    }
+
+    static boolean auto(Context c) {
+        return prefs(c).getBoolean("auto", true);
+    }
+
+    static long snoozeUntil(Context c) {
+        return prefs(c).getLong("snooze_until", 0);
+    }
+
+    static void setOn(Context c, boolean v) {
+        prefs(c).edit().putBoolean("on", v).remove("snooze_until").apply();
+        CoachService s = instance;
+        if (s != null) s.main.post(s::applyOn);
+    }
+
+    static void setAuto(Context c, boolean v) {
+        prefs(c).edit().putBoolean("auto", v).apply();
+    }
+
+    static void wake(Context c) {
+        prefs(c).edit().remove("snooze_until").apply();
+        CoachService s = instance;
+        if (s != null) s.main.post(s::applyOn);
+    }
+
+    /** 접근성 설정에서 이 서비스가 켜져 있는지. */
+    static boolean accessibilityOn(Context c) {
+        if (instance != null) return true;
+        try {
+            String list = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            String me = c.getPackageName() + "/" + CoachService.class.getName();
+            return list != null && (list.contains(me) || list.contains(c.getPackageName() + "/.CoachService"));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** 시키기 창·사이트(urlappMobileControl)에서: 글로 시킨 일. 코치가 꺼져 있으면 false. */
+    static boolean goal(Context c, String text) {
+        CoachService s = instance;
+        if (s == null || !on(c) || text == null || text.trim().isEmpty()) return false;
+        String t = text.trim();
+        if (t.length() > CoachPolicy.GOAL_MAX) t = t.substring(0, CoachPolicy.GOAL_MAX);
+        final String goal = t;
+        s.plan.postDelayed(() -> s.runGoal(goal), 900); // 시키기 창이 닫히고 원래 앱이 앞에 오기를 기다린다
+        return true;
+    }
+
+    /** 사이트가 /api/mobile_coach/command 로 읽어 넘긴 명령. */
+    static boolean command(Context c, CoachPolicy.Command cmd) {
+        CoachService s = instance;
+        if (s == null || !on(c) || cmd == null) return false;
+        s.plan.post(() -> s.runCommand(cmd));
+        return true;
+    }
+
+    // ---------- 생명 주기 ----------
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        instance = this;
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        planThread = new HandlerThread("coach-plan");
+        planThread.start();
+        plan = new Handler(planThread.getLooper());
+        applyOn();
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        shutdown();
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        shutdown();
+        super.onDestroy();
+    }
+
+    private void shutdown() {
+        if (instance == this) instance = null;
+        planStop = true;
+        ArrayBlockingQueue<Boolean> q = confirmQ;
+        if (q != null) q.offer(false);
+        main.removeCallbacksAndMessages(null);
+        removeOverlay();
+        if (tts != null) {
+            try {
+                tts.shutdown();
+            } catch (RuntimeException ignored) {
+                // 이미 닫힘
+            }
+            tts = null;
+        }
+        if (planThread != null) planThread.quitSafely();
+        net.shutdownNow();
+    }
+
+    @Override
+    public void onInterrupt() {
+        // 읽어 주기를 하지 않으므로 멈출 것이 없다
+    }
+
+    /** 스위치에 맞게: 켜면 이벤트를 받고 얼굴을 띄운다, 끄면 이벤트도 얼굴도 없다. */
+    void applyOn() {
+        boolean on = on(this);
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info != null) {
+                info.eventTypes = on ? EVENTS : 0;
+                setServiceInfo(info);
+            }
+        } catch (RuntimeException ignored) {
+            // 연결 중
+        }
+        if (!on) {
+            planStop = true;
+            answerConfirm(false);
+            removeOverlay();
+            return;
+        }
+        showFace();
+        refreshRing();
+    }
+
+    private boolean snoozed() {
+        return System.currentTimeMillis() < snoozeUntil(this);
+    }
+
+    // ---------- 이벤트 ----------
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e == null || !on(this)) return;
+        CharSequence p = e.getPackageName();
+        if (p == null) return;
+        String pkg = p.toString();
+        if (pkg.equals(getPackageName()) || pkg.equals("com.android.systemui")) return;
+        long now = System.currentTimeMillis();
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !pkg.equals(fgPkg) && !isIme(pkg)) {
+            fgPkg = pkg;
+            onForeground();
+        }
+        lastEventAt = now;
+        if (pendingSince == 0) pendingSince = now;
+        main.removeCallbacks(settle);
+        long at = Math.min(SETTLE_MS, Math.max(0, pendingSince + SETTLE_MAX_MS - now));
+        main.postDelayed(settle, at);
+    }
+
+    private boolean isIme(String pkg) {
+        String p = pkg.toLowerCase(Locale.ROOT);
+        return p.contains("inputmethod") || p.contains("honeyboard") || p.contains("keyboard") || p.endsWith(".ime");
+    }
+
+    private void onForeground() {
+        if (planRunning) return;
+        if (lastTip != null && balloon != null && balloon.getParent() != null && rowConfirm.getVisibility() != View.VISIBLE) hideBalloon();
+        refreshRing();
+    }
+
+    /** 앞에 있는 앱에 맞는 링 색. */
+    private void refreshRing() {
+        if (face == null) return;
+        if (planRunning) setRing("run");
+        else if (snoozed()) setRing("rest");
+        else if (!fgPkg.isEmpty() && CoachPolicy.blockedForWatch(fgPkg, label(fgPkg))) setRing("private");
+        else if (authFailAt > 0 && System.currentTimeMillis() - authFailAt < AUTH_BACKOFF_MS) setRing("error");
+        else setRing("watch");
+    }
+
+    private final Runnable settle = new Runnable() {
+        @Override
+        public void run() {
+            pendingSince = 0;
+            if (!on(CoachService.this) || planRunning || analyzing || confirmQ != null) return;
+            if (snoozed() || !auto(CoachService.this)) return;
+            if (authFailAt > 0 && System.currentTimeMillis() - authFailAt < AUTH_BACKOFF_MS) return;
+            long gap = System.currentTimeMillis() - lastAnalyzeAt;
+            if (gap < AUTO_GAP_MS) {
+                main.postDelayed(this, AUTO_GAP_MS - gap);
+                return;
+            }
+            Screen s = capture(null, false);
+            if (s == null || s.own) return;
+            if (s.blocked) {
+                setRing("private");
+                return;
+            }
+            if (s.nodes.length() == 0 || s.sig.equals(lastSig)) return;
+            analyze(s, false);
+        }
+    };
+
+    // ---------- 화면 읽기 ----------
+
+    /** 읽은 화면: 앱·이름·제목·보낼 노드, 그리고 동작에 쓸 실제 노드 (보낸 순서 그대로). */
+    static final class Screen {
+        String pkg = "", label = "", title = "", sig = "";
+        boolean blocked, own;
+        JSONArray nodes = new JSONArray();
+        final List<AccessibilityNodeInfo> refs = new ArrayList<>();
+        final Map<String, Integer> index = new HashMap<>();
+    }
+
+    private boolean okRoot(AccessibilityNodeInfo r) {
+        if (r == null || r.getPackageName() == null) return false;
+        String p = r.getPackageName().toString();
+        return !p.equals("com.android.systemui");
+    }
+
+    /** 앞에 있는 앱 창의 맨 위 노드 (우리 얼굴·시스템 막대는 빼고). */
+    private AccessibilityNodeInfo appRoot() {
+        AccessibilityNodeInfo r = null;
+        try {
+            r = getRootInActiveWindow();
+        } catch (RuntimeException ignored) {
+            // 창이 바뀌는 중
+        }
+        if (okRoot(r) && !getPackageName().contentEquals(r.getPackageName())) return r;
+        try {
+            List<AccessibilityWindowInfo> ws = getWindows();
+            for (int pass = 0; pass < 2; pass++) {
+                for (AccessibilityWindowInfo w : ws) {
+                    if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    if (pass == 0 && !(w.isActive() || w.isFocused())) continue;
+                    AccessibilityNodeInfo x = w.getRoot();
+                    if (okRoot(x) && !getPackageName().contentEquals(x.getPackageName())) return x;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 창 목록을 못 읽음
+        }
+        return okRoot(r) ? r : null; // 우리 앱(자비스 코치 화면)이 앞일 때
+    }
+
+    String label(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        try {
+            PackageManager pm = getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * 지금 화면을 읽는다. kind: 시키기의 명령 종류(카톡 보내기면 카톡을 연다), forControl: 시키기인지(평소 보기와 막는 앱이 다르다).
+     * 막는 앱이면 노드는 하나도 읽지 않는다 (blocked=true).
+     */
+    Screen capture(String kind, boolean forControl) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        Screen s = new Screen();
+        s.pkg = String.valueOf(root.getPackageName());
+        s.label = label(s.pkg);
+        if (s.pkg.equals(getPackageName())) {
+            s.own = true;
+            return s;
+        }
+        s.blocked = forControl ? CoachPolicy.blockedForControl(s.pkg, s.label, kind) : CoachPolicy.blockedForWatch(s.pkg, s.label);
+        if (s.blocked) return s;
+        try {
+            AccessibilityWindowInfo w = root.getWindow();
+            CharSequence t = w == null ? null : w.getTitle();
+            s.title = t == null ? "" : CoachPolicy.clean(t.toString(), false);
+        } catch (RuntimeException ignored) {
+            s.title = "";
+        }
+        // 넓이 우선으로 최대 600개를 훑고, 누르거나 쓸 수 있는 노드 먼저, 남는 자리에 글자 노드 (모두 60개까지, 화면 순서대로)
+        List<AccessibilityNodeInfo> all = new ArrayList<>();
+        List<Boolean> interactive = new ArrayList<>();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen < 600) {
+            AccessibilityNodeInfo n = q.poll();
+            seen++;
+            if (n == null || !n.isVisibleToUser()) continue;
+            boolean act = n.isClickable() || n.isEditable();
+            boolean hasText = (n.getText() != null && n.getText().length() > 0)
+                    || (n.getContentDescription() != null && n.getContentDescription().length() > 0);
+            if (act || hasText) {
+                all.add(n);
+                interactive.add(act);
+            }
+            for (int i = 0; i < n.getChildCount(); i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) q.add(c);
+            }
+        }
+        boolean[] pick = new boolean[all.size()];
+        int count = 0;
+        for (int i = 0; i < all.size() && count < CoachPolicy.MAX_NODES; i++) if (interactive.get(i)) { pick[i] = true; count++; }
+        for (int i = 0; i < all.size() && count < CoachPolicy.MAX_NODES; i++) if (!pick[i]) { pick[i] = true; count++; }
+        Rect r = new Rect();
+        for (int i = 0; i < all.size(); i++) {
+            if (!pick[i]) continue;
+            AccessibilityNodeInfo n = all.get(i);
+            String id = CoachPolicy.shortId(n.getViewIdResourceName());
+            if (id.isEmpty()) id = "n" + s.refs.size();
+            String key = id;
+            for (int k = 2; s.index.containsKey(key); k++) key = id + "#" + k;
+            n.getBoundsInScreen(r);
+            try {
+                s.nodes.put(CoachPolicy.node(key, str(n.getText()), str(n.getContentDescription()),
+                        n.getClassName() == null ? "" : n.getClassName().toString(), n.isClickable(), n.isEditable(),
+                        n.isPassword(), r.left, r.top, r.right, r.bottom));
+            } catch (Exception ignored) {
+                continue;
+            }
+            s.index.put(key, s.refs.size());
+            s.refs.add(n);
+        }
+        s.sig = CoachPolicy.signature(s.pkg, s.nodes);
+        return s;
+    }
+
+    private static String str(CharSequence c) {
+        return c == null ? "" : c.toString();
+    }
+
+    // ---------- 자동·수동 코칭 ----------
+
+    private void analyze(Screen s, boolean manual) {
+        analyzing = true;
+        lastAnalyzeAt = System.currentTimeMillis();
+        lastSig = s.sig;
+        setRing("think");
+        final JSONObject body = new JSONObject();
+        try {
+            body.put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
+                    .put("manual", manual).put("question", "").put("cooldown_sec", 60);
+        } catch (Exception ignored) {
+            // 넣을 수 없는 값 없음
+        }
+        net.execute(() -> {
+            CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, 25_000);
+            main.post(() -> onAnalyzed(res, manual));
+        });
+    }
+
+    private void onAnalyzed(CoachApi.Res res, boolean manual) {
+        analyzing = false;
+        if (face == null) return;
+        if (res.code == 401 || res.code == 403) {
+            authFailAt = System.currentTimeMillis();
+            setRing("error");
+            if (manual || !loginWarned) {
+                loginWarned = true;
+                showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 자비스에 로그인해 주세요. 로그인하면 코치가 다시 봐 드려요.", false);
+            }
+            return;
+        }
+        authFailAt = 0;
+        if (!res.ok()) {
+            refreshRing();
+            if (manual) showMessage("연결 안 됨", "코치 서버에 닿지 못했어요 (" + res.why + "). 잠시 뒤 다시 눌러 주세요.", false);
+            return;
+        }
+        CoachPolicy.Tip t = CoachPolicy.tip(res.body);
+        switch (t.state) {
+            case "tip":
+                lastTip = t;
+                setRing("tip");
+                showTip(t, !manual);
+                break;
+            case "private":
+                setRing("private");
+                if (manual) showMessage("🔒 민감한 화면", "이 화면은 서버도 보호 화면으로 봤어요. 코칭하지 않아요.", false);
+                break;
+            case "disabled":
+                setRing("rest");
+                if (manual) showMessage("코치가 꺼져 있어요", "자비스 PC 쪽에서 모바일 코치가 꺼져 있어요.", false);
+                break;
+            default:
+                refreshRing();
+                if (manual) showMessage("💬 지금은 팁이 없어요", "이 화면에서는 특별히 드릴 말이 없어요. 필요하면 🎙 시키기로 말씀해 주세요.", false);
+        }
+    }
+
+    /** ✨ 지금 봐줘 */
+    private void lookNow() {
+        if (planRunning) return;
+        Screen s = capture(null, false);
+        if (s == null) {
+            showMessage("화면을 못 읽었어요", "잠시 뒤 다시 눌러 주세요.", false);
+            return;
+        }
+        if (s.own) {
+            showMessage("다른 앱에서 눌러 주세요", "코칭을 받을 앱(쇼핑·지도·유튜브 등)을 연 뒤 ✨ 지금 봐줘를 눌러 주세요.", false);
+            return;
+        }
+        if (s.blocked) {
+            setRing("private");
+            showMessage("🔒 이 앱은 보지 않아요", "금융·결제·인증·비밀번호 앱과 카톡·텔레그램·문자는 읽지도, 서버로 보내지도 않아요.", false);
+            return;
+        }
+        showMessage("🤔 보는 중…", "지금 화면을 보고 있어요.", false);
+        analyze(s, true);
+    }
+
+    // ---------- 시키기 (plan 루프 — plan 스레드에서) ----------
+
+    private void runGoal(String text) {
+        if (planRunning) {
+            ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
+            return;
+        }
+        CoachPolicy.Command cmd = null;
+        try {
+            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/command", new JSONObject().put("text", text), 25_000);
+            if (r.code == 401 || r.code == 403) {
+                ui(() -> showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 자비스에 로그인해 주세요.", false));
+                return;
+            }
+            if (r.ok()) cmd = CoachPolicy.command(r.body);
+        } catch (Exception ignored) {
+            cmd = null;
+        }
+        if (cmd == null) { // 명령으로 못 읽으면 지금 화면에서 그 목표로
+            cmd = new CoachPolicy.Command();
+            cmd.goal = text;
+            cmd.explicit = true;
+        }
+        runCommand(cmd);
+    }
+
+    private void runCommand(CoachPolicy.Command cmd) {
+        if (planRunning) {
+            ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
+            return;
+        }
+        planRunning = true;
+        planStop = false;
+        String result;
+        try {
+            result = loop(cmd);
+        } catch (RuntimeException e) {
+            result = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
+        } finally {
+            planRunning = false;
+        }
+        final String end = result;
+        ui(() -> {
+            refreshRing();
+            showMessage(end.startsWith("✅") ? "✅ 끝났어요" : "시키기", end, false);
+        });
+    }
+
+    private String loop(CoachPolicy.Command cmd) {
+        ui(() -> {
+            setRing("run");
+            showRunning("▶ " + (cmd.goal.isEmpty() ? "시킨 일" : cmd.goal));
+        });
+        if (cmd.blocked) return "🔒 금융·결제·인증·비밀번호 앱은 시킬 수 없어요.";
+        if (!cmd.say.isEmpty()) progress(cmd.say);
+        for (CoachPolicy.Action a : cmd.initial) {
+            String r = exec(a, null, cmd);
+            if (r != null) return r;
+        }
+        if (cmd.goal.isEmpty()) return "✅ " + (cmd.say.isEmpty() ? "했어요." : cmd.say);
+        for (int step = 1; step <= CoachPolicy.MAX_STEPS; step++) {
+            if (planStop) return "■ 멈췄어요.";
+            waitSettle();
+            Screen s = capture(cmd.kind, true);
+            if (s == null) return "화면을 읽지 못해 멈췄어요.";
+            if (s.own) return "다른 앱 화면에서 시켜 주세요 (예: 쿠팡을 연 뒤 🎙 시키기).";
+            if (s.blocked) return "🔒 '" + (s.label.isEmpty() ? s.pkg : s.label) + "'은(는) 보호하는 앱이라 멈췄어요.";
+            JSONObject body = new JSONObject();
+            try {
+                body.put("goal", cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
+                        .put("nodes", s.nodes).put("step", step).put("explicit_command", true);
+                if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/plan", body, 45_000);
+            if (planStop) return "■ 멈췄어요.";
+            if (r.code == 401 || r.code == 403) return "🔑 로그인이 필요해요 — '자비스 코치' 앱을 열어 로그인해 주세요.";
+            if (!r.ok()) return "코치 서버에 닿지 못했어요 (" + r.why + ").";
+            JSONObject o = r.body;
+            if (o.optBoolean("private", false) || o.optBoolean("blocked", false)) return "🔒 보호하는 화면이라 멈췄어요.";
+            String say = o.optString("say", "");
+            if (!o.optBoolean("ok", true)) return say.isEmpty() ? "이 일은 할 수 없다고 해요." : say;
+            if (!say.isEmpty()) progress(say);
+            List<CoachPolicy.Action> acts = CoachPolicy.actions(o.optJSONArray("actions"));
+            for (CoachPolicy.Action a : acts) {
+                if (planStop) return "■ 멈췄어요.";
+                String res = exec(a, s, cmd);
+                if (res != null) return res;
+            }
+            if (o.optBoolean("done", false)) return "✅ " + (say.isEmpty() ? "다 했어요." : say);
+            if (acts.isEmpty()) return say.isEmpty() ? "더 할 일이 없다고 해요." : say;
+        }
+        return "열 번까지 해 봤지만 끝나지 않아 멈췄어요. 남은 건 직접 해 주세요.";
+    }
+
+    /** 동작 하나. 계속하면 null, 멈추면 마지막 글. */
+    private String exec(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd) {
+        switch (a.type) {
+            case "done":
+                return "✅ " + (a.text.isEmpty() ? "다 했어요." : a.text);
+            case "ask_user":
+                return "❓ " + (a.text.isEmpty() ? (a.reason.isEmpty() ? "더 알려 주실 게 있어요." : a.reason) : a.text);
+            case "wait":
+                return sleep(a.ms) ? null : "■ 멈췄어요.";
+            case "back":
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                return sleep(500) ? null : "■ 멈췄어요.";
+            case "home":
+                performGlobalAction(GLOBAL_ACTION_HOME);
+                return sleep(600) ? null : "■ 멈췄어요.";
+            case "open_app":
+                return openApp(a, cmd);
+            case "click":
+                return click(a, s, cmd);
+            case "type_text":
+                return typeText(a, s);
+            case "scroll":
+                scroll(a.direction);
+                return sleep(600) ? null : "■ 멈췄어요.";
+            default:
+                return null;
+        }
+    }
+
+    private String openApp(CoachPolicy.Action a, CoachPolicy.Command cmd) {
+        String want = !a.pkg.isEmpty() ? a.pkg : cmd.pkg;
+        String name = !a.appName.isEmpty() ? a.appName : cmd.appName;
+        String pkg = CoachPolicy.matchApp(apps(), want, name);
+        if (pkg == null) return "'" + (name.isEmpty() ? want : name) + "' 앱을 찾지 못했어요.";
+        String label = label(pkg);
+        if (CoachPolicy.blockedForControl(pkg, label, cmd.kind)) return "🔒 '" + (label.isEmpty() ? pkg : label) + "'은(는) 시킬 수 없는 앱이에요.";
+        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return "'" + label + "' 앱을 열 수 없어요.";
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            startActivity(i);
+        } catch (RuntimeException e) {
+            return "'" + label + "' 앱을 열 수 없어요.";
+        }
+        progress("📱 " + (label.isEmpty() ? pkg : label) + " 여는 중…");
+        return sleep(1800) ? null : "■ 멈췄어요.";
+    }
+
+    /** 설치된 앱 (홈 화면에 아이콘이 있는 것) {패키지, 이름}. 1분 보관. */
+    private List<String[]> apps() {
+        if (appsCache != null && System.currentTimeMillis() - appsAt < 60_000) return appsCache;
+        List<String[]> out = new ArrayList<>();
+        try {
+            PackageManager pm = getPackageManager();
+            Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                if (ri.activityInfo == null) continue;
+                out.add(new String[]{ri.activityInfo.packageName, String.valueOf(ri.loadLabel(pm))});
+            }
+        } catch (RuntimeException ignored) {
+            // 목록을 못 읽음
+        }
+        appsCache = out;
+        appsAt = System.currentTimeMillis();
+        return out;
+    }
+
+    /** 노드와 그 안쪽 글자 (최대 12개) — 위험 버튼 판정용. */
+    private static String texts(AccessibilityNodeInfo n) {
+        StringBuilder b = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(n);
+        int k = 0;
+        while (!q.isEmpty() && k < 12) {
+            AccessibilityNodeInfo x = q.poll();
+            if (x == null) continue;
+            k++;
+            if (x.getText() != null) b.append(' ').append(x.getText());
+            if (x.getContentDescription() != null) b.append(' ').append(x.getContentDescription());
+            if (x.getViewIdResourceName() != null) b.append(' ').append(CoachPolicy.shortId(x.getViewIdResourceName()));
+            for (int i = 0; i < x.getChildCount(); i++) q.add(x.getChild(i));
+        }
+        return b.toString();
+    }
+
+    private AccessibilityNodeInfo find(CoachPolicy.Action a, Screen s) {
+        if (s != null && !a.targetId.isEmpty()) {
+            Integer i = s.index.get(a.targetId);
+            if (i != null) {
+                AccessibilityNodeInfo n = s.refs.get(i);
+                try {
+                    if (n.refresh() && n.isVisibleToUser()) return n;
+                } catch (RuntimeException ignored) {
+                    // 사라짐
+                }
+            }
+        }
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        String pkg = String.valueOf(root.getPackageName());
+        if (!a.targetId.isEmpty() && !a.targetId.matches("n\\d+(#\\d+)?")) {
+            String id = a.targetId.replaceAll("#\\d+$", "");
+            try {
+                for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id)) if (n.isVisibleToUser()) return n;
+            } catch (RuntimeException ignored) {
+                // 못 찾음
+            }
+        }
+        if (!a.targetText.isEmpty()) {
+            AccessibilityNodeInfo loose = null;
+            try {
+                for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(a.targetText)) {
+                    if (!n.isVisibleToUser()) continue;
+                    if (a.targetText.contentEquals(str(n.getText())) || a.targetText.contentEquals(str(n.getContentDescription()))) return n;
+                    if (loose == null) loose = n;
+                }
+            } catch (RuntimeException ignored) {
+                // 못 찾음
+            }
+            return loose;
+        }
+        return null;
+    }
+
+    /** 화면의 한 점에 있는 가장 안쪽 노드 (bounds 로만 누를 때 그 자리의 글자를 보려고). */
+    private AccessibilityNodeInfo nodeAt(int x, int y) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return null;
+        AccessibilityNodeInfo best = null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        Rect r = new Rect();
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 800) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            if (!r.contains(x, y)) continue;
+            best = n;
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return best;
+    }
+
+    private String click(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd) {
+        AccessibilityNodeInfo n = find(a, s);
+        int x, y;
+        if (n != null) {
+            if (n.getPackageName() == null || getPackageName().contentEquals(n.getPackageName())) return "누를 버튼을 찾지 못했어요.";
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            x = r.centerX();
+            y = r.centerY();
+        } else if (a.bounds != null) {
+            x = (a.bounds[0] + a.bounds[2]) / 2;
+            y = (a.bounds[1] + a.bounds[3]) / 2;
+            n = nodeAt(x, y);
+            if (n != null && n.getPackageName() != null && getPackageName().contentEquals(n.getPackageName())) return "누를 버튼을 찾지 못했어요.";
+        } else {
+            return "누를 버튼('" + (a.targetText.isEmpty() ? a.targetId : a.targetText) + "')을 찾지 못했어요.";
+        }
+        // 누를 곳이 보호하는 앱으로 바뀌었으면 멈춘다
+        if (n != null && n.getPackageName() != null) {
+            String p = n.getPackageName().toString();
+            if (CoachPolicy.blockedForControl(p, label(p), cmd.kind)) return "🔒 보호하는 앱이라 멈췄어요.";
+        }
+        // 위험 버튼: 서버가 요구했거나 글자가 위험해 보이면 찰스님이 직접 승인할 때만
+        AccessibilityNodeInfo clickable = n;
+        while (clickable != null && !clickable.isClickable()) clickable = clickable.getParent();
+        String nodeText = (n == null ? "" : texts(n)) + (clickable == null || clickable == n ? "" : texts(clickable));
+        if (CoachPolicy.needsConfirm(a, nodeText, "")) {
+            if (!confirm(CoachPolicy.confirmText(cmd, a), CoachPolicy.KIND_KAKAO.equals(cmd.kind))) return "취소했어요 — 누르지 않았어요.";
+        }
+        boolean done = false;
+        if (clickable != null) {
+            try {
+                done = clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } catch (RuntimeException ignored) {
+                done = false;
+            }
+        }
+        if (!done) done = tap(x, y);
+        if (!done) return "버튼을 누르지 못했어요.";
+        return sleep(700) ? null : "■ 멈췄어요.";
+    }
+
+    private String typeText(CoachPolicy.Action a, Screen s) {
+        if (a.text.isEmpty()) return null;
+        AccessibilityNodeInfo n = find(a, s);
+        if (n == null || !n.isEditable()) {
+            AccessibilityNodeInfo root = appRoot();
+            n = root == null ? null : root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        }
+        if (n == null && s != null) for (AccessibilityNodeInfo x : s.refs) if (x.isEditable()) { n = x; break; }
+        if (n == null) return "글을 넣을 칸을 찾지 못했어요.";
+        if (n.isPassword()) return "🔒 비밀번호 칸은 직접 입력해 주세요 (코치는 넣지 않아요).";
+        if (n.getPackageName() != null && getPackageName().contentEquals(n.getPackageName())) return "글을 넣을 칸을 찾지 못했어요.";
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, a.text);
+        boolean ok;
+        try {
+            if (!n.isFocused()) n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            ok = n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        } catch (RuntimeException e) {
+            ok = false;
+        }
+        if (!ok) return "글을 넣지 못했어요.";
+        return sleep(500) ? null : "■ 멈췄어요.";
+    }
+
+    private void scroll(String dir) {
+        AccessibilityNodeInfo root = appRoot();
+        AccessibilityNodeInfo best = null;
+        long bestArea = 0;
+        if (root != null) {
+            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            q.add(root);
+            Rect r = new Rect();
+            int seen = 0;
+            while (!q.isEmpty() && seen++ < 600) {
+                AccessibilityNodeInfo n = q.poll();
+                if (n == null || !n.isVisibleToUser()) continue;
+                if (n.isScrollable()) {
+                    n.getBoundsInScreen(r);
+                    long area = (long) r.width() * r.height();
+                    if (area > bestArea) {
+                        best = n;
+                        bestArea = area;
+                    }
+                }
+                for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            }
+        }
+        boolean forward = dir.equals("down") || dir.equals("right");
+        if (best != null && (dir.equals("down") || dir.equals("up"))) {
+            try {
+                if (best.performAction(forward ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) return;
+            } catch (RuntimeException ignored) {
+                // 손짓으로
+            }
+        }
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        int w = m.widthPixels, h = m.heightPixels;
+        Path p = new Path();
+        switch (dir) {
+            case "up":
+                p.moveTo(w / 2f, h * 0.35f);
+                p.lineTo(w / 2f, h * 0.70f);
+                break;
+            case "left":
+                p.moveTo(w * 0.25f, h * 0.5f);
+                p.lineTo(w * 0.75f, h * 0.5f);
+                break;
+            case "right":
+                p.moveTo(w * 0.75f, h * 0.5f);
+                p.lineTo(w * 0.25f, h * 0.5f);
+                break;
+            default:
+                p.moveTo(w / 2f, h * 0.70f);
+                p.lineTo(w / 2f, h * 0.35f);
+        }
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build());
+    }
+
+    private boolean tap(int x, int y) {
+        if (x < 0 || y < 0) return false;
+        Path p = new Path();
+        p.moveTo(x, y);
+        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build());
+    }
+
+    /** 손짓을 보내고 끝날 때까지 기다린다. 그동안 얼굴·말풍선은 손짓이 지나가게 (우리 단추를 누르지 않게). */
+    private boolean gesture(GestureDescription g) {
+        final boolean[] ok = {false};
+        CountDownLatch hidden = new CountDownLatch(1);
+        main.post(() -> {
+            setTouchable(false);
+            hidden.countDown();
+        });
+        try {
+            hidden.await(1, TimeUnit.SECONDS);
+            CountDownLatch done = new CountDownLatch(1);
+            boolean sent = dispatchGesture(g, new GestureResultCallback() {
+                @Override
+                public void onCompleted(GestureDescription d) {
+                    ok[0] = true;
+                    done.countDown();
+                }
+
+                @Override
+                public void onCancelled(GestureDescription d) {
+                    done.countDown();
+                }
+            }, main);
+            if (sent) done.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            main.postDelayed(() -> setTouchable(true), 200);
+        }
+        return ok[0];
+    }
+
+    /** 확인 카드 — 찰스님이 직접 누를 때까지 (90초, 멈추기·끄기는 취소). */
+    private boolean confirm(String text, boolean kakao) {
+        ArrayBlockingQueue<Boolean> q = new ArrayBlockingQueue<>(1);
+        confirmQ = q;
+        ui(() -> showConfirm(text, kakao));
+        Boolean r = null;
+        try {
+            r = q.poll(CONFIRM_WAIT_S, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        confirmQ = null;
+        final boolean yes = Boolean.TRUE.equals(r) && !planStop;
+        ui(() -> showRunning(yes ? "▶ 승인받아 누르는 중…" : "취소했어요."));
+        return yes;
+    }
+
+    private void answerConfirm(boolean yes) {
+        ArrayBlockingQueue<Boolean> q = confirmQ;
+        if (q != null) q.offer(yes);
+    }
+
+    /** 화면이 잠잠해질 때까지 (0.7초 동안 바뀜 없음, 최대 3초). */
+    private void waitSettle() {
+        long start = System.currentTimeMillis();
+        while (!planStop) {
+            long now = System.currentTimeMillis();
+            if (now - start >= 500 && now - lastEventAt >= 700) return;
+            if (now - start >= 3000) return;
+            if (!sleep(150)) return;
+        }
+    }
+
+    private boolean sleep(long ms) {
+        long end = System.currentTimeMillis() + ms;
+        while (!planStop && System.currentTimeMillis() < end) {
+            try {
+                Thread.sleep(Math.min(150, Math.max(1, end - System.currentTimeMillis())));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return !planStop;
+    }
+
+    private void progress(String text) {
+        ui(() -> showRunning(text));
+    }
+
+    private void ui(Runnable r) {
+        main.post(r);
+    }
+
+    // ---------- 얼굴 ----------
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private WindowManager.LayoutParams overlayLp(int w, int h) {
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        return lp;
+    }
+
+    private void showFace() {
+        if (face != null || wm == null) return;
+        int size = dp(56);
+        face = new FrameLayout(this);
+        ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(Color.WHITE);
+        ring.setStroke(dp(3), CoachPolicy.WATCH);
+        face.setBackground(ring);
+        face.setPadding(dp(4), dp(4), dp(4), dp(4));
+        face.setElevation(dp(6));
+        ImageView img = new ImageView(this);
+        img.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        img.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline o) {
+                o.setOval(0, 0, v.getWidth(), v.getHeight());
+            }
+        });
+        img.setClipToOutline(true);
+        face.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        badge = new TextView(this);
+        badge.setTextSize(12);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable bb = new GradientDrawable();
+        bb.setShape(GradientDrawable.OVAL);
+        bb.setColor(Color.WHITE);
+        badge.setBackground(bb);
+        badge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.BOTTOM | Gravity.END);
+        face.addView(badge, blp);
+        face.setContentDescription("자비스 코치");
+        faceLp = overlayLp(size, size);
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        SharedPreferences p = prefs(this);
+        faceLp.x = clamp(p.getInt("face_x", m.widthPixels - size - dp(12)), 0, m.widthPixels - size);
+        faceLp.y = clamp(p.getInt("face_y", (int) (m.heightPixels * 0.62f)), 0, m.heightPixels - size);
+        face.setOnTouchListener(new FaceTouch());
+        try {
+            wm.addView(face, faceLp);
+        } catch (RuntimeException e) {
+            face = null;
+        }
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private void setRing(String state) {
+        ringState = state;
+        if (face == null || ring == null) return;
+        int color;
+        String b = "";
+        float alpha = 1f;
+        switch (state) {
+            case "think":
+                color = CoachPolicy.THINK;
+                b = "…";
+                break;
+            case "tip":
+                color = CoachPolicy.TIP;
+                b = "💡";
+                break;
+            case "private":
+                color = CoachPolicy.PRIVATE;
+                b = "🔒";
+                alpha = 0.7f;
+                break;
+            case "rest":
+                color = CoachPolicy.REST;
+                b = "z";
+                alpha = 0.55f;
+                break;
+            case "run":
+                color = CoachPolicy.RUN;
+                b = "▶";
+                break;
+            case "error":
+                color = CoachPolicy.ERROR;
+                b = "!";
+                break;
+            default:
+                color = CoachPolicy.WATCH;
+        }
+        ring.setStroke(dp(3), color);
+        face.setAlpha(alpha);
+        badge.setText(b);
+        badge.setTextColor(color);
+        badge.setVisibility(b.isEmpty() ? View.GONE : View.VISIBLE);
+        face.setContentDescription("자비스 코치 · " + state);
+    }
+
+    private void setTouchable(boolean yes) {
+        for (int i = 0; i < 2; i++) {
+            View v = i == 0 ? face : balloon;
+            WindowManager.LayoutParams lp = i == 0 ? faceLp : balloonLp;
+            if (v == null || lp == null || v.getParent() == null) continue;
+            if (yes) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            try {
+                wm.updateViewLayout(v, lp);
+            } catch (RuntimeException ignored) {
+                // 막 사라짐
+            }
+        }
+    }
+
+    private final class FaceTouch implements View.OnTouchListener {
+        float downX, downY;
+        int startX, startY;
+        boolean dragging, longFired;
+        final Runnable longPress = () -> {
+            longFired = true;
+            setOn(CoachService.this, false);
+            Toast.makeText(CoachService.this, "자비스 코치를 껐어요 — '자비스 코치' 앱에서 다시 켤 수 있어요", Toast.LENGTH_LONG).show();
+        };
+
+        @Override
+        public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startX = faceLp.x;
+                    startY = faceLp.y;
+                    dragging = false;
+                    longFired = false;
+                    main.postDelayed(longPress, 800);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+                    if (!dragging && Math.hypot(dx, dy) > dp(10)) {
+                        dragging = true;
+                        main.removeCallbacks(longPress);
+                        hideBalloon();
+                    }
+                    if (dragging && face != null) {
+                        DisplayMetrics m = getResources().getDisplayMetrics();
+                        faceLp.x = clamp(startX + (int) dx, 0, m.widthPixels - face.getWidth());
+                        faceLp.y = clamp(startY + (int) dy, 0, m.heightPixels - face.getHeight());
+                        try {
+                            wm.updateViewLayout(face, faceLp);
+                        } catch (RuntimeException ignored) {
+                            // 막 사라짐
+                        }
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    main.removeCallbacks(longPress);
+                    if (dragging) {
+                        prefs(CoachService.this).edit().putInt("face_x", faceLp.x).putInt("face_y", faceLp.y).apply();
+                    } else if (!longFired && e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        onFaceTap();
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    private void onFaceTap() {
+        if (confirmQ != null) return; // 확인 카드는 [허용]/[취소]로만 닫는다
+        if (balloon != null && balloon.getParent() != null) {
+            if (!planRunning) hideBalloon();
+            return;
+        }
+        if (planRunning) {
+            showRunning(bText != null && bText.getText().length() > 0 ? bText.getText().toString() : "▶ 하는 중…");
+            return;
+        }
+        if (snoozed()) {
+            showMessage("😴 쉬는 중", "30분 쉬기 중이에요. ✨ 지금 봐줘를 누르면 바로 다시 봐 드려요.", false);
+            return;
+        }
+        if ("private".equals(ringState)) {
+            showMessage("🔒 보호 중", "금융·결제·인증·비밀번호 앱과 카톡·텔레그램·문자는 읽지도, 서버로 보내지도 않아요.", false);
+            return;
+        }
+        if (lastTip != null && "tip".equals(ringState)) {
+            showTip(lastTip, false);
+            setRing("watch");
+            return;
+        }
+        showMessage("👁 자비스 코치", "화면이 바뀌면 조용히 보고, 도움이 될 때만 말풍선으로 알려 드려요.", false);
+    }
+
+    // ---------- 말풍선 ----------
+
+    private TextView pill(String text, int fg, int bg, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(12.5f);
+        t.setTextColor(fg);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(10), dp(7), dp(10), dp(7));
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(bg);
+        d.setCornerRadius(dp(14));
+        t.setBackground(d);
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        return r;
+    }
+
+    private void buildBalloon() {
+        if (balloon != null) return;
+        int ink = Color.rgb(15, 23, 42), gray = Color.rgb(100, 116, 139), soft = Color.rgb(241, 245, 249);
+        balloon = new LinearLayout(this);
+        balloon.setOrientation(LinearLayout.VERTICAL);
+        balloon.setPadding(dp(14), dp(12), dp(14), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), Color.rgb(226, 232, 240));
+        balloon.setBackground(bg);
+        balloon.setElevation(dp(8));
+        bTitle = new TextView(this);
+        bTitle.setTextSize(14);
+        bTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        bTitle.setTextColor(ink);
+        balloon.addView(bTitle);
+        bText = new TextView(this);
+        bText.setTextSize(14);
+        bText.setTextColor(ink);
+        bText.setMaxLines(8);
+        bText.setMovementMethod(new ScrollingMovementMethod());
+        bText.setPadding(0, dp(4), 0, dp(2));
+        balloon.addView(bText);
+        bAction = new TextView(this);
+        bAction.setTextSize(12);
+        bAction.setTextColor(gray);
+        balloon.addView(bAction);
+        rowMain = row();
+        rowMain.addView(pill("🔊 듣기", ink, soft, v -> speak()));
+        rowMain.addView(pill("✨ 지금 봐줘", ink, soft, v -> lookNow()));
+        rowMain.addView(pill("🎙 시키기", ink, soft, v -> openAsk()));
+        balloon.addView(rowMain);
+        rowMain2 = row();
+        rowMain2.addView(pill("😴 30분", ink, soft, v -> snooze()));
+        rowMain2.addView(pill("✕ 닫기", ink, soft, v -> hideBalloon()));
+        balloon.addView(rowMain2);
+        rowConfirm = row();
+        bAllow = pill("실행 허용", Color.WHITE, Color.rgb(220, 38, 38), v -> answerConfirm(true));
+        rowConfirm.addView(bAllow);
+        rowConfirm.addView(pill("취소", ink, soft, v -> answerConfirm(false)));
+        balloon.addView(rowConfirm);
+        rowRun = row();
+        rowRun.addView(pill("■ 멈추기", ink, soft, v -> {
+            planStop = true;
+            answerConfirm(false);
+            showRunning("멈추는 중…");
+        }));
+        balloon.addView(rowRun);
+        balloon.setOnTouchListener((v, e) -> {
+            main.removeCallbacks(autoHide);
+            return false;
+        });
+        int w = Math.min(getResources().getDisplayMetrics().widthPixels - dp(24), dp(330));
+        balloonLp = overlayLp(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private final Runnable autoHide = this::hideBalloon;
+
+    private void place() {
+        if (face == null) return;
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        int size = dp(56), w = balloonLp.width;
+        boolean right = faceLp.x + size / 2 > m.widthPixels / 2;
+        balloonLp.x = clamp(right ? faceLp.x + size - w : faceLp.x, dp(8), m.widthPixels - w - dp(8));
+        if (faceLp.y > m.heightPixels / 2) { // 얼굴이 아래쪽이면 위에
+            balloonLp.gravity = Gravity.BOTTOM | Gravity.START;
+            balloonLp.y = m.heightPixels - faceLp.y + dp(8);
+        } else {
+            balloonLp.gravity = Gravity.TOP | Gravity.START;
+            balloonLp.y = faceLp.y + size + dp(8);
+        }
+    }
+
+    private void showBalloon(String mode) {
+        if (face == null) return;
+        buildBalloon();
+        rowMain.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
+        rowMain2.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
+        rowConfirm.setVisibility("confirm".equals(mode) ? View.VISIBLE : View.GONE);
+        rowRun.setVisibility("run".equals(mode) ? View.VISIBLE : View.GONE);
+        place();
+        main.removeCallbacks(autoHide);
+        try {
+            if (balloon.getParent() == null) wm.addView(balloon, balloonLp);
+            else wm.updateViewLayout(balloon, balloonLp);
+        } catch (RuntimeException ignored) {
+            // 창을 띄울 수 없음
+        }
+    }
+
+    void hideBalloon() {
+        main.removeCallbacks(autoHide);
+        if (balloon != null && balloon.getParent() != null && confirmQ == null) {
+            try {
+                wm.removeView(balloon);
+            } catch (RuntimeException ignored) {
+                // 이미 사라짐
+            }
+        }
+    }
+
+    private void showTip(CoachPolicy.Tip t, boolean autoShown) {
+        buildBalloon();
+        bTitle.setText("💡 " + (t.title.isEmpty() ? "팁" : t.title));
+        bText.setText(t.tip);
+        bText.scrollTo(0, 0);
+        bAction.setText(t.action.isEmpty() ? "" : "👉 " + t.action);
+        bAction.setVisibility(t.action.isEmpty() ? View.GONE : View.VISIBLE);
+        showBalloon("main");
+        if (autoShown) main.postDelayed(autoHide, TIP_SHOW_MS);
+    }
+
+    private void showMessage(String title, String text, boolean autoHideIt) {
+        buildBalloon();
+        bTitle.setText(title);
+        bText.setText(text);
+        bText.scrollTo(0, 0);
+        bAction.setVisibility(View.GONE);
+        showBalloon("main");
+        if (autoHideIt) main.postDelayed(autoHide, TIP_SHOW_MS);
+    }
+
+    private void showRunning(String text) {
+        buildBalloon();
+        bTitle.setText("🎙 시키는 중");
+        bText.setText(text);
+        bAction.setVisibility(View.GONE);
+        showBalloon(planRunning ? "run" : "main");
+    }
+
+    private void showConfirm(String text, boolean kakao) {
+        buildBalloon();
+        bTitle.setText(kakao ? "💬 카톡 보내기 확인" : "⚠ 확인이 필요해요");
+        bText.setText(text);
+        bText.scrollTo(0, 0);
+        bAction.setText("직접 누르실 때만 실행해요 (90초 지나면 취소)");
+        bAction.setVisibility(View.VISIBLE);
+        bAllow.setText(kakao ? "보내기 승인" : "실행 허용");
+        setRing("tip");
+        showBalloon("confirm");
+    }
+
+    private void removeOverlay() {
+        main.removeCallbacks(autoHide);
+        main.removeCallbacks(settle);
+        for (View v : new View[]{balloon, face}) {
+            if (v != null && v.getParent() != null) {
+                try {
+                    wm.removeView(v);
+                } catch (RuntimeException ignored) {
+                    // 이미 사라짐
+                }
+            }
+        }
+        balloon = null;
+        face = null;
+    }
+
+    // ---------- 단추 ----------
+
+    private void snooze() {
+        prefs(this).edit().putLong("snooze_until", System.currentTimeMillis() + SNOOZE_MS).apply();
+        hideBalloon();
+        setRing("rest");
+        main.postDelayed(this::refreshRing, SNOOZE_MS + 1000);
+    }
+
+    private void openAsk() {
+        hideBalloon();
+        Intent i = new Intent(this, CoachAskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        try {
+            startActivity(i);
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "시키기 창을 열 수 없어요", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 🔊 듣기 — 누를 때만 읽어 준다 (여성 목소리 우선, TtsPick). */
+    private void speak() {
+        String text = (bTitle == null ? "" : bTitle.getText() + ". ") + (bText == null ? "" : bText.getText());
+        text = text.replaceAll("[\\p{So}\\p{Cn}]", "").trim();
+        if (text.isEmpty()) return;
+        if (tts == null) {
+            ttsPending = text;
+            tts = new TextToSpeech(getApplicationContext(), status -> main.post(() -> {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (ttsReady) {
+                    pickVoice();
+                    if (ttsPending != null) tts.speak(ttsPending, TextToSpeech.QUEUE_FLUSH, null, "coach");
+                }
+                ttsPending = null;
+            }));
+            return;
+        }
+        if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach");
+        else ttsPending = text;
+    }
+
+    private void pickVoice() {
+        try {
+            tts.setLanguage(Locale.KOREAN);
+            List<TtsPick.Cand> list = new ArrayList<>();
+            Map<String, android.speech.tts.Voice> byName = new HashMap<>();
+            for (android.speech.tts.Voice v : tts.getVoices()) {
+                byName.put(v.getName(), v);
+                list.add(new TtsPick.Cand(v.getName(), v.getLocale().toLanguageTag(), v.getQuality(), v.isNetworkConnectionRequired(),
+                        v.getFeatures() != null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)));
+            }
+            TtsPick.Cand best = TtsPick.best(list, "ko-KR", true);
+            if (best != null && byName.get(best.name) != null) tts.setVoice(byName.get(best.name));
+        } catch (RuntimeException ignored) {
+            // 엔진 기본 목소리
+        }
+    }
+}

@@ -1,0 +1,161 @@
+package app.jarvis.urlapp;
+
+// 모바일 라이브 코치(--coach)의 안전 규칙 시험 (PC 자바, 안드로이드 없이).
+//   javac -cp json.jar:android.jar -d out shell/CoachPolicy.java shell/test/CoachTests.java
+//   (실행: json.jar 를 android.jar 보다 앞에)
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.Arrays;
+import java.util.List;
+
+public class CoachTests {
+    static int ok = 0, fail = 0;
+
+    static void check(String label, boolean cond, Object detail) {
+        if (cond) ok++;
+        else fail++;
+        System.out.println("  [" + (cond ? "통과" : "실패") + "] " + label + (cond ? "" : " — " + detail));
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.out.println("민감 앱 (금융·은행·증권·간편결제·인증서·비밀번호): 폰에서 먼저 막기");
+        String[][] banks = {
+                {"com.kbstar.kbbank", "KB스타뱅킹"}, {"com.shinhan.sbanking", "신한 SOL뱅크"}, {"com.wooribank.smart.npib", "우리WON뱅킹"},
+                {"com.kebhana.hanapush", "하나원큐"}, {"nh.smart.banking", "NH스마트뱅킹"}, {"com.kakaobank.channel", "카카오뱅크"},
+                {"viva.republica.toss", "토스"}, {"com.kbankwith.smartbank", "케이뱅크"}, {"com.ibk.android.ionebank", "i-ONE Bank"},
+                {"com.kiwoom.heromts", "영웅문S#"}, {"com.miraeasset.trade", "M-STOCK"}, {"com.samsungpop.android.mpop", "mPOP"},
+                {"com.kakaopay.app", "카카오페이"}, {"com.samsung.android.spay", "삼성 월렛"}, {"com.naverfin.payapp", "네이버페이"},
+                {"com.nhnent.payapp", "PAYCO"}, {"com.sktelecom.tauth", "PASS by SKT"}, {"com.kt.ktauth", "PASS by kt"},
+                {"com.x8bit.bitwarden", "Bitwarden"}, {"com.samsung.android.samsungpass", "Samsung Pass"},
+                {"com.google.android.apps.authenticator2", "Google OTP"}, {"com.hyundaicard.appcard", "현대카드"},
+                {"com.shinhancard.smartshinhan", "신한 SOL페이"}, {"kr.co.samsungcard.mpocket", "삼성카드"},
+                {"com.dunamu.exchange", "업비트"}, {"com.samsung.knox.securefolder", "보안 폴더"},
+                {"com.google.android.apps.walletnfcrel", "Google 월렛"}, {"com.epost.psf.sdsi", "우체국뱅킹"},
+        };
+        for (String[] b : banks) check(b[1] + " 막음", CoachPolicy.sensitive(b[0], b[1]), b[0]);
+        check("패키지를 모르고 이름만 '○○은행'이어도 막음", CoachPolicy.sensitive("", "새마을금고 은행"), "");
+        check("이름 모르는 낯선 패키지라도 bank 가 들어 있으면 막음", CoachPolicy.sensitive("io.unknown.mybanking", ""), "");
+        check("'…페이' 이름 막음", CoachPolicy.sensitive("x.y.z", "쿠팡이츠페이") && CoachPolicy.sensitive("x.y", "SSG페이"), "");
+        String[][] normal = {
+                {"com.coupang.mobile", "쿠팡"}, {"com.google.android.youtube", "YouTube"}, {"com.nhn.android.nmap", "네이버 지도"},
+                {"com.sampleapp", "배달의민족"}, {"com.facebook.katana", "페이스북"}, {"com.instagram.android", "Instagram"},
+                {"com.android.settings", "설정"}, {"com.sec.android.app.launcher", "One UI 홈"}, {"com.android.chrome", "Chrome"},
+                {"com.android.vending", "Play 스토어"}, {"com.instagram.barcelona", "Threads"}, {"com.nhn.android.search", "NAVER"},
+        };
+        for (String[] n : normal) check(n[1] + " 은 막지 않음", !CoachPolicy.sensitive(n[0], n[1]), n[0]);
+
+        System.out.println("메신저: 평소 보기는 막고, 직접 시킨 카톡 보내기만");
+        check("카톡·텔레그램·문자 평소 보기 막음", CoachPolicy.blockedForWatch("com.kakao.talk", "카카오톡")
+                && CoachPolicy.blockedForWatch("org.telegram.messenger", "Telegram")
+                && CoachPolicy.blockedForWatch("com.samsung.android.messaging", "메시지")
+                && CoachPolicy.blockedForWatch("com.google.android.apps.messaging", "Google 메시지"), "");
+        check("쿠팡은 평소 보기 됨", !CoachPolicy.blockedForWatch("com.coupang.mobile", "쿠팡"), "");
+        check("카톡: kind=kakao_send 일 때만 시키기 됨", !CoachPolicy.blockedForControl("com.kakao.talk", "카카오톡", "kakao_send")
+                && CoachPolicy.blockedForControl("com.kakao.talk", "카카오톡", "") && CoachPolicy.blockedForControl("com.kakao.talk", "카카오톡", "open_app"), "");
+        check("텔레그램은 kakao_send 라도 막음", CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", "kakao_send"), "");
+        check("은행은 어떤 명령이라도 막음", CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", "kakao_send")
+                && CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", "open_app"), "");
+        check("유튜브는 시키기 됨", !CoachPolicy.blockedForControl("com.google.android.youtube", "YouTube", "open_app"), "");
+
+        System.out.println("노드 글자: 비밀번호 칸 비우기·긴 숫자 가리기");
+        JSONObject pw = CoachPolicy.node("pw", "hunter2", "비밀번호", "android.widget.EditText", true, true, true, 0, 0, 10, 10);
+        check("비밀번호 칸: text·desc 빈 값, is_password true", pw.getString("text").isEmpty() && pw.getString("desc").isEmpty()
+                && pw.getBoolean("is_password") && pw.getString("cls").equals("EditText"), pw);
+        check("카드 번호(16자리) → [숫자]", CoachPolicy.clean("카드 1234-5678-9012-3456 결제", false).equals("카드 [숫자] 결제"),
+                CoachPolicy.clean("카드 1234-5678-9012-3456 결제", false));
+        check("계좌 번호(띄어쓰기) → [숫자]", CoachPolicy.clean("110 123 456789", false).equals("[숫자]"), CoachPolicy.clean("110 123 456789", false));
+        check("가격·전화 앞자리처럼 짧은 숫자는 그대로", CoachPolicy.clean("12,900원 · 010-1234", false).equals("12,900원 · 010-1234"), "");
+        String longText = "가".repeat(200);
+        check("80자까지 (…)", CoachPolicy.clean(longText, false).length() == CoachPolicy.TEXT_MAX && CoachPolicy.clean(longText, false).endsWith("…"), "");
+        check("줄바꿈·제어 문자는 한 칸", CoachPolicy.clean("a\n\n b\u0007c", false).equals("a b c"), CoachPolicy.clean("a\n\n b\u0007c", false));
+        JSONObject n = CoachPolicy.node(CoachPolicy.shortId("com.coupang.mobile:id/sort_btn"), "쿠팡 랭킹순", null,
+                "android.widget.Button", true, false, false, 100, 200, 300, 260);
+        check("노드 모양 (요청서 그대로)", n.getString("id").equals("sort_btn") && n.getString("text").equals("쿠팡 랭킹순")
+                && n.getString("desc").isEmpty() && n.getString("cls").equals("Button") && n.getBoolean("clickable")
+                && !n.getBoolean("editable") && n.getJSONArray("bounds").toString().equals("[100,200,300,260]"), n);
+
+        System.out.println("위험 버튼: 서버 confirm_required 와 폰 글자 검사 둘 다");
+        String[] dangerous = {"결제하기", "구매", "바로 주문", "송금", "이체하기", "전송", "보내기", "삭제", "회원 탈퇴", "결재", "승인",
+                "발행", "Pay now", "Buy", "Place order", "Send", "Delete account", "Checkout"};
+        for (String d : dangerous) check("'" + d + "' 위험", CoachPolicy.danger(d), d);
+        String[] safe = {"쿠팡 랭킹순", "낮은가격순", "검색", "다음", "뒤로", "장바구니 보기", "Search", "Next"};
+        for (String s : safe) check("'" + s + "' 위험 아님", !CoachPolicy.danger(s), s);
+        CoachPolicy.Action click = CoachPolicy.action(new JSONObject().put("type", "click").put("target_id", "buy_btn_x")
+                .put("target_text", "결제하기").put("confirm_required", false));
+        check("서버가 confirm_required=false 라도 '결제하기'는 확인", CoachPolicy.needsConfirm(click, "", ""), "");
+        CoachPolicy.Action click2 = CoachPolicy.action(new JSONObject().put("type", "click").put("target_id", "item3")
+                .put("target_text", "").put("confirm_required", false));
+        check("버튼 이름은 비었지만 실제 노드 글자가 '전송'이면 확인", CoachPolicy.needsConfirm(click2, "", "전송"), "");
+        check("평범한 버튼은 확인 없이", !CoachPolicy.needsConfirm(click2, "낮은가격순", ""), "");
+        CoachPolicy.Action srv = CoachPolicy.action(new JSONObject().put("type", "click").put("target_text", "다음")
+                .put("confirm_required", true).put("confirm_reason", "결제 단계로 넘어가요"));
+        check("서버가 confirm_required=true 면 글자가 평범해도 확인", CoachPolicy.needsConfirm(srv, "다음", ""), "");
+        check("확인 글: 서버 이유", CoachPolicy.confirmText(null, srv).equals("결제 단계로 넘어가요"), CoachPolicy.confirmText(null, srv));
+
+        System.out.println("서버 답 읽기");
+        List<CoachPolicy.Action> acts = CoachPolicy.actions(new JSONArray()
+                .put(new JSONObject().put("type", "click").put("target_id", "sort_btn").put("target_text", "쿠팡 랭킹순")
+                        .put("bounds", new JSONArray().put(100).put(200).put(300).put(260)))
+                .put(new JSONObject().put("type", "rm_rf").put("target_id", "x"))
+                .put(new JSONObject().put("type", "scroll").put("direction", "sideways"))
+                .put(new JSONObject().put("type", "wait").put("ms", 999999))
+                .put(new JSONObject().put("type", "type_text").put("text", "아이유"))
+                .put(new JSONObject().put("type", "open_app").put("package", "com.x; rm").put("app_name", "유튜브"))
+                .put(new JSONObject().put("type", "done"))
+                .put(new JSONObject().put("type", "back")));
+        check("모르는 동작은 버림, 5개까지", acts.size() == 5 && acts.get(0).type.equals("click") && acts.get(1).type.equals("scroll"), acts);
+        check("click bounds 읽음", acts.get(0).bounds != null && acts.get(0).bounds[2] == 300, "");
+        check("scroll 방향이 이상하면 down", acts.get(1).direction.equals("down"), acts.get(1).direction);
+        check("wait 는 5초까지", acts.get(2).ms == 5000, acts.get(2).ms);
+        check("open_app 패키지가 이상하면 비우고 이름으로", acts.get(4).pkg.isEmpty() && acts.get(4).appName.equals("유튜브"), acts.get(4).pkg);
+        CoachPolicy.Action badB = CoachPolicy.action(new JSONObject().put("type", "click")
+                .put("bounds", new JSONArray().put(300).put(10).put(100).put(20)));
+        check("뒤집힌 bounds 는 버림", badB.bounds == null, "");
+
+        CoachPolicy.Tip t = CoachPolicy.tip(new JSONObject().put("state", "tip").put("tip", new JSONObject()
+                .put("at", "14:40:12").put("title", "최저가 확인").put("tip", "정렬을 낮은가격순으로 바꾸면 …").put("action", "정렬 버튼 탭")));
+        check("analyze 팁 읽기", t.state.equals("tip") && t.title.equals("최저가 확인") && t.action.equals("정렬 버튼 탭"), t.title);
+        check("팁 글이 비면 no_tip", CoachPolicy.tip(new JSONObject().put("state", "tip")).state.equals("no_tip"), "");
+        check("private 그대로", CoachPolicy.tip(new JSONObject().put("state", "private")).state.equals("private"), "");
+
+        JSONObject cmdResp = new JSONObject().put("matched", true).put("command", new JSONObject()
+                .put("kind", "kakao_send").put("blocked", false).put("package", "com.kakao.talk").put("app_name", "카카오톡")
+                .put("recipient", "엄마").put("message", "안녕").put("goal", "카톡으로 엄마한테 안녕 보내기")
+                .put("explicit_command", true).put("confirm_required", true)
+                .put("confirm_summary", "[받는 사람: 엄마 / 내용: 안녕 — 보낼까요?]").put("say", "카톡을 열게요")
+                .put("initial_actions", new JSONArray().put(new JSONObject().put("type", "open_app").put("package", "com.kakao.talk"))));
+        CoachPolicy.Command c = CoachPolicy.command(cmdResp);
+        check("command 읽기 (감싼 모양)", c != null && c.kind.equals("kakao_send") && c.explicit && c.initial.size() == 1
+                && c.initial.get(0).pkg.equals("com.kakao.talk"), c == null ? null : c.kind);
+        check("command 읽기 (안쪽만 — urlappMobileControl)", CoachPolicy.command(cmdResp.getJSONObject("command")) != null, "");
+        check("matched=false 면 없음", CoachPolicy.command(new JSONObject().put("matched", false).put("command", new JSONObject().put("goal", "x"))) == null, "");
+        check("카톡 확인 글 = confirm_summary", CoachPolicy.confirmText(c, null).equals("[받는 사람: 엄마 / 내용: 안녕 — 보낼까요?]"), "");
+        c.confirmSummary = "";
+        check("confirm_summary 가 없으면 받는 사람·내용으로", CoachPolicy.confirmText(c, null).equals("받는 사람: 엄마 / 내용: 안녕 — 보낼까요?"),
+                CoachPolicy.confirmText(c, null));
+
+        System.out.println("앱 찾기 (설치된 앱 이름으로, 대소문자·띄어쓰기 무시)");
+        List<String[]> apps = Arrays.asList(new String[]{"com.google.android.youtube", "YouTube"},
+                new String[]{"com.google.android.apps.youtube.music", "YouTube Music"},
+                new String[]{"com.sampleapp", "배달의민족"}, new String[]{"com.nhn.android.nmap", "네이버 지도"},
+                new String[]{"com.instagram.barcelona", "Threads"}, new String[]{"com.kakao.talk", "카카오톡"});
+        check("패키지가 있으면 그것", "com.sampleapp".equals(CoachPolicy.matchApp(apps, "com.sampleapp", "아무거나")), "");
+        check("'youtube' → YouTube (Music 아님)", "com.google.android.youtube".equals(CoachPolicy.matchApp(apps, "", "youtube")), "");
+        check("'배달의 민족' (띄어쓰기) → 배민", "com.sampleapp".equals(CoachPolicy.matchApp(apps, "", "배달의 민족")), "");
+        check("'네이버지도' → 네이버 지도", "com.nhn.android.nmap".equals(CoachPolicy.matchApp(apps, "", "네이버지도")), "");
+        check("'threads' → Threads", "com.instagram.barcelona".equals(CoachPolicy.matchApp(apps, "", "THREADS")), "");
+        check("없는 앱은 null", CoachPolicy.matchApp(apps, "", "없는앱이름") == null && CoachPolicy.matchApp(apps, "", "") == null, "");
+
+        System.out.println("화면 바뀜");
+        JSONArray a1 = new JSONArray().put(n);
+        JSONArray a2 = new JSONArray().put(CoachPolicy.node("sort_btn", "낮은가격순", "", "Button", true, false, false, 1, 1, 2, 2));
+        check("글자가 같으면 같은 값, 다르면 다른 값", CoachPolicy.signature("p", a1).equals(CoachPolicy.signature("p", new JSONArray().put(n)))
+                && !CoachPolicy.signature("p", a1).equals(CoachPolicy.signature("p", a2)), "");
+
+        System.out.println();
+        System.out.println("coach 시험: " + ok + "개 통과, " + fail + "개 실패");
+        if (fail > 0) System.exit(1);
+    }
+}

@@ -125,6 +125,7 @@ public class MainActivity extends Activity {
     private Voice voice;
     private VoiceChat chat;
     private boolean pageReady;  // 자기 사이트 페이지를 다 읽었다
+    private boolean coachAsked; // --coach: 이 화면에서 코치 설정 창을 한 번 띄웠다
     private boolean micPending; // 마이크 단추로 열렸다: 페이지가 뜨면 음성 대화를 시작한다
     private boolean micAsking;
     private boolean resumed;    // 앱이 앞에 보이는 중 (사이트의 듣기는 이때만)
@@ -439,6 +440,7 @@ public class MainActivity extends Activity {
         locationJs = locationOn ? readAssetOrNull("urlapp-location.js") : null; // 1.49
         if (locationJs != null) web.addJavascriptInterface(new LocationBridge(), "UrlAppLocation");
         if (AlarmSync.enabled(this)) web.addJavascriptInterface(new AlarmBridge(), "UrlAppAlarms");
+        if (CoachApi.enabled(this)) web.addJavascriptInterface(new CoachBridge(), "UrlAppCoach"); // --coach: 말·채팅으로 앱 제어
         addDocStart();
 
         web.setWebViewClient(new WebViewClient() {
@@ -830,6 +832,9 @@ public class MainActivity extends Activity {
         if (AlarmSync.enabled(this)) { // 사이트가 알람을 고친 뒤 부르면 곧바로 다시 읽는다
             web.evaluateJavascript("window.urlappSyncAlarms=function(){try{UrlAppAlarms.sync();return true;}catch(e){return false;}};", null);
         }
+        if (CoachApi.enabled(this)) { // --coach: 사이트가 /api/mobile_coach/command 로 읽은 명령을 넘기면 코치가 앱을 연다·누른다 (PC 요청 2af8)
+            web.evaluateJavascript("window.urlappMobileControl=function(c){try{return UrlAppCoach.control(typeof c==='string'?c:JSON.stringify(c));}catch(e){return false;}};", null);
+        }
         injectSpeech(url);
     }
 
@@ -953,6 +958,24 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void sync() {
             AlarmSync.requestSync(getApplicationContext(), "web", 1500);
+        }
+    }
+
+    /** --coach: window.urlappMobileControl(command) — 코치(접근성)가 켜져 있으면 true. 안전선(민감 앱·확인 카드)은 CoachService 가 지킨다. */
+    private final class CoachBridge {
+        @JavascriptInterface
+        public boolean control(String json) {
+            CoachPolicy.Command c;
+            try {
+                c = CoachPolicy.command(new JSONObject(json == null ? "{}" : json));
+            } catch (Exception e) {
+                return false;
+            }
+            if (c == null) return false;
+            boolean ok = CoachService.command(getApplicationContext(), c);
+            if (!ok) runOnUiThread(() -> toast(t("자비스 코치가 꺼져 있어요 — 앱 아이콘을 길게 눌러 '코치 설정'에서 켜 주세요",
+                    "Coach is off — long-press the app icon → Coach settings")));
+            return ok;
         }
     }
 
@@ -1902,6 +1925,14 @@ public class MainActivity extends Activity {
             WidgetProvider.refresh(this);      // 혹시 남아 있는 "새로고침 중…"을 지운다
         }
         if (AppUpdater.enabled(this)) AppUpdater.check(this, false); // 새 버전 확인 (6시간에 한 번, 새 버전이면 묻는다)
+        if (!coachAsked && web != null && CoachApi.enabled(this)) { // --coach: 코치가 아직 준비 안 됐으면 설정 창을 먼저 (앱을 열 때 한 번)
+            coachAsked = true;
+            if (CoachSettingsActivity.needsSetup(this)) {
+                web.postDelayed(() -> {
+                    if (!isFinishing()) startActivity(new Intent(this, CoachSettingsActivity.class));
+                }, 900);
+            }
+        }
         if (CarBt.enabled(this) && web != null) {
             carStartWatching();
             web.postDelayed(this::carCheck, 600);       // 나가 있는 동안 차에 타거나 내렸으면

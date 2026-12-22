@@ -170,3 +170,20 @@
       → app-releases dfab451 → raw json version_code 51, bin sha256 9d97a72026d4e255 확인
 - [x] zip(185 files/60 dirs, 실주소 0)·커밋·push
 - [ ] 연락 창구(위젯 누르기가 open 경로를 더는 열지 않음을 알림), 찰스님 보고, 라이브코치 방향 답 기다림
+
+
+## 지금 하는 일: '자비스 코치' 앱 (모바일 라이브 코치, 찰스님 2026-12-22 "따로 앱으로 라이브코치 만들어줘")
+- 스펙: 연락 창구 5c03(얼굴 버블+접근성 코칭·제어)·2af8(말·채팅 제어, 카톡 확인 후 전송)·2e7a. 서버 API는 PC 쪽에 있다고 함(GitHub main 엔 아직 mobile_coach.py 없음 — 요청서 규격대로 구현).
+- 새 코드 (scripts/shell): CoachPolicy(안전 규칙, test/CoachTests 108개) · CoachApi(쿠키로 /api/mobile_coach/*) · CoachService(접근성 서비스+오버레이 버블+analyze+plan 루프+확인 카드)
+  · CoachAskActivity(🎙 시키기) · CoachSettingsActivity(코치 켜기·접근성·서버 상태) · MainActivity(UrlAppCoach 다리 → window.urlappMobileControl, 앱 열 때 설정 창)
+- url_app.py: --coach (EXPLICIT_KEYS·DEFAULTS·manifest_xml(coach)·write_coach_resources·바로가기 '코치 설정'·cfg coach·요약·CLI), selftest +4
+- 빌드 명령 (반드시 --id 를 준다 — 자비스 본 앱과 같은 주소라서):
+  python3 url_app.py build "$(cat $SP/jurl)" --id app.jarvis.web.myjarvis.coach --name "자비스 코치" --icon $SP/icons/charles-circle-512.png
+    --color "#011B20" --bg "#011B20" --coach --update-url "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach.json" --update-encrypt
+  자비스 본 앱도 앞으로는 --id app.jarvis.web.myjarvis 를 붙여서 빌드 (같은 주소의 기록이 두 개라).
+- 코치 앱의 업데이트 열쇠(update-keys/app.jarvis.web.myjarvis.coach.key)가 새로 생기므로 찰스님 키 백업 zip 을 다시 보내야 함.
+
+진행 상황:
+- [x] CoachPolicy + CoachTests 108/0, 전체 JVM 시험(Call 282·Voice 53·BtMic 25·Feed 35)·JS 시험 통과, 시험 빌드 OK(권한 INTERNET·ACCESS_NETWORK_STATE 뿐)
+- [ ] selftest (진행 중: $SP/selftestcoach.log)
+- [ ] 실제 빌드 → 찰스님께 APK·새 키 백업 → app-releases 게시 → zip·커밋·push → 연락 창구(type_text 글 필드 이름 등 질문)

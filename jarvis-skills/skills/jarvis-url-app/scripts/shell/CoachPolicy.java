@@ -1,0 +1,383 @@
+package app.jarvis.urlapp;
+
+// 모바일 라이브 코치(--coach, '자비스 코치' 앱)의 안전 규칙 — 안드로이드 없이 PC 자바로 시험한다 (test/CoachTests.java).
+// 찰스님이 정한 안전선 (PC 요청 20261221-145449-server-5c03 · 155709-server-2af8 · 193745-server-2e7a):
+//   1) 금융·은행·증권·간편결제·인증서·비밀번호 앱: 자동 코칭도, 말·채팅 제어도 폰에서 먼저 100% 막는다 (서버로 0바이트).
+//   2) 카카오톡·텔레그램(과 문자·다른 메신저): 평소 화면 보기는 막고, 찰스님이 직접 시킨 '카톡 보내기'(kind=kakao_send)일 때만 카톡을 연다.
+//   3) 비밀번호 칸(isPassword): 글자를 비워 보내고, 자동 입력하지 않는다.
+//   4) 위험 버튼(결제·구매·주문·송금·이체·전송·보내기·삭제·탈퇴·결재·승인·발행 …): 서버의 confirm_required 와 상관없이
+//      폰에서도 한 번 더 글자를 보고, 둘 중 하나라도 위험하면 찰스님이 확인 카드에서 직접 누를 때만 누른다.
+// 막는 쪽으로 틀리는 것(은행이 아닌 앱을 은행으로 보는 것)은 괜찮고, 반대는 안 된다.
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+final class CoachPolicy {
+    private CoachPolicy() {
+    }
+
+    static final int MAX_NODES = 60;       // 한 화면에서 보내는 노드 수
+    static final int TEXT_MAX = 80;        // 노드 글자 길이
+    static final int MAX_STEPS = 10;       // 시키기 한 번에 서버에 묻는 횟수
+    static final int MAX_ACTIONS = 5;      // 한 번의 답에서 실행하는 동작 수
+    static final int GOAL_MAX = 300;
+    static final int TYPE_MAX = 500;
+    static final String KAKAO = "com.kakao.talk";
+    static final String KIND_KAKAO = "kakao_send";
+
+    // ---------- 1) 민감 앱 ----------
+
+    /** 패키지 이름이 이것으로 시작하면 민감 앱 (은행·증권·카드·간편결제·인증·비밀번호 관리). */
+    static final String[] SENSITIVE_PREFIXES = {
+            // 은행
+            "com.kbstar.", "com.kbankwith.", "com.shinhan.", "com.wooribank.", "com.wooricard.", "com.hanabank.", "com.kebhana.",
+            "nh.smart.", "com.nh.", "com.nonghyup.", "com.ibk.", "com.kakaobank.", "kr.co.citibank", "com.scbank.", "com.sc.",
+            "kr.co.busanbank", "com.bnk.", "com.knb.", "com.dgb.", "com.imbank.", "kr.co.dgb", "com.kjbank.", "com.jbbank.",
+            "kr.co.jbbank", "com.suhyup.", "com.epost.", "com.kfcc.", "kr.co.kfcc", "com.cu.", "kr.co.cu.", "com.smg.", "kr.or.kfcc",
+            "com.kdb.", "co.kr.kdb", "kr.co.kdb", "com.sbi.", "com.ok.", "kr.co.okbank", "com.welcomebank",
+            // 증권·투자
+            "com.kiwoom.", "com.miraeasset.", "com.samsungpop.", "com.samsungsecurities", "com.truefriend.", "com.koreainvestment",
+            "com.nhqv.", "com.nhsec", "com.kbsec.", "com.shinhaninvest.", "com.shinhansec", "com.hanaw.", "com.hanasec",
+            "com.daishin.", "com.yuanta.", "com.ebest.", "com.lssec.", "com.kyobo", "com.meritz.", "com.hmsec", "com.dbfi.",
+            "com.ktb.", "com.imeritz", "com.namuh.", "com.toss.", "viva.republica.",
+            // 카드
+            "com.hyundaicard.", "com.shinhancard.", "kr.co.samsungcard.", "com.kbcard.", "com.lcacapp", "com.lottecard.",
+            "com.hanaskcard.", "com.hanacard.", "com.bccard.", "kr.co.bccard", "com.nhcard.", "com.wooricard",
+            // 간편결제·지갑
+            "com.kakaopay.", "com.samsung.android.spay", "com.samsung.android.samsungpay", "com.samsung.android.wallet",
+            "com.naverfin.", "com.nhnent.payapp", "com.payco.", "com.google.android.apps.walletnfcrel", "com.google.android.apps.nbu.paisa",
+            "com.paypal.", "com.ssg.pay", "com.lpay.", "com.lotte.lpay", "com.chai.", "com.zeropay.", "com.finda.",
+            "com.banksalad.", "com.rainist.", "kr.co.pfct", "com.coupang.mobile.pay",
+            // 인증서·PASS·OTP
+            "com.sktelecom.tauth", "com.kt.ktauth", "com.lguplus.smartotp", "com.lguplus.pass", "com.yessign.", "kr.or.yessign",
+            "com.signkorea.", "kr.co.signkorea", "com.crosscert.", "kr.go.", "com.ksign.", "com.wizvera.", "com.raonsecure.",
+            "com.google.android.apps.authenticator", "com.azure.authenticator", "com.microsoft.authenticator", "com.authy.",
+            // 비밀번호 관리·보안 폴더
+            "com.samsung.android.samsungpass", "com.samsung.android.authfw", "com.x8bit.bitwarden", "com.lastpass.",
+            "com.agilebits.", "com.onepassword.", "com.callpod.android_apps.keeper", "com.dashlane", "com.kunzisoft.keepass",
+            "keepass2android.", "io.enpass.", "com.samsung.knox.securefolder", "com.sec.knox.",
+            // 가상자산
+            "com.dunamu.", "com.btckorea.", "com.bithumb.", "co.coinone.", "com.korbit.", "com.binance.",
+    };
+
+    /** 패키지 이름에 이 글자가 들어 있으면 민감 앱. */
+    static final String[] PKG_WORDS = {
+            "bank", "banking", "pay", "card", "securities", "invest", "stock", "trade", "trading", "otp", "wallet", "finance",
+            "insur", "toss", "upbit", "bithumb", "coin", "crypto", "password", "passwd", "keepass", "vault", "authenticator",
+            "certif", "tauth", "ktauth", "smartotp", "securefolder", "lastpass", "onepassword", "1password", "bitwarden",
+            "dashlane", "enpass", "samsungpass",
+    };
+
+    /** 패키지 이름의 한 마디가 정확히 이것이면 민감 앱 (짧은 말은 다른 말 속에 들어가기 쉬워 마디로만). */
+    static final String[] PKG_SEGMENTS = {"mts", "hts", "fin", "kbank", "spay", "pass", "auth", "cert"};
+
+    /** 앱 이름에 들어 있으면 민감 앱. */
+    static final String[] LABEL_WORDS = {
+            "은행", "뱅크", "뱅킹", "증권", "투자", "주식", "카드", "인증서", "인증", "비밀번호", "패스워드", "보안", "지갑",
+            "보험", "코인", "거래소", "업비트", "빗썸", "송금", "결제", "금융", "OTP", "PASS",
+    };
+    static final String[] LABEL_WORDS_EN = {"bank", "pay", "wallet", "password", "authenticator", "invest", "stock", "trading", "otp"};
+    static final String[] LABEL_EXACT = {"토스", "toss"};
+
+    /** 평소 화면 보기에서 막는 메신저·문자 (카톡·텔레그램은 찰스님 지정, 문자는 인증번호가 오는 곳이라). */
+    static final String[] MESSENGERS = {
+            KAKAO, "org.telegram.", "org.thunderdog.challegram", "com.whatsapp", "jp.naver.line.android", "org.thoughtcrime.securesms",
+            "com.facebook.orca", "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms",
+            "com.android.messaging", "com.kakao.talk.",
+    };
+    static final String[] MESSENGER_LABELS = {"카카오톡", "텔레그램", "메시지", "문자", "telegram", "kakaotalk", "whatsapp", "signal"};
+
+    private static String lower(String s) {
+        return s == null ? "" : s.toLowerCase(Locale.ROOT);
+    }
+
+    /** 금융·은행·증권·간편결제·인증서·비밀번호 앱인지 (패키지 또는 앱 이름으로). 하나라도 걸리면 막는다. */
+    static boolean sensitive(String pkg, String label) {
+        String p = lower(pkg);
+        if (!p.isEmpty()) {
+            for (String x : SENSITIVE_PREFIXES) if (p.startsWith(x) || p.equals(x.endsWith(".") ? x.substring(0, x.length() - 1) : x)) return true;
+            for (String w : PKG_WORDS) if (p.contains(w)) return true;
+            for (String seg : p.split("[.]")) for (String s : PKG_SEGMENTS) if (seg.equals(s)) return true;
+        }
+        String l = label == null ? "" : label.trim();
+        if (!l.isEmpty()) {
+            for (String w : LABEL_WORDS) if (l.contains(w)) return true;
+            String ll = lower(l);
+            for (String w : LABEL_WORDS_EN) if (ll.contains(w)) return true;
+            for (String w : LABEL_EXACT) if (ll.equals(w)) return true;
+            int i = l.indexOf("페이");
+            while (i >= 0) { // '…페이'(간편결제)는 막고 '페이스북' 같은 이름은 지나간다
+                if (i + 2 >= l.length() || l.charAt(i + 2) != '스') return true;
+                i = l.indexOf("페이", i + 1);
+            }
+        }
+        return false;
+    }
+
+    /** 카카오톡·텔레그램·문자 같은 대화 앱인지. */
+    static boolean messenger(String pkg, String label) {
+        String p = lower(pkg);
+        if (!p.isEmpty()) for (String x : MESSENGERS) if (p.equals(x) || p.startsWith(x.endsWith(".") ? x : x + ".")) return true;
+        String l = lower(label);
+        if (!l.isEmpty()) for (String x : MESSENGER_LABELS) if (l.equals(x) || l.startsWith(x)) return true;
+        return false;
+    }
+
+    /** 평소 화면 보기(analyze)에서 읽지도 보내지도 않는 앱. */
+    static boolean blockedForWatch(String pkg, String label) {
+        return sensitive(pkg, label) || messenger(pkg, label);
+    }
+
+    /** 시키기(plan)에서 막는 앱: 민감 앱은 늘, 대화 앱은 '카톡 보내기'로 직접 시킨 카톡만 연다. */
+    static boolean blockedForControl(String pkg, String label, String kind) {
+        if (sensitive(pkg, label)) return true;
+        if (!messenger(pkg, label)) return false;
+        return !(KIND_KAKAO.equals(kind) && (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")));
+    }
+
+    // ---------- 3) 노드 글자 ----------
+
+    private static final Pattern LONG_DIGITS = Pattern.compile("\\d[\\d \\-]{10,}\\d");
+
+    /** 보내기 전 노드 글자: 비밀번호 칸은 빈 값, 카드·계좌 번호 같은 긴 숫자(12자리 이상)는 [숫자], 줄바꿈은 한 칸, 80자까지. */
+    static String clean(String s, boolean password) {
+        if (password || s == null) return "";
+        String t = s.replaceAll("[\\u0000-\\u001f\\u007f]+", " ").replaceAll("\\s+", " ").trim();
+        Matcher m = LONG_DIGITS.matcher(t);
+        StringBuffer b = new StringBuffer();
+        while (m.find()) {
+            int digits = m.group().replaceAll("\\D", "").length();
+            m.appendReplacement(b, digits >= 12 ? "[숫자]" : Matcher.quoteReplacement(m.group()));
+        }
+        m.appendTail(b);
+        t = b.toString();
+        return t.length() > TEXT_MAX ? t.substring(0, TEXT_MAX - 1) + "…" : t;
+    }
+
+    /** "com.x:id/sort_btn" → "sort_btn". */
+    static String shortId(String viewId) {
+        if (viewId == null) return "";
+        int i = viewId.indexOf(":id/");
+        String s = i >= 0 ? viewId.substring(i + 4) : viewId;
+        return s.length() > 60 ? s.substring(0, 60) : s;
+    }
+
+    /** "android.widget.Button" → "Button". */
+    static String shortCls(String cls) {
+        if (cls == null) return "";
+        int i = cls.lastIndexOf('.');
+        return i >= 0 ? cls.substring(i + 1) : cls;
+    }
+
+    /** 서버로 보내는 노드 하나 (요청서의 모양: id·text·desc·cls·clickable·editable·is_password·bounds). */
+    static JSONObject node(String id, String text, String desc, String cls, boolean clickable, boolean editable,
+                           boolean password, int l, int t, int r, int b) throws Exception {
+        return new JSONObject().put("id", id == null ? "" : id).put("text", clean(text, password))
+                .put("desc", clean(desc, password)).put("cls", shortCls(cls))
+                .put("clickable", clickable).put("editable", editable).put("is_password", password)
+                .put("bounds", new JSONArray().put(l).put(t).put(r).put(b));
+    }
+
+    // ---------- 4) 위험 버튼 ----------
+
+    static final String[] DANGER_WORDS = {
+            "결제", "구매", "주문", "송금", "이체", "전송", "보내", "삭제", "탈퇴", "결재", "승인", "발행", "구독", "충전", "환불",
+            "해지", "계좌", "게시하", "지우기", "초기화", "포맷", "출금", "입금",
+    };
+    static final String[] DANGER_WORDS_EN = {
+            "pay", "buy", "purchase", "order", "checkout", "send", "delete", "remove", "transfer", "unsubscribe", "subscribe",
+            "submit", "post", "publish", "erase", "reset", "withdraw",
+    };
+
+    /** 글자 중 하나라도 위험 버튼 말이 들어 있는지. */
+    static boolean danger(String... texts) {
+        for (String s : texts) {
+            if (s == null || s.isEmpty()) continue;
+            for (String w : DANGER_WORDS) if (s.contains(w)) return true;
+            String l = lower(s);
+            for (String w : DANGER_WORDS_EN) if (l.contains(w)) return true;
+        }
+        return false;
+    }
+
+    /** 이 동작을 누르기 전에 찰스님 확인이 필요한지: 서버가 요구했거나, 누를 버튼의 글자가 위험해 보이면. */
+    static boolean needsConfirm(Action a, String nodeText, String nodeDesc) {
+        if (a == null) return true;
+        if (a.confirmRequired) return true;
+        if ("click".equals(a.type)) return danger(a.targetText, a.targetId, nodeText, nodeDesc);
+        return false;
+    }
+
+    // ---------- 앱 찾기 (open_app) ----------
+
+    /** 이름 비교용: 소문자, 띄어쓰기·점·밑줄·가운뎃점·하이픈 빼기. */
+    static String norm(String s) {
+        return lower(s).replaceAll("[\\s._·\\-()]+", "");
+    }
+
+    /** 설치된 앱({패키지, 이름}) 중에서 고른다: 패키지가 맞으면 그것, 아니면 이름이 같음 → 앞부분이 같음 → 들어 있음(짧은 이름 먼저). */
+    static String matchApp(List<String[]> apps, String pkg, String name) {
+        if (apps == null) return null;
+        if (pkg != null && !pkg.isEmpty()) for (String[] a : apps) if (a[0].equals(pkg)) return a[0];
+        String q = norm(name);
+        if (q.isEmpty()) return null;
+        for (String[] a : apps) if (norm(a[1]).equals(q)) return a[0];
+        String best = null;
+        int bestLen = Integer.MAX_VALUE;
+        for (int pass = 0; pass < 2 && best == null; pass++) {
+            for (String[] a : apps) {
+                String l = norm(a[1]);
+                if (l.isEmpty()) continue;
+                boolean hit = pass == 0 ? l.startsWith(q) : (l.contains(q) || (l.length() >= 2 && q.contains(l)));
+                if (hit && l.length() < bestLen) {
+                    best = a[0];
+                    bestLen = l.length();
+                }
+            }
+        }
+        return best;
+    }
+
+    // ---------- 서버 답 읽기 ----------
+
+    static final String[] TYPES = {"click", "scroll", "type_text", "back", "home", "open_app", "wait", "ask_user", "done"};
+
+    static final class Action {
+        String type = "", targetId = "", targetText = "", text = "", direction = "down", pkg = "", appName = "", reason = "";
+        int[] bounds; // null = 없음
+        int ms = 1000;
+        boolean confirmRequired;
+
+        @Override
+        public String toString() {
+            return type + (targetText.isEmpty() ? "" : "(" + targetText + ")");
+        }
+    }
+
+    private static String cut(String s, int max) {
+        if (s == null) return "";
+        s = s.replaceAll("[\\u0000-\\u001f\\u007f]+", " ").trim();
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    static Action action(JSONObject o) {
+        if (o == null) return null;
+        String type = o.optString("type", "");
+        boolean known = false;
+        for (String t : TYPES) if (t.equals(type)) known = true;
+        if (!known) return null;
+        Action a = new Action();
+        a.type = type;
+        a.targetId = cut(o.optString("target_id", ""), 80);
+        a.targetText = cut(o.optString("target_text", ""), 120);
+        a.text = cut(o.optString("text", o.optString("value", "")), TYPE_MAX);
+        String d = o.optString("direction", "down");
+        a.direction = d.equals("up") || d.equals("left") || d.equals("right") ? d : "down";
+        a.pkg = cut(o.optString("package", ""), 120);
+        if (!a.pkg.matches("[A-Za-z0-9_.]*")) a.pkg = "";
+        a.appName = cut(o.optString("app_name", ""), 60);
+        a.ms = Math.max(0, Math.min(5000, o.optInt("ms", o.optInt("wait_ms", 1000))));
+        a.confirmRequired = o.optBoolean("confirm_required", false);
+        a.reason = cut(o.optString("confirm_reason", ""), 200);
+        JSONArray b = o.optJSONArray("bounds");
+        if (b != null && b.length() == 4) {
+            int l = b.optInt(0, -1), t = b.optInt(1, -1), r = b.optInt(2, -1), bt = b.optInt(3, -1);
+            if (l >= 0 && t >= 0 && r > l && bt > t && r <= 20000 && bt <= 20000) a.bounds = new int[]{l, t, r, bt};
+        }
+        return a;
+    }
+
+    /** 동작 목록 (모르는 동작은 버리고, 최대 MAX_ACTIONS 개). */
+    static List<Action> actions(JSONArray arr) {
+        List<Action> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length() && out.size() < MAX_ACTIONS; i++) {
+            Action a = action(arr.optJSONObject(i));
+            if (a != null) out.add(a);
+        }
+        return out;
+    }
+
+    /** /api/mobile_coach/analyze 의 답: state 와 팁 (제목 40자·팁 300자·할 일 80자). */
+    static final class Tip {
+        String state = "", title = "", tip = "", action = "";
+    }
+
+    static Tip tip(JSONObject o) {
+        Tip t = new Tip();
+        if (o == null) return t;
+        t.state = cut(o.optString("state", ""), 20);
+        JSONObject x = o.optJSONObject("tip");
+        if (x != null) {
+            t.title = cut(x.optString("title", ""), 40);
+            t.tip = cut(x.optString("tip", ""), 300);
+            t.action = cut(x.optString("action", ""), 80);
+        }
+        if ("tip".equals(t.state) && t.tip.isEmpty()) t.state = "no_tip";
+        return t;
+    }
+
+    /** 말·채팅 명령 (/api/mobile_coach/command 의 command, 또는 사이트가 urlappMobileControl 로 넘긴 것). */
+    static final class Command {
+        String kind = "", pkg = "", appName = "", goal = "", say = "", confirmSummary = "", recipient = "", message = "";
+        boolean blocked, explicit, confirmRequired;
+        List<Action> initial = new ArrayList<>();
+    }
+
+    static Command command(JSONObject o) {
+        if (o == null) return null;
+        if (o.has("command") && o.optJSONObject("command") != null) {
+            if (o.has("matched") && !o.optBoolean("matched", false)) return null;
+            o = o.optJSONObject("command");
+        }
+        Command c = new Command();
+        c.kind = cut(o.optString("kind", ""), 40);
+        c.pkg = cut(o.optString("package", ""), 120);
+        if (!c.pkg.matches("[A-Za-z0-9_.]*")) c.pkg = "";
+        c.appName = cut(o.optString("app_name", ""), 60);
+        c.goal = cut(o.optString("goal", ""), GOAL_MAX);
+        c.say = cut(o.optString("say", ""), 300);
+        c.confirmSummary = cut(o.optString("confirm_summary", ""), 200);
+        c.recipient = cut(o.optString("recipient", ""), 60);
+        c.message = cut(o.optString("message", ""), TYPE_MAX);
+        c.blocked = o.optBoolean("blocked", false);
+        c.explicit = o.optBoolean("explicit_command", true);
+        c.confirmRequired = o.optBoolean("confirm_required", false);
+        c.initial = actions(o.optJSONArray("initial_actions"));
+        if (c.goal.isEmpty() && c.initial.isEmpty()) return null;
+        return c;
+    }
+
+    /** 확인 카드 글: 카톡 보내기면 '[받는 사람: ○○ / 내용: …] 보낼까요?', 아니면 서버의 이유(없으면 버튼 글자). */
+    static String confirmText(Command c, Action a) {
+        if (c != null && KIND_KAKAO.equals(c.kind)) {
+            if (!c.confirmSummary.isEmpty()) return c.confirmSummary;
+            String msg = c.message.length() > 60 ? c.message.substring(0, 60) + "…" : c.message;
+            return "받는 사람: " + (c.recipient.isEmpty() ? "?" : c.recipient) + " / 내용: " + msg + " — 보낼까요?";
+        }
+        if (a != null && !a.reason.isEmpty()) return a.reason;
+        String what = a == null ? "" : (!a.targetText.isEmpty() ? a.targetText : a.targetId);
+        return "'" + (what.isEmpty() ? "이 버튼" : what) + "' 을(를) 누를까요?";
+    }
+
+    // ---------- 버블 링 색 ----------
+
+    static final int WATCH = 0xFF14B8A6, THINK = 0xFF3B82F6, TIP = 0xFFF59E0B, PRIVATE = 0xFF94A3B8, REST = 0xFF64748B,
+            ERROR = 0xFFEF4444, RUN = 0xFF8B5CF6;
+
+    /** 화면이 바뀌었는지 보는 짧은 값 (앱 + 노드 글자). */
+    static String signature(String pkg, JSONArray nodes) {
+        StringBuilder b = new StringBuilder(pkg == null ? "" : pkg);
+        if (nodes != null) for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n != null) b.append('|').append(n.optString("text")).append('/').append(n.optString("desc"));
+        }
+        return Integer.toHexString(b.toString().hashCode()) + ":" + (nodes == null ? 0 : nodes.length());
+    }
+}

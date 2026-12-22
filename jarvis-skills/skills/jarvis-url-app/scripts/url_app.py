@@ -788,7 +788,7 @@ def android_string(s):
 def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widget_label=False, widget_alt=False,
                  view_hosts=(), update=False, widget_extra_sizes=0, mic=False, notify=False, hotword=False,
                  voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False, car=False,
-                 bt_mic=False, call_mode=False, location=False, feed=0):
+                 bt_mic=False, call_mode=False, location=False, feed=0, coach=False):
     """cards: None(없음) | "intent"(MacroDroid 가 보내 줌) | "listener"(앱이 직접 알림 읽기).
     widget_label: 첫 위젯에 따로 이름(@string/widget_name)이 있는지. widget_alt: 두 번째 위젯(@string/widget_alt_name)."""
     orient = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(orientation)
@@ -1083,6 +1083,42 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             android:name="app.jarvis.urlapp.WatchAskJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />"""
+    # --coach: 모바일 라이브 코치 ('자비스 코치' 앱). 접근성 서비스 하나가 화면을 읽고(민감 앱은 읽지 않음), 얼굴 버블을 접근성 오버레이로
+    # 띄우고(SYSTEM_ALERT_WINDOW 없이), 시킨 일만 누른다. 시스템만 붙을 수 있게 BIND_ACCESSIBILITY_SERVICE 로 막는다 (exported 는 시스템 연결용).
+    # open_app 이 홈 화면 앱 목록을 보려면 안드로이드 11+ 에서 LAUNCHER 앱 queries 가 필요하다 (QUERY_ALL_PACKAGES 는 쓰지 않는다).
+    if coach:
+        card_parts += f"""
+        <service
+            android:name="app.jarvis.urlapp.CoachService"
+            android:exported="true"
+            android:label="@string/coach_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/urlapp_coach_service" />
+        </service>
+        <activity
+            android:name="app.jarvis.urlapp.CoachSettingsActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:label="@string/sc_coach" />
+        <activity
+            android:name="app.jarvis.urlapp.CoachAskActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:taskAffinity="{app_id}.coach"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="stateVisible|adjustResize"
+            android:label="@string/coach_ask" />"""
+        launcher_q = """
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>"""
+        queries = (queries.replace("\n    </queries>", launcher_q + "\n    </queries>") if queries
+                   else "\n    <queries>" + launcher_q + "\n    </queries>")
     # 호출어 앱의 네이티브 라이브러리(Vosk·JNA)는 설치할 때 풀어 둔다 (APK 안에 압축해 넣으므로)
     native_attr = '\n        android:extractNativeLibs="true"' if hotword else ""
     return f"""<?xml version="1.0" encoding="utf-8"?>
@@ -1121,8 +1157,51 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
 """
 
 
+COACH_DESC_KO = ("자비스 코치가 지금 보고 있는 앱 화면의 글자와 버튼 목록(최대 60개)을 읽어 찰스님의 자비스 서버에 보내고, 도움이 될 때만 "
+                 "작은 얼굴 말풍선으로 알려 줍니다. '시키기'로 직접 요청한 클릭·입력·스크롤만 합니다. "
+                 "은행·증권·카드·간편결제·인증서·비밀번호 관리 앱은 읽지도 보내지도 않고, 카카오톡·텔레그램·문자는 평소에 읽지 않습니다. "
+                 "비밀번호 칸의 글자는 보내지 않고 입력하지 않으며, 결제·전송·삭제 같은 버튼은 직접 승인해야만 누릅니다. "
+                 "앱의 '코치 켜기'를 끄면 아무것도 읽지 않습니다.")
+COACH_DESC_EN = ("Jarvis Coach reads the text and buttons (up to 60) of the app you are looking at, sends them to your own Jarvis "
+                 "server and shows a quiet tip bubble. It only taps, types or scrolls when you ask with 'Ask'. Banking, brokerage, "
+                 "card, payment, certificate and password apps are never read or sent; messengers are not read during coaching. "
+                 "Password fields are never sent or filled, and pay/send/delete buttons are pressed only after you approve.")
+
+
+def write_coach_resources(w):
+    """--coach: 접근성 서비스 설정(urlapp_coach_service.xml)과 이름·설명 글. 이벤트는 창 바뀜·내용 바뀜만, 화면 글자 읽기·손짓(탭)."""
+    w("xml/urlapp_coach_service.xml", """<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/coach_service_desc"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:notificationTimeout="300" />
+""")
+    w("values/coach_strings.xml", f"""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_coach">코치 설정</string>
+    <string name="sc_coach_long">자비스 코치 켜기 · 접근성 · 로그인</string>
+    <string name="coach_service_label">자비스 코치</string>
+    <string name="coach_ask">자비스 코치에게 시키기</string>
+    <string name="coach_service_desc">{android_string(COACH_DESC_KO)}</string>
+</resources>
+""")
+    w("values-en/coach_strings.xml", f"""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_coach">Coach settings</string>
+    <string name="sc_coach_long">Jarvis Coach · accessibility · sign-in</string>
+    <string name="coach_service_label">Jarvis Coach</string>
+    <string name="coach_ask">Ask Jarvis Coach</string>
+    <string name="coach_service_desc">{android_string(COACH_DESC_EN)}</string>
+</resources>
+""")
+
+
 def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=False, mic=False, hotword=None, car=False,
-                    bt_mic=False, call_mode=False):
+                    bt_mic=False, call_mode=False, coach=False):
     def w(rel, text):
         p = res / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1167,6 +1246,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_call_long">Earphone call mode (screen off)</string>
 </resources>
 """)
+    if coach:
+        write_coach_resources(w)
     w("values/colors.xml", f"""<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="app_theme">{theme}</color>
@@ -1239,18 +1320,26 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
             android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CallActivity" />
     </shortcut>
 """
+    # '코치 설정' (--coach): 코치 켜기·접근성·로그인 상태 창
+    coach_shortcut = """    <shortcut android:shortcutId="coach" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_coach" android:shortcutLongLabel="@string/sc_coach_long">
+        <intent android:action="app.jarvis.urlapp.action.COACH"
+            android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CoachSettingsActivity" />
+    </shortcut>
+"""
     # 런처는 바로가기를 4개까지 보여 준다 → 필요한 것부터 (호출어가 있으면 '브라우저에서 열기'가 빠진다)
-    picks = [("mic", "sc_mic", "MIC", mic), ("call", "sc_call", "CALL", call_mode), ("hotword", "sc_hotword", "HOTWORD", bool(hotword)),
+    picks = [("coach", "sc_coach", "COACH", coach), ("mic", "sc_mic", "MIC", mic), ("call", "sc_call", "CALL", call_mode), ("hotword", "sc_hotword", "HOTWORD", bool(hotword)),
              ("pause", "sc_pause", "PAUSE", cards == "listener"), ("car", "sc_car", "CAR", car or bt_mic),
              ("cards", "sc_cards", "CARDS", cards), ("update", "sc_update", "UPDATE", update),
              ("home", "sc_home", "HOME", True), ("browser", "sc_browser", "BROWSER", True)]
     picks = [x for x in picks if x[3]][:4]
-    order = ["pause", "mic", "call", "hotword", "car", "home", "browser", "cards", "update"]  # 보이는 순서는 예전과 같게 (사용 중지는 가장 먼저 — 급할 때 쓴다)
+    order = ["coach", "pause", "mic", "call", "hotword", "car", "home", "browser", "cards", "update"]  # 보이는 순서는 예전과 같게 (사용 중지는 가장 먼저 — 급할 때 쓴다)
     picks.sort(key=lambda x: order.index(x[0]))
     w("xml/shortcuts.xml", '<?xml version="1.0" encoding="utf-8"?>\n'
       '<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n'
       + "".join(pause_shortcut.format(pkg=app_id) if sid == "pause" else car_shortcut.format(pkg=app_id) if sid == "car"
                 else call_shortcut.format(pkg=app_id) if sid == "call"
+                else coach_shortcut.format(pkg=app_id) if sid == "coach"
                 else shortcut.format(sid=sid, label=label, action=action, pkg=app_id, cls=SHELL_CLASS)
                 for sid, label, action, _ in picks)
       + "</shortcuts>\n")
@@ -2935,12 +3024,12 @@ def save_registry(home, reg):
 
 EXPLICIT_KEYS = ("name", "icon", "icon_color", "accent", "widget", "widget_param", "cards", "cards_via", "color", "bg", "orientation", "external", "allow_host", "desktop",
                  "fullscreen", "keep_awake", "dark", "id", "update_url", "live", "widget_style", "mic", "widget_sizes", "notify",
-                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location", "feed_widget", "feed_sizes")
+                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location", "feed_widget", "feed_sizes", "coach")
 DEFAULTS = {"orientation": "auto", "external": "browser", "allow_host": [], "desktop": False,
             "fullscreen": False, "keep_awake": False, "dark": "auto", "live": False, "widget_style": "auto", "mic": False, "notify": False,
             "update_encrypt": False, "hotword": False, "hotword_phrase": [], "voice_icon": False, "voice_icon_name": None, "watch": False,
             "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False, "call_mode": False,
-            "location": False, "feed_widget": None, "feed_sizes": None}
+            "location": False, "feed_widget": None, "feed_sizes": None, "coach": False}
 
 
 def cmd_build(args):
@@ -3119,7 +3208,7 @@ def cmd_build(args):
         write_resources(res, app_id, name, theme, bg, icon_info["icon_bg"], cards=(cards_via or True) if cards_cfg else False,
                         update=bool(update_url),
                         mic=bool(opt["mic"]), hotword=hotword["phrases"][0] if hotword else None, car=bool(car_bt),
-                        bt_mic=bt_mic, call_mode=call_mode)
+                        bt_mic=bt_mic, call_mode=call_mode, coach=bool(opt["coach"]))
         if call_mode:  # 통화 중 알림의 작은 아이콘 (헤드셋)
             (res / "drawable").mkdir(exist_ok=True)
             (res / "drawable" / "urlapp_call.xml").write_text(CALL_ICON, encoding="utf-8")
@@ -3168,6 +3257,8 @@ def cmd_build(args):
                "call_mode": call_mode, "location": bool(opt["location"])}
         if feed:
             cfg["feed_widget"] = {"label": feed[0], "path": feed[1], "rows": FEED_ROWS, "refresh_min": 1}
+        if opt["coach"]:  # 모바일 라이브 코치: 서버 /api/mobile_coach/* (자동으로 볼 때 최소 간격 12초)
+            cfg["coach"] = {"interval_sec": 12, "max_nodes": 60, "max_steps": 10}
         if widget_js and refresh_plan[0]:
             cfg["widget_offline"] = True
             cfg["widget_offline_hosts"] = refresh_plan[1]
@@ -3219,7 +3310,8 @@ def cmd_build(args):
                                                                   widget_alt_scroll=alt_scroll, alarms=bool(opt["alarms"]),
                                                                   car=bool(car_bt), bt_mic=bt_mic, call_mode=call_mode,
                                                                   location=bool(opt["location"]),
-                                                                  feed=len(feed_sizes or FEED_SIZES_DEFAULT) if widget_js and feed else 0),
+                                                                  feed=len(feed_sizes or FEED_SIZES_DEFAULT) if widget_js and feed else 0,
+                                                                  coach=bool(opt["coach"])),
                                                      encoding="utf-8")
 
         say("APK 만드는 중")
@@ -3347,6 +3439,12 @@ def cmd_build(args):
             "최종 인식 글이 깨졌으면(�) 자비스에 보내지 않고 다시 묻는다. 말 끝은 3초 조용할 때(설정 창 1.5~5초) — 그 사이 이어 말하면 한 말로 "
             "이어 붙이고(폰 인식 엔진도 같은 말 안에서 다시 켜 조각 글을 잇고, 쉼 뒤 엔진이 중간 글을 새로 써도 앞 글을 먼저 모은다), "
             "말 끝 '보내'·'전송'이나 사이트의 window.urlappCallSendNow() 면 바로 보낸다)")
+    if opt["coach"]:
+        say("  모바일 라이브 코치: 있음 (접근성 서비스 '자비스 코치' — 앱의 '코치 켜기'(기본 끔)와 폰 설정의 접근성을 둘 다 켜야 동작. "
+            "작은 얼굴 버블(접근성 오버레이, 다른 앱 위 표시 권한 없음)·글자 말풍선만 조용히 [🔊 듣기][✨ 지금 봐줘][🎙 시키기][😴 30분][✕], "
+            "자동 코칭 POST /api/mobile_coach/analyze (화면이 바뀌면 12초 간격), 시키기 /command → /plan 최대 10번. "
+            "금융·결제·인증서·비밀번호 앱은 읽지도 보내지도 시키지도 않음(0바이트), 카톡·텔레그램·문자는 평소 보지 않고 직접 시킨 카톡 보내기만, "
+            "비밀번호 칸은 비워 보내고 입력 안 함, 결제·전송·삭제 같은 버튼은 확인 카드 승인 뒤에만. 사이트의 window.urlappMobileControl(command)")
     if opt["location"]:
         say("  현재 위치: 있음 (앱을 쓰는 동안만 — 사이트가 처음 물을 때 폰이 위치 권한을 한 번 묻는다. 자기 사이트의 "
             "navigator.geolocation·window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy} 또는 {error}, 한 번 재고 끝"
@@ -4333,6 +4431,46 @@ def cmd_selftest(args):
                           ("버스", "버스=//evil.example/x", "버스=https://evil.example/x", "=/x", "버스=/a b", '버"스=/x'))
                   and parse_feed_widget("none") is None and parse_feed_widget("") is None
                   and parse_feed_widget(" 자비스 버스 = /urlapp-bus.json?x=1 ") == ("자비스 버스", "/urlapp-bus.json?x=1"))
+            # --coach (자비스 코치, 2026-12-22): 접근성 서비스 하나 + 얼굴 버블(접근성 오버레이) + 시키기·설정 창. 주 앱에는 없어야 한다
+            build(base + "/coach", "--no-fetch", "--coach")
+            recc = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/coach"))
+            mfco = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recc["apk"]], tmp_home, "xmltree")
+            resco = run([tp["aapt2"], "dump", "resources", recc["apk"]], tmp_home, "dump resources")
+            accx = run([tp["aapt2"], "dump", "xmltree", "--file", "res/xml/urlapp_coach_service.xml", recc["apk"]], tmp_home, "xmltree")
+            scco = run([tp["aapt2"], "dump", "xmltree", "--file", "res/xml/shortcuts.xml", recc["apk"]], tmp_home, "xmltree")
+            strco = run([tp["aapt2"], "dump", "strings", recc["apk"]], tmp_home, "dump strings")
+            with zipfile.ZipFile(recc["apk"]) as z:
+                cfgco = json.loads(z.read("assets/urlapp.json"))
+                dexco = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+            _i = mfco.find('"app.jarvis.urlapp.CoachService"')
+            _k = re.search(r"\n\s+E: (?:receiver|service|activity|provider|activity-alias)\b", mfco[_i:]) if _i >= 0 else None
+            svc_co = "" if _i < 0 else mfco[mfco.rfind("E: ", 0, _i):_i + (_k.start() if _k else len(mfco))]
+            perms_co = re.findall(r'E: uses-permission[^\n]*\n\s+A: [^\n]*name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mfco)
+            no_exp_co = r"exported\(0x[0-9a-f]+\)=(false|\(type 0x12\)0x0\b)"
+            check("코치(--coach): 접근성 서비스(시스템만 연결 — BIND_ACCESSIBILITY_SERVICE·action·설정 xml)·설정 창·시키기 창(내보내지 않음)·"
+                  "LAUNCHER queries·바로가기 '코치 설정'·설정 coach·Coach 클래스·urlappMobileControl",
+                  'permission(0x01010006)="android.permission.BIND_ACCESSIBILITY_SERVICE"' in svc_co
+                  and "android.accessibilityservice.AccessibilityService" in svc_co and "urlapp_coach_service" in resco
+                  and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachSettingsActivity")) is not None
+                  and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachAskActivity")) is not None
+                  and re.search(r"E: queries[\s\S]*android.intent.category.LAUNCHER", mfco) is not None
+                  and "app.jarvis.urlapp.CoachSettingsActivity" in scco and '"coach"' in scco
+                  and cfgco.get("coach", {}).get("interval_sec") == 12
+                  and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexco for c in ("CoachService", "CoachPolicy", "CoachApi",
+                                                                                   "CoachAskActivity", "CoachSettingsActivity"))
+                  and b"urlappMobileControl" in dexco and b"/api/mobile_coach/plan" in dexco and b"/api/mobile_coach/analyze" in dexco,
+                  (svc_co[:300], cfgco.get("coach")))
+            check("코치: 화면 글자 읽기·손짓·창/내용 바뀜만, 권한은 인터넷뿐 (다른 앱 위 표시·마이크·모든 앱 보기·위치·SMS 없음)",
+                  re.search(r"canRetrieveWindowContent\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
+                  and re.search(r"canPerformGestures\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
+                  and re.search(r"accessibilityEventTypes\(0x[0-9a-f]+\)=0x0*820\b", accx) is not None
+                  and set(perms_co) <= {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"},
+                  (perms_co, accx[-400:]))
+            check("코치: 접근성 설명에 막는 앱·비밀번호·승인 안내 (설정 화면에서 찰스님이 읽는 글)",
+                  all(w in strco for w in ("은행", "비밀번호", "카카오톡", "승인")), "")
+            check("코치가 없는 앱(자비스 버스·통화·위치 앱)엔 접근성 서비스·코치 없음",
+                  all("CoachService" not in m and "BIND_ACCESSIBILITY_SERVICE" not in m for m in (mff, mfl))
+                  and "coach" not in cfgf and "coach" not in cfgl, "")
             keyfile = tmp_home / "update-keys" / (ide + ".key")
             check("암호화 업데이트: 열쇠 파일(나만 읽기)과 앱 안 열쇠가 같음", keyfile.is_file()
                   and (os.name == "nt" or (keyfile.stat().st_mode & 0o077) == 0)
@@ -4542,6 +4680,10 @@ def build_parser():
                    help="이어폰 통화 모드 (--bt-mic 필요): 전화처럼 이어폰으로 계속 대화 — 화면이 꺼져도·주머니에서도. 앱이 직접 이어폰 마이크로 "
                         "녹음해 사이트의 POST /api/stt({audio: base64 WAV, mime}) 로 글로 바꾸고 urlappAsk 로 물어 이어폰으로 읽는다. "
                         "바로가기 '이어폰 통화', 사이트는 window.urlappCallMode(true|false)")
+    b.add_argument("--coach", action=argparse.BooleanOptionalAction, default=None,
+                   help="모바일 라이브 코치 (따로 만드는 '코치 앱'용 — 접근성 서비스): 화면 위 작은 얼굴 버블, 보고 있는 앱 화면을 "
+                        "자기 사이트의 /api/mobile_coach/analyze 로 보내 팁(글자 말풍선), 🎙 시키기 → /command·/plan 으로 앱 열기·누르기·입력. "
+                        "금융·결제·인증·비밀번호 앱은 폰에서 먼저 막고(0바이트), 위험 버튼은 확인 카드 승인 뒤에만. 주 앱(자비스)에는 넣지 않는다")
     b.add_argument("--location", action=argparse.BooleanOptionalAction, default=None,
                    help="현재 위치 한 번 (앱을 쓰는 동안만, 처음 쓸 때 위치 권한을 묻는다): 사이트의 navigator.geolocation·"
                         "window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy}. --call-mode 와 같이 쓰면 통화 질문에 "
