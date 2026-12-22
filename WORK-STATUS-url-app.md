@@ -200,7 +200,7 @@
 - [x] **1.4** (찰스님 캡처: 상태 점검 ①~④ 모두 ✅·서버 연결됨인데 얼굴은 빨간 ! '로그인이 필요해요'): 원인 = 자비스 server.py `_guard` 가 POST 에 Origin(같은 출처) 없으면 403,
   CoachApi.post 가 Origin 을 안 보냈고 403 을 '로그인 필요'로 읽음. 고침: Origin 보냄, 401 만 로그인, /status 200 이면 serverOk() 로 빨간 링 풀기.
   coach-v4.apk 전달. selftest 137/137, app-releases 게시 완료(복호화 SAME). 찰스님 실기(✨ 지금 봐줘·🎙 시키기) 결과 기다림.
-- [ ] **1.5** (찰스님 "카톡이 안 돼" 캡처: 유튜브에서 시키기 → '🔒 카카오톡은(는) 시킬 수 없는 앱이에요' — 1.4 로 링 청록·서버 연결은 됨):
+- [x] **1.5** (찰스님 "카톡이 안 돼" 캡처: 유튜브에서 시키기 → '🔒 카카오톡은(는) 시킬 수 없는 앱이에요' — 1.4 로 링 청록·서버 연결은 됨):
   원인 추정 = 서버 /command 가 kakao_send 로 못 읽음(또는 matched=false) → 목표만 → plan 의 open_app 카톡이 kind 없이 막힘.
   고침: CoachPolicy.kakaoSend/explicitKakao (직접 한 말 '카톡'+'보내' → kakao_send·받는 사람·내용·카톡 열기 먼저), CoachTests 121/0.
-  coach-v5.apk 전달. selftest 진행 중($SP/selftestcoach5.log) → 통과하면 publish → app-releases. 연락 창구로 /command 카톡 인식 확인 부탁.
+  coach-v5.apk 전달. selftest 137/137, app-releases 게시(복호화 SAME). 연락 창구 20261222-100051-app-ba61 로 /command 카톡 인식 로그 확인 부탁함 — 답 기다림. 찰스님 1.5 실기 결과 기다림.
