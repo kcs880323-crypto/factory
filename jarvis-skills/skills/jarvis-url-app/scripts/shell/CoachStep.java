@@ -97,6 +97,7 @@ final class CoachStep {
         int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
         boolean repress; // 1.32 그 단추를 한 번 다시 눌렀는지
         boolean form, wasOff, whenOk; // 1.35 신청서를 봤는지 · 신청 단추가 꺼져 있었는지 · 신청서의 날짜·시간·인원이 맞는지
+        int blinds; // 1.37 화면이 비어 읽혀 다시 읽은 횟수
         int scans, retime, words, ups; // 1.35 신청서를 밀어 올린 횟수 · 시간을 다시 누른 횟수 · 최근 검색어를 누른 횟수 · 약관을 찾아 올린 횟수
         final List<String> agree = new ArrayList<>(); // 1.35 신청서에서 본, 꼭 동의해야 하는 약관 (승인받은 뒤에만 체크)
         final Set<String> signedBox = new HashSet<>(); // 1.35 승인받고 체크한 약관
@@ -367,6 +368,12 @@ final class CoachStep {
     static boolean loading(List<Cell> c) {
         for (Cell x : c) if (LOADING.matcher(x.text.trim()).matches() || LOADING.matcher(x.desc.trim()).matches()) return true;
         return false;
+    }
+
+    /** 1.37 글이 하나도 안 읽히는 화면 (칸이 0개이거나 모두 이름이 없음). */
+    static boolean blank(List<Cell> c) {
+        for (Cell x : c) if (x.edit || !x.s().trim().isEmpty()) return false;
+        return true;
     }
 
     static String key(List<Cell> c) {

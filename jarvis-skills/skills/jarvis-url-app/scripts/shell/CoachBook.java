@@ -46,6 +46,8 @@ final class CoachBook {
         final java.util.Map<String, String> facts = new java.util.LinkedHashMap<>(); // 1.31 확인한 것: "가게|앱종류" → 까닭 (전화 예약만 받는 곳을 또 보러 가지 않게)
         final List<String> more = new ArrayList<>(); // 1.31 이 앱에서 결과가 없을 때 다음에 찾을 말
         boolean wide;       // 1.31 '있다니까 다시 찾아' → 지역 + 이름으로 넓게
+        boolean blind;      // 1.37 창의 글이 안 읽혀 멈춤 → 이어서 할 때는 앱을 새로 연다
+        boolean again;      // 1.37 글이 안 읽혀 이미 한 번 새로 열었음
         int insist;         // 1.31 같은 말을 거듭한 횟수
         boolean areaTried;  // 1.34 이 앱에서 '이름 + 지역점'으로 한 번 더 찾아봤는지
         String tel = "";    // 1.31 가게 전화 (말로 '전화해 줘')
@@ -1201,6 +1203,7 @@ final class CoachBook {
     static final String LIST_NO = "❓ 예약 목록에는 아직 없어요"; // 1.36
     static final String PAY_END = "💳 결제(예약금) 화면이에요", NO_END = "취소했어요 — 누르지 않았어요.";
     static final String FORM_END = "❓ 신청서: "; // 1.35 신청서까지 왔는데 찰스님이 정하거나 적을 것이 있음
+    static final String BLIND_END = "❓ 안 읽힘: "; // 1.37 창은 떠 있는데 글이 하나도 안 읽힘 (눌러 주셨는지 알 수 없다)
     static final String CHOOSE_END = "❓ 고르는 중: "; // 1.32 예약 창은 열렸는데 다 고르지 못함 (다른 가게로 넘어가지 않는다)
 
     /**

@@ -19,9 +19,65 @@ public class CatchApp implements Phone {
     public boolean hid, low; // hid 가게 이름이 위쪽 걸러 보기 줄에 깔림 · low 맨 아래 탭 줄에 깔림 (기록 08:53: 보이는데 눌러도 안 열림)
     public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink, dim; // dim 회색 단추가 꺼진 단추로 읽힘
     // 1.36 영상(2026-12-23 13:22): mute 골라진 날·인원이 표시로 읽히지 않음(찰스님 폰) · race 주소로 연 뒤 시간만 누르면 확인 창에 2명(실제 사이트에서 가끔) · shy [확인]이 코치의 누르기에 안 먹힘(찰스님이 9초 뒤 직접 누름)
-    public boolean mute, race, race2, race3, shy; // race2 인원을 눌러도 첫 확인 창에는 2명 (취소하고 다시 골라야 맞음) · race3 무엇을 해도 2명. 이미 골라진 인원을 또 누르면 아무 일도 없다
+    public boolean mute, race, race2, race3, shy; // race2 인원을 눌러도 첫 확인 창에는 2명 (취소하고 다시 골라야 맞음) · race3 주소로 연 창에서는 무엇을 해도 2명 (이름으로 찾아 들어가면 됨). 이미 골라진 인원을 또 누르면 아무 일도 없다
     public String lost = ""; // '방문이 맞으신가요' 창에서 '안 보임'으로 읽히는 글: d 날짜 · t 시간 · p 인원 · k 확인 단추
     public int net = 900;
+    // 1.37 (기록 2026-12-23 17:10:31 신청서가 '글·칸 0') 화면은 멀쩡한데 접근성으로는 비어 읽힘.
+    // hole: stale 보관해 둔 옛 화면(보관분을 비워야 읽힘) · blind 4초 동안 빔 · soft 감싼 칸만 '안 보임' · veil 모두 '안 보임' · cap 빈 창이 위에 · held 맨 위 창은 비었는데 붙잡아 둔 칸은 살아 있음 · nudge 밀어야 다시 읽힘 · dark 계속 빔
+    // holeAt: bottom 신청서 맨 아래 · visit 방문 확인 창 · sheet 고르는 창 · tick 약관을 체크한 뒤 · press 예약하기를 누른 뒤
+    public String hole = "", holeAt = "bottom";
+    public boolean sticky; // 앱을 새로 열어도 계속 안 읽힘
+    public boolean hand; // 찰스님이 9초 뒤 직접 체크하고 예약하기를 누름
+    long holeFrom, holes;
+
+    void hole(String at) {
+        if (hole.isEmpty() || holes > 0 || !holeAt.equals(at)) return;
+        holes++;
+        holeFrom = System.currentTimeMillis();
+        ev.add("화면이 비어 읽히기 시작 (" + at + ")");
+    }
+
+    boolean holed() {
+        if (holeFrom > 0 && hole.equals("blind") && System.currentTimeMillis() - holeFrom > 4000) holeFrom = 0;
+        return holeFrom > 0;
+    }
+
+    public synchronized void fresh() {
+        if (hole.equals("stale")) holeFrom = 0;
+    }
+
+    public synchronized AccessibilityNodeInfo truth() {
+        try {
+            Thread.sleep(2); // 칸 하나를 새로 읽는 시간
+        } catch (InterruptedException ignored) {
+        }
+        AccessibilityNodeInfo t = build();
+        return hole.equals("cap") || hole.equals("held") ? t : shown(t);
+    }
+
+    /** 접근성으로 읽히는 모습. */
+    AccessibilityNodeInfo shown(AccessibilityNodeInfo t) {
+        if (!holed()) return t;
+        AccessibilityNodeInfo r = n(null, null, 0, 0, W, H);
+        r.cls = t.cls;
+        r.tag = "빈창";
+        if (hole.equals("soft") || hole.equals("veil")) {
+            t.ghost = true;
+            if (hole.equals("veil")) {
+                ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>(t.kids);
+                while (!q.isEmpty()) {
+                    AccessibilityNodeInfo k = q.poll();
+                    k.ghost = true;
+                    q.addAll(k.kids);
+                }
+            }
+            r.add(t);
+        } else if (hole.equals("stale")) {
+            r.stale = true;
+            r.kids.add(null);
+        } else if (hole.equals("cap")) r.win = 9;
+        return r;
+    }
     final CatchMine mine = new CatchMine(this); // 1.36 예약 목록과 취소
 
     String page = "home", q = "", next, picked = "";
@@ -68,6 +124,7 @@ public class CatchApp implements Phone {
             }
             if (page.equals("form")) formAt = nextAt;
             if (page.equals("visit")) visitAt = nextAt;
+            hole(page); // visit · sheet
             if (page.equals("saving")) {
                 mine.booked(day, picked, people);
                 if (!mine.on) mine.covered = mine.busy = false;
@@ -79,6 +136,12 @@ public class CatchApp implements Phone {
             event.run();
         }
         mine.step();
+        if (hand && holed() && page.equals("form") && next == null && System.currentTimeMillis() - holeFrom > 9000) {
+            ev.add("찰스님이 직접 체크하고 [예약하기]를 누름");
+            on.addAll(Arrays.asList(MUST));
+            holeFrom = 0;
+            go("saving", 300);
+        }
         if (page.equals("visit") && next == null && shy && System.currentTimeMillis() - visitAt > 9000) {
             ev.add("찰스님이 [확인]을 직접 누름");
             go("formload", 300);
@@ -103,6 +166,7 @@ public class CatchApp implements Phone {
         NOW[0] = this;
         next = null;
         boolean fresh = (i.flags & 0x8000) != 0; // FLAG_ACTIVITY_CLEAR_TASK
+        if (fresh && !sticky) holeFrom = 0; // 앱을 새로 열면 다시 읽힌다 (sticky 는 그래도 안 읽힘)
         if (u.contains("/mydining/") || u.contains("/reservation/detail/")) {
             mine.opened(fresh);
             page = "blank";
@@ -142,6 +206,7 @@ public class CatchApp implements Phone {
         if (m.find()) {
             q = m.group(1);
             ev.add("검색 주소로 열림 '" + q + "'");
+            if (race3) stale = false;
             page = "blank";
             go("results", 700);
         } else {
@@ -203,6 +268,7 @@ public class CatchApp implements Phone {
         if (y < 220 || y > H - 260) return;
         AccessibilityNodeInfo x = btn(root, nostate ? "" : t, null, 60, y, 110, y + 50, () -> {
             if (!on.remove(t)) on.add(t);
+            hole("tick");
             ev.add((on.contains(t) ? "체크 '" : "체크 끔 '") + t + "'");
         });
         x.checkable = !nostate;
@@ -560,6 +626,7 @@ public class CatchApp implements Phone {
             root.on = a -> {
                 if (a != 4096 && a != 8192) return false;
                 off = Math.max(0, Math.min(max, off + (a == 4096 ? 1 : -1) * (int) (H * 0.8)));
+                if (off == max) hole("bottom");
                 event.run();
                 return true;
             };
@@ -571,6 +638,7 @@ public class CatchApp implements Phone {
                     return;
                 }
                 ev.add("신청서의 예약하기 누름");
+                hole("press");
                 if (agree && late && !on.contains("모두 동의합니다.")) { // 단추는 켜져 있는데 눌러야 알려 주는 모양
                     toast = System.currentTimeMillis() + 2500;
                     ev.add("알림: 필수 약관에 동의해 주세요.");
@@ -614,13 +682,19 @@ public class CatchApp implements Phone {
             Thread.sleep(40);
         } catch (InterruptedException ignored) {
         }
-        return build();
+        return shown(build());
     }
 
     public synchronized List<AccessibilityWindowInfo> windows() {
         AccessibilityWindowInfo w = new AccessibilityWindowInfo();
-        w.r = build();
+        w.r = shown(build());
+        w.no = w.r.win;
         w.act = true;
+        if (holed() && hole.equals("cap")) {
+            AccessibilityWindowInfo b = new AccessibilityWindowInfo();
+            b.r = build();
+            return Arrays.asList(w, b);
+        }
         return Collections.singletonList(w);
     }
 
@@ -639,6 +713,7 @@ public class CatchApp implements Phone {
             int m = page.equals("form") ? max : page.equals("results") ? 2100 : page.equals("mine") ? mine.max : 0;
             boolean first = page.equals("results") && off == 0;
             off = Math.max(0, Math.min(m, off + (int) (y0 - y1)));
+            if (hole.equals("nudge")) holeFrom = 0;
             if (first && (hid || low)) off = 2130 - (hid ? 240 : H - 120); // 하필 가게 이름이 막대 밑에 깔린 자리에 멈춘다
             if (page.equals("results")) ev.add("목록을 밀어 가게 줄이 " + (2130 - off) + " 자리");
             event.run();
