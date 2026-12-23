@@ -1320,7 +1320,7 @@ public class CoachService extends AccessibilityService {
             if (cmd.book != null && (CoachBook.pay(a.targetText) || CoachBook.pay(own))) return CoachBook.PAY_END + " — 여기까지 해 뒀어요. 내용을 보고 직접 결제해 주세요 (코치는 결제하지 않아요).";
             if (CoachBook.pay(a.targetText) || CoachBook.pay(own)) return "🔒 결제 단추는 사진만 보고 누르지 않아요 — 내용을 보고 직접 눌러 주세요.";
             String scr = CoachBook.screenText(s.nodes), label = own.isEmpty() ? name : CoachPolicy.cut(own, 40);
-            if (cmd.book != null && CoachEye.finalSpot(cmd.book, a.targetText, own, scr, few(s))) { // 1.39 예약의 마지막 누르기는 사진으로 찾았어도 예약 확인 카드로
+            if (cmd.book != null && (CoachEye.finalSpot(cmd.book, a.targetText, own, scr, few(s)) || cmd.book.mem.ghost && cmd.book.mem.gTime && a.targetText.matches(".*(예약|신청|확정|완료|확인|동의).*"))) { // 1.39 예약의 마지막 누르기는 사진으로 찾았어도 예약 확인 카드로
                 confirmLook = cmd.book.cancel ? new String[]{"🍽 예약 취소 확인", "예약 취소하기"} : new String[]{"🍽 예약 확인", "예약 승인"};
                 boolean yes;
                 try {
@@ -2960,10 +2960,14 @@ public class CoachService extends AccessibilityService {
                 eye = look(cmd, s, "폰이 모르는 예약 화면");
                 if (cmd.book.mem.ghost) { // 1.44
                     if (eye == null) return "예약 창의 글이 안 읽히고 화면 사진도 쓸 수 없었어요.";
+                    if (cmd.book.pressed > 0) {
+                        eye = eyeGhost = null;
+                        return "승인하신 단추를 눌렀는데 이 화면의 글이 안 읽혀 예약이 됐는지는 확인하지 못했어요.";
+                    }
                     if (cmd.book.mem.gTime && was != null && CoachEye.share(was, eye) > 0.4) { // 시간을 고르자 화면이 넘어감 = 이름·전화번호가 있는 신청서일 수 있다 → 이 사진은 보내지 않고 버린다
                         eye = eyeGhost = null;
                         log("사진", "시간을 고른 뒤 화면이 넘어감 → 신청서일 수 있어 사진을 보내지 않음");
-                        return ghostForm();
+                        return ghostForm(cmd.book);
                     }
                     eyeGhost = eye;
                 }
@@ -3733,7 +3737,7 @@ public class CoachService extends AccessibilityService {
         if (cmd.book != null && !longPress) { // 1.25 예약·취소: 결제는 멈추고, 마지막 누르기는 화면에서 읽은 내용을 보여 주고 확인
             String own = n == null ? "" : (str(n.getText()) + " " + str(n.getContentDescription())).trim();
             String label = own.isEmpty() ? (a.targetText.isEmpty() ? CoachPolicy.cut(nodeText.trim(), 40) : a.targetText) : own;
-            String screen = s == null ? "" : CoachBook.screenText(s.nodes);
+            String screen = bookText(s);
             if (!cmd.book.searched && CoachBook.needBranch(cmd.book)) { // 1.27 검색 전에 '최근 본 가게'의 지점을 누르려 함 → 검색부터
                 List<CoachBook.Branch> lb = CoachBook.branches(CoachBook.brand(cmd.book), java.util.Arrays.asList(label, nodeText.trim()));
                 if (!lb.isEmpty() && !cmd.book.told) {
@@ -4252,7 +4256,7 @@ public class CoachService extends AccessibilityService {
 
     /** 누를 수 있게 보이는 칸인지 ('안 보임'으로 잘못 표시되는 창을 읽는 중이면 그 표시는 믿지 않는다). */
     private boolean shown(AccessibilityNodeInfo n) {
-        return readAll || n.isVisibleToUser();
+        return readAll || thru || n.isVisibleToUser();
     }
 
     /** 빈 화면: 보관해 둔 옛 화면을 보고 있을 수 있다 (자식 번호가 바뀌면 안드로이드는 빈 것으로 준다) → 비우고 새로. 0.7초에 한 번만. */
@@ -4404,7 +4408,8 @@ public class CoachService extends AccessibilityService {
 
     private CoachEye.Pic eyeGhost; // 1.44 앞에서 본 예약 창 사진
 
-    private static String ghostForm() {
+    private static String ghostForm(CoachBook.Req r) {
+        if (r.pressed > 0) return "승인하신 단추를 눌렀는데 이 화면의 글이 안 읽혀 예약이 됐는지는 확인하지 못했어요.";
         return CoachBook.FORM_END + "날짜·인원·시간까지 골랐어요. 여기부터는 이름·전화번호가 있는 화면이라 사진으로 보내지 않았고, 이 화면은 글로도 안 읽혀요. 뒤 화면이 맞으면 [예약하기]만 눌러 주세요.";
     }
 
@@ -4453,7 +4458,7 @@ public class CoachService extends AccessibilityService {
             eyeGhost = null;
             log("화면", "예약 창이 글로는 안 읽힘 → 화면 사진을 보고 고름");
         }
-        if (m.gWent) return ghostForm();
+        if (m.gWent) return ghostForm(cmd.book);
         return null;
     }
 
@@ -4679,7 +4684,7 @@ public class CoachService extends AccessibilityService {
                 confirmLook = new String[]{"🍽 예약 확인", "예약 승인"};
                 boolean yes;
                 try {
-                    yes = confirm(CoachBook.confirmText(r, mv.why, CoachBook.screenText(s.nodes)), false);
+                    yes = confirm(CoachBook.confirmText(r, mv.why, bookText(s)), false);
                 } finally {
                     confirmLook = null;
                 }
@@ -4879,7 +4884,7 @@ public class CoachService extends AccessibilityService {
             ok = CoachStep.blank(c) ? 0 : ok + 1;
             if (ok < 2) continue;
             Screen e = capture("", true, cmd);
-            String text = e == null ? "" : CoachBook.screenText(e.nodes);
+            String text = bookText(e);
             if (CoachBook.busy(text) && ok < 60) continue; // 예약을 진행하는 중
             if (CoachBook.doneScreen(r, text)) return "✅ 예약 완료 화면을 확인했어요.";
             if (CoachCancel.booked(r, c, z[0], z[1], java.time.LocalDate.now()) == 1) {
@@ -5283,7 +5288,7 @@ public class CoachService extends AccessibilityService {
         int slid = 0;
         while (System.currentTimeMillis() - t0 < (busy ? 15_000 : 9000)) {
             Screen e = capture("", true, cmd);
-            String text = e == null ? "" : CoachBook.screenText(e.nodes);
+            String text = bookText(e);
             if (e != null && CoachBook.doneScreen(r, text)) return "✅ 예약 완료 화면을 확인했어요.";
             List<AccessibilityNodeInfo> refs = new ArrayList<>();
             List<CoachStep.Cell> c = cells(appRoot(), refs);
@@ -7392,11 +7397,11 @@ public class CoachService extends AccessibilityService {
                 String screen = "";
                 if (done) {
                     Screen s = capture("", true, c);
-                    screen = s == null ? "" : CoachBook.screenText(s.nodes);
+                    screen = bookText(s);
                 } else if ((r.pressed > 0 || end.startsWith("✅")) && !end.startsWith(CoachBook.LIST_NO)) {
                     for (int k = 0; k < 14 && !done; k++) { // 완료 글이 늦게 뜰 수 있다
                         Screen s = capture("", true, c);
-                        screen = s == null ? "" : CoachBook.screenText(s.nodes);
+                        screen = bookText(s);
                         done = CoachBook.doneScreen(r, screen);
                         if (!done && !sleep(250)) break;
                     }
@@ -7814,7 +7819,17 @@ public class CoachService extends AccessibilityService {
 
     private String screenNow() {
         Screen s = capture("", true, runCmd);
-        return s == null ? "" : CoachBook.screenText(s.nodes);
+        return bookText(s);
+    }
+
+    /** 1.44 화면의 글. '안 보임'으로 표시된 창까지 읽는 중(thru)이면 그 글도 — 빠지면 마지막 누르기를 못 알아보고, 끝난 예약도 못 알아본다. */
+    private String bookText(Screen s) {
+        if (s == null) return "";
+        String t = CoachBook.screenText(s.nodes);
+        if (!thru && !readAll && !altFirst || !s.pkg.equals(currentPkg())) return t;
+        StringBuilder b = new StringBuilder(t);
+        for (CoachStep.Cell x : cells(appRoot(), new ArrayList<>())) if (!x.s().isEmpty() && !t.contains(x.s())) b.append('\n').append(x.s());
+        return b.toString();
     }
 
     /** PC 자비스 카드가 지금 떠 있는지. */

@@ -1409,7 +1409,7 @@ final class CoachStep {
         m.reserve = m.sheet = true;
         m.opening = 0;
         m.gap |= m.choseAt > 0 && ts.isEmpty(); // 1.35 고르자마자 시간표가 비었다 = 새로 불러오는 중 (실제 사이트에서 재 보니 0.5초쯤 뒤에 새로 뜬다)
-        if (!cal && ts.isEmpty() && pc.size() >= 2 && !m.date && m.settle++ < 2) return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림"); // 1.32 달력이 뜨기 전에 인원을 누르면 처음 값으로 되돌아간다
+        if (!cal && ts.isEmpty() && pc.size() >= 2 && !m.date && m.settle++ < ("catch".equals(r.kind) ? 2 : 1)) return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림"); // 1.32 달력이 뜨기 전에 인원을 누르면 처음 값으로 되돌아간다
         if (cal && ts.isEmpty() && !m.date && m.first3 < 3 && !asks(c)) { // 1.32 캐치테이블은 처음 날짜의 시간표가 뜨기 전에 누른 것이 사라진다
             m.first3++;
             return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림");
@@ -1623,7 +1623,10 @@ final class CoachStep {
                 return a;
             }
         }
-        return live(c, go) && m.first("마지막" + key) ? new Move(PRESS, go, "'" + c.get(go).s() + "' (마지막 단추)") : null;
+        if (!live(c, go) || !m.first("마지막" + key)) return null;
+        Move v = new Move(PRESS, go, "'" + c.get(go).s() + "' (마지막 단추)");
+        v.ask = true; // 1.44 화면 글이 '안 보임'으로 표시돼 확인 카드 판정(finalPress)이 못 보는 창에서도 마지막 단추는 반드시 여쭌다
+        return v;
     }
 
     // ---------- 1.35 예약 신청서 (캐치테이블) ----------
