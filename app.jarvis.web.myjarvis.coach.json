@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 37,
- "version_name": "1.37",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v37.bin",
- "sha256": "fea9380cf6b196ea0bc5a2d51d3c22101204bf805e5488e5c8a4ad76df3eecfa",
- "size": 808529,
- "notes": "식당 예약 중 화면이 안 읽혀도 다시 읽어 끝까지 예약",
- "published_at": "2026-12-23 08:52",
+ "version_code": 38,
+ "version_name": "1.38",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v38.bin",
+ "sha256": "9734e57c7bf058330e42e4d859a4e446522287dbbda254a449b9daf922d8fed4",
+ "size": 820817,
+ "notes": "그림·지도 화면을 사진으로 보고 누르기",
+ "published_at": "2026-12-23 09:57",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "2b215cd95257e55566c7c49e69f3c1995bfe8b68acc375ea98098b3a207fb369"
+ "apk_sha256": "129f131b80fd23c4dadffbe0b7f952680859e705d709f2bc08834caef074665b"
 }
