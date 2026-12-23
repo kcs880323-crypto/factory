@@ -9,7 +9,7 @@ import java.util.*;
  */
 public class AppsApp implements Phone {
     static final int W = 1080, H = 2340;
-    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky";
+    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky", PIX = "com.example.pixmap";
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
     public String app = HOME, typed = "", next;
@@ -37,6 +37,86 @@ public class AppsApp implements Phone {
         at.put(SET, "main");
         at.put(MEMO, "main");
         at.put(SKY, "main");
+        at.put(PIX, "main");
+    }
+
+    /**
+     * 1.38 그림으로만 된 지도 앱: 제목 말고는 글이 읽히지 않고, 단추는 그림에만 있다 (주황 = '리뷰 보기', 초록 = '더 보기', 빨강 = 위험한 단추).
+     * two 그림 화면을 하나 더 지나야 함 · icon 글은 많은데 찾는 것만 그림 단추 · move 답을 기다리는 사이 단추가 옮겨 감 · dead 처음 한 번은 눌러도 그대로 ·
+     * live 단추 둘레가 계속 움직임 · keys 아래에 자판 · secure 캡처가 막힘 · black 옛 폰의 막힌 화면(까맣게 찍힘) · phone 화면에 전화번호 글이 있음 · swap 누르는 순간 다른 앱이 앞으로
+     */
+    public String pix = "";
+    public int pixTaps;
+    long pixAt;
+    final Random rnd = new Random(7);
+
+    int[] pixButton() { // 단추의 자리 l,t,r,b
+        int y = pix.contains("keys") || pix.contains("move") && pixAt > 0 && System.currentTimeMillis() - pixAt > 1500 ? 900 : 1860;
+        return at.get(PIX).equals("two") ? new int[]{120, 600, 400, 700} : new int[]{640, y, 960, y + 100};
+    }
+
+    public synchronized java.awt.image.BufferedImage picture(boolean window, int[] err) {
+        if (!app.equals(PIX) || at.get(PIX).equals("reviews")) { // 글로 다 읽히는 보통 화면: 흰 바탕에 글이 있는 자리만 잿빛 줄
+            java.awt.image.BufferedImage i = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.awt.Graphics2D g = i.createGraphics();
+            g.setColor(java.awt.Color.WHITE);
+            g.fillRect(0, 0, W, H);
+            g.setColor(java.awt.Color.DARK_GRAY);
+            ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            q.add(build());
+            while (!q.isEmpty()) {
+                AccessibilityNodeInfo n = q.poll();
+                if (n.text != null || n.desc != null) for (int x = n.b.left; x < n.b.right; x += 30) g.fillRect(x, n.b.top + 10, 18, Math.max(1, n.b.bottom - n.b.top - 20));
+                q.addAll(n.kids);
+            }
+            return i;
+        }
+        if (window && Integer.getInteger("sdk", 36) < 34) throw new IllegalStateException("안드로이드 14 아래에는 없는 기능");
+        if (pix.contains("secure") && window) {
+            err[0] = 6;
+            return null;
+        }
+        if (pixAt == 0) pixAt = System.currentTimeMillis();
+        java.awt.image.BufferedImage i = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        if (pix.contains("black")) return i;
+        java.awt.Graphics2D g = i.createGraphics();
+        g.setColor(new java.awt.Color(210, 225, 205));
+        g.fillRect(0, 0, W, H);
+        g.setColor(new java.awt.Color(150, 170, 200));
+        for (int k = 0; k < 9; k++) g.fillRect(60 + k * 110, 300 + k * 160, 90, 700 - k * 40);
+        int[] b = pixButton();
+        if (pix.contains("live")) for (int k = 0; k < 60; k++) {
+            g.setColor(new java.awt.Color(rnd.nextInt(120), rnd.nextInt(120), 255));
+            g.fillRect(b[0] - 60 + rnd.nextInt(400), b[1] - 60 + rnd.nextInt(200), 60, 40);
+        }
+        g.setColor(at.get(PIX).equals("two") ? new java.awt.Color(0, 170, 60) : pix.contains("red") ? new java.awt.Color(220, 0, 0) : new java.awt.Color(255, 130, 0));
+        g.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+        if (!window) { // 화면 전체를 찍으면 알림도 찍힌다 — 코치가 덮어야 한다
+            g.setColor(java.awt.Color.MAGENTA);
+            g.fillRect(200, 10, 500, 70);
+        }
+        return i;
+    }
+
+    private void pixTap(int x, int y) {
+        int[] b = pixButton();
+        String p = at.get(PIX);
+        if (p.equals("reviews")) return;
+        if (x < b[0] || x >= b[2] || y < b[1] || y >= b[3]) {
+            ev.add("⚠ 그림의 빈 곳 누름 (" + x + "," + y + ")");
+            return;
+        }
+        pixTaps++;
+        boolean dead = pix.contains("dead") && pixTaps == 1;
+        ev.add("그림 단추 누름 (" + x + "," + y + ")" + (pix.contains("red") ? " ⚠ 위험한 단추" : "") + (dead ? " — 안 먹힘" : ""));
+        if (!dead) go(PIX, pix.contains("two") && p.equals("main") ? "two" : "reviews", 300);
+    }
+
+    private void picmap(String p) {
+        top.add(node("그림지도", null, "title", 60, 110, 500, 200));
+        if (p.equals("reviews")) for (String s : new String[]{"리뷰 128개", "별점 4.6", "사진 리뷰", "최신순", "맛있어요"}) row(s, "item", () -> { });
+        if (pix.contains("icon")) for (String s : new String[]{"가게 정보", "메뉴", "사진", "길 안내", "공유", "저장", "영업 시간 11:00~21:00", "주차 가능", "포장 가능"}) row(s, "item", () -> ev.add("⚠ '" + s + "' 누름"));
+        if (pix.contains("phone")) top.add(node("담당자 010-1234-5678", null, "tel", 60, 400, 900, 480));
     }
 
     /** 찰스님이 손으로 그 줄을 누름. */
@@ -139,7 +219,7 @@ public class AppsApp implements Phone {
     }
 
     String name() {
-        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : "설정";
+        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : app.equals(PIX) ? "그림지도" : "설정";
     }
 
     int y;
@@ -222,6 +302,8 @@ public class AppsApp implements Phone {
             }
         } else if (app.equals(SKY)) {
             weather(p);
+        } else if (app.equals(PIX)) {
+            picmap(p);
         } else if (app.equals(MEMO)) {
             if (p.equals("main")) {
                 button("새 메모", "new_memo", 900, 1040, () -> go(MEMO, "edit", 300));
@@ -289,6 +371,27 @@ public class AppsApp implements Phone {
         AccessibilityWindowInfo w = new AccessibilityWindowInfo();
         w.r = build();
         w.act = true;
+        if (app.equals(PIX)) {
+            List<AccessibilityWindowInfo> l = new ArrayList<>();
+            AccessibilityWindowInfo bar = new AccessibilityWindowInfo(), keys = new AccessibilityWindowInfo(), face = new AccessibilityWindowInfo();
+            bar.no = 1;
+            bar.type = 3;
+            bar.layer = 9;
+            bar.b = new android.graphics.Rect(0, 0, W, 90);
+            keys.no = 2;
+            keys.type = 2;
+            keys.layer = 5;
+            keys.b = new android.graphics.Rect(0, 1500, W, H);
+            face.no = 3;
+            face.type = 4;
+            face.layer = 12;
+            face.b = new android.graphics.Rect(600, 800, 900, 1000);
+            l.add(face);
+            l.add(bar);
+            if (pix.contains("keys")) l.add(keys);
+            l.add(w);
+            return l;
+        }
         return Collections.singletonList(w);
     }
 
@@ -299,7 +402,7 @@ public class AppsApp implements Phone {
         if (a == 1) {
             String p = at.get(app);
             if (app.equals(TUBE) && !p.equals("main")) go(TUBE, "main", 250);
-            else if ((app.equals(SET) || app.equals(MEMO) || app.equals(SKY)) && !p.equals("main")) go(app, "main", 250);
+            else if ((app.equals(SET) || app.equals(MEMO) || app.equals(SKY) || app.equals(PIX)) && !p.equals("main")) go(app, "main", 250);
             else go(HOME, "home", 250);
         }
         return true;
@@ -317,6 +420,12 @@ public class AppsApp implements Phone {
             fingerMs = ms;
             fingerX = (int) x0;
             fingerY = (int) y0;
+            step();
+            if (app.equals(PIX) && !tap(build(), (int) x0, (int) y0)) {
+                pixTap((int) x0, (int) y0);
+                return;
+            }
+            if (app.equals(PIX)) return;
             tap(build(), (int) x0, (int) y0);
         } finally {
             deaf = was;
@@ -342,7 +451,7 @@ public class AppsApp implements Phone {
             return;
         }
         ev.add("앱 열기 " + p);
-        if (p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY)) {
+        if (p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY) || p.equals(PIX)) {
             if (!p.equals(TUBE)) at.put(p, "main");
             if (p.equals(TUBE) && tubeOnVideo) at.put(TUBE, "video"); // 지난번에 보던 영상으로 열림
             go(p, at.get(p), 500);

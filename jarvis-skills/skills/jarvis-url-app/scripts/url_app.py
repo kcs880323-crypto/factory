@@ -1193,11 +1193,15 @@ COACH_DESC_KO = ("자비스 코치가 지금 보고 있는 앱 화면의 글자�
                  "작은 얼굴 말풍선으로 알려 줍니다. '시키기'로 직접 요청한 클릭·입력·스크롤만 합니다. "
                  "은행·증권·카드·간편결제·인증서·비밀번호 관리 앱은 읽지도 보내지도 않고, 카카오톡·텔레그램·문자는 평소에 읽지 않습니다. "
                  "비밀번호 칸의 글자는 보내지 않고 입력하지 않으며, 결제·전송·삭제 같은 버튼은 직접 승인해야만 누릅니다. "
+                 "글자만으로 모자란 화면에서 직접 시키셨을 때만 화면 사진 한 장을 같이 보냅니다 (금융·대화·사진·파일 앱과 캡처가 막힌 화면은 찍지 않고, "
+                 "사진은 폰에 저장하지 않으며, 코치 설정에서 끌 수 있습니다). "
                  "앱의 '코치 켜기'를 끄면 아무것도 읽지 않습니다.")
 COACH_DESC_EN = ("Jarvis Coach reads the text and buttons (up to 60) of the app you are looking at, sends them to your own Jarvis "
                  "server and shows a quiet tip bubble. It only taps, types or scrolls when you ask with 'Ask'. Banking, brokerage, "
                  "card, payment, certificate and password apps are never read or sent; messengers are not read during coaching. "
-                 "Password fields are never sent or filled, and pay/send/delete buttons are pressed only after you approve.")
+                 "Password fields are never sent or filled, and pay/send/delete buttons are pressed only after you approve. "
+                 "When you ask and the text is not enough, one picture of the screen is sent too (never in banking, messenger, "
+                 "photo or file apps; never saved on the phone; you can turn it off in Coach settings).")
 
 
 def write_coach_resources(w):
@@ -1210,6 +1214,7 @@ def write_coach_resources(w):
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
     android:notificationTimeout="0" />
 """)
     w("values/coach_strings.xml", f"""<?xml version="1.0" encoding="utf-8"?>
@@ -4505,7 +4510,8 @@ def cmd_selftest(args):
                   and cfgco.get("coach", {}).get("interval_sec") == 12
                   and all(f"Lapp/jarvis/urlapp/{c};".encode() in dexco for c in ("CoachService", "CoachPolicy", "CoachApi",
                                                                                    "CoachAskActivity", "CoachSettingsActivity",
-                                                                                   "PhotoCleanActivity", "CoachLog", "CoachMemo", "CoachIdea", "CoachCancel"))
+                                                                                   "PhotoCleanActivity", "CoachLog", "CoachMemo", "CoachIdea", "CoachCancel",
+                                                                                   "CoachEye", "CoachCam"))
                   and b"urlappMobileControl" in dexco and b"/api/mobile_coach/plan" in dexco and b"/api/mobile_coach/analyze" in dexco
                   and b"long_click" in dexco and b"learn_recipes" in dexco and b"need_actions" in dexco and "넘어가지 않아".encode() in dexco and b"coach_log.txt" in dexco and "훑기 한도".encode() in dexco and b"faceAside" in dexco and "손가락 길게 1.2초".encode() in dexco and b"folder_learned" in dexco and b"folder_cache" in dexco and b"kakao_alert" in dexco and "막힘 카드에서".encode() in dexco and b"nmap://search" in dexco and b"tap_apps" in dexco and b"/api/agent/answer" in dexco and "찰스님이 한 말 그대로".encode() in dexco and "어느 지점으로 예약할까요?".encode() in dexco and "파일 메뉴가 목록을 덮어".encode() in dexco and "폰이 직접 — ".encode() in dexco and "화면을 덮은 창 닫기".encode() in dexco and "취소하고 다시 고름".encode() in dexco and "이름이 비슷한 곳이 ".encode() in dexco and "이 파일들을 지울까요?".encode() in dexco and "왜 막혔는지 화면을 보고 생각하는 중".encode() in dexco and b"Lapp/jarvis/urlapp/CoachTalk;" in dexco and "고쳐 말하기".encode() in dexco and "하던 일에 더하는 말".encode() in dexco and "앞에 찾던 말이 남아 있음".encode() in dexco and "예약 창이 뜨는 중".encode() in dexco and "고르는 중: ".encode() in dexco and "열려 있는 예약 창에서 이어서".encode() in dexco and "고른 시간으로 다음 창이 뜨기를 기다림".encode() in dexco and "시간 단추가 켜지기를 기다림".encode() in dexco and "마지막 예약 단추 찾아 내려 보기".encode() in dexco and "고른 날의 시간표로 바뀌기를 기다림".encode() in dexco and "고를 수 있는 것이 하나".encode() in dexco and "덮은 메뉴 닫음".encode() in dexco and "누른 가게가 열리기를 기다림".encode() in dexco and "파일만 골랐어요. 다른 종류의".encode() in dexco and all(x.encode() in dexco for x in ("신청서 아래쪽 확인", "몇 시로 할까요?", "이 가게를 기억했어요", "전에 한 대로 바로 했어요", "지난번처럼 해 드릴까요?", "하던 일이 끝나면 바로 열어", "이미 그렇게 되어 있", "지울 만한 파일이 보여요", "카톡을 열고 닫으신 것으로", "검색 주소로 바로 — ", "가게 줄이 가려져 있어 화면 가운데로 옮김",
                                                                  # 1.36 예약 취소를 끝까지 · 안 먹는 단추 · PC 가 답을 못 함 · 웹 앱에서 보여 주기
@@ -4516,6 +4522,7 @@ def cmd_selftest(args):
                   "옛 저장소 권한은 안드로이드 12까지만)뿐 (다른 앱 위 표시·모든 앱 보기·모든 파일·쓰기·위치·SMS 없음)·음성 인식 서비스 queries",
                   re.search(r"canRetrieveWindowContent\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
                   and re.search(r"canPerformGestures\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
+                  and re.search(r"canTakeScreenshot\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", accx) is not None
                   and re.search(r"accessibilityEventTypes\(0x[0-9a-f]+\)=0x0*820\b", accx) is not None
                   and re.search(r"notificationTimeout\(0x[0-9a-f]+\)=(?:0\b|\(type 0x10\)0x0\b)", accx) is not None
                   and set(perms_co) <= {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",

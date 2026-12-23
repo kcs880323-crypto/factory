@@ -283,6 +283,8 @@ final class CoachPolicy {
         int at; // 1.36 한 답의 몇 번째 동작인지 (0부터)
         boolean last; // 1.36 그 답의 마지막 동작인지
         boolean confirmRequired;
+        boolean vision; // 1.38 화면 사진에서 찾은 자리 (via: vision) — x·y 는 화면 자리, rx·ry 는 천분율, 없으면 -1
+        int x = -1, y = -1, rx = -1, ry = -1;
 
         @Override
         public String toString() {
@@ -320,6 +322,13 @@ final class CoachPolicy {
             int l = b.optInt(0, -1), t = b.optInt(1, -1), r = b.optInt(2, -1), bt = b.optInt(3, -1);
             if (l >= 0 && t >= 0 && r > l && bt > t && r <= 20000 && bt <= 20000) a.bounds = new int[]{l, t, r, bt};
         }
+        a.vision = type.endsWith("click") && "vision".equals(o.optString("via", ""));
+        if (a.vision) {
+            a.x = (int) Math.round(o.optDouble("x", -1));
+            a.y = (int) Math.round(o.optDouble("y", -1));
+            a.rx = (int) Math.round(o.optDouble("rx", -1));
+            a.ry = (int) Math.round(o.optDouble("ry", -1));
+        }
         return a;
     }
 
@@ -352,6 +361,7 @@ final class CoachPolicy {
     /** /api/mobile_coach/analyze 의 답: state 와 팁 (제목 40자·팁 300자·할 일 80자). */
     static final class Tip {
         String state = "", title = "", tip = "", action = "";
+        boolean vision; // 1.38 PC 가 화면 사진을 보고 한 말
     }
 
     static Tip tip(JSONObject o) {
@@ -365,6 +375,7 @@ final class CoachPolicy {
             t.action = cut(x.optString("action", ""), 80);
             if (promptTip(t.action)) t.action = "";
         }
+        t.vision = o.optBoolean("used_vision", false) || x != null && x.optBoolean("used_vision", false);
         if ("tip".equals(t.state) && t.tip.isEmpty()) t.state = "no_tip";
         return t;
     }
@@ -2420,7 +2431,7 @@ final class CoachPolicy {
         if (a == null) return "";
         if ("type_text".equals(a.type)) return "type_text (" + (a.text == null ? 0 : a.text.length()) + "자)";
         String t = a.targetText == null || a.targetText.isEmpty() ? "" : " '" + cut(a.targetText, 40) + "'";
-        return a.type + t + (a.confirmRequired ? " ⚠확인" : "");
+        return a.type + t + (a.vision ? "(사진)" : "") + (a.confirmRequired ? " ⚠확인" : "");
     }
 
     /** 1.36 인터넷 페이지로 된 앱은 누른 곳을 알려 주지 않을 때가 있다 → 처음부터 알린다. */

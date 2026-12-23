@@ -50,6 +50,131 @@ public class CoachTests {
         return out;
     }
 
+    /** 사진 시험용 흐린 그림: 온통 bg, 네모들(l,t,r,b 화면 자리)만 fg. */
+    static CoachEye.Pic pic(int W, int H, int bg, int fg, int[]... box) {
+        CoachEye.Pic p = new CoachEye.Pic();
+        p.W = W;
+        p.H = H;
+        int[] f = CoachEye.fit(W, H);
+        p.w = f[0];
+        p.h = f[1];
+        p.gw = f[0] / CoachEye.GRID;
+        p.gh = f[1] / CoachEye.GRID;
+        p.g = new byte[p.gw * p.gh];
+        Arrays.fill(p.g, (byte) bg);
+        for (int[] b : box) for (int j = b[1] * p.gh / H; j < b[3] * p.gh / H; j++) for (int i = b[0] * p.gw / W; i < b[2] * p.gw / W; i++) p.g[j * p.gw + i] = (byte) fg;
+        p.b64 = "x";
+        return p;
+    }
+
+    static JSONObject nd(String text, int l, int t, int r, int b) throws Exception {
+        return new JSONObject().put("text", text).put("desc", "").put("is_password", false).put("bounds", new JSONArray().put(l).put(t).put(r).put(b));
+    }
+
+    static JSONArray rows(int n, int from, int step) throws Exception {
+        JSONArray a = new JSONArray();
+        for (int i = 0; i < n; i++) a.put(nd("줄 " + i, 60, from + i * step, 900, from + i * step + 60));
+        return a;
+    }
+
+    /** 1.38 화면 사진: 찍어도 되는지 · 찍을 만한지 · 자리 값 · 같은 화면인지. */
+    static void v138eye() throws Exception {
+        System.out.println("1.38 화면 사진 (비전)");
+        JSONArray none = new JSONArray();
+        boolean all = true;
+        for (String[] x : new String[][]{{"com.kbstar.kbbank", "KB스타뱅킹"}, {"viva.republica.toss", "토스"}, {"com.samsung.android.spay", "삼성 월렛"}, {"com.sktelecom.tauth", "PASS"}, {"com.x8bit.bitwarden", "Bitwarden"},
+                {"com.kakao.talk", "카카오톡"}, {"org.telegram.messenger", "텔레그램"}, {"com.samsung.android.messaging", "메시지"}, {"com.google.android.apps.messaging", "메시지"}, {"jp.naver.line.android", "LINE"},
+                {"com.sec.android.gallery3d", "갤러리"}, {"com.google.android.apps.photos", "포토"}, {"com.sec.android.app.camera", "카메라"}, {"com.sec.android.app.myfiles", "내 파일"},
+                {"com.samsung.android.app.contacts", "연락처"}, {"com.samsung.android.dialer", "전화"}, {"com.google.android.gm", "Gmail"}, {"com.samsung.android.email.provider", "이메일"}, {"com.nhn.android.mail", "네이버 메일"},
+                {"com.sec.android.app.shealth", "삼성 헬스"}, {"com.samsung.android.app.notes", "삼성 노트"}, {"com.sec.android.app.launcher", "One UI 홈"}}) if (CoachEye.no(x[0], x[1], false, none).isEmpty()) {
+            all = false;
+            System.out.println("     찍으면 안 되는데 찍음: " + x[0]);
+        }
+        check("금융·인증·비밀번호·대화·사진·파일·연락처·메일·건강·메모·홈은 찍지 않음", all, "");
+        boolean kr = CoachPolicy.kakaoRead;
+        CoachPolicy.kakaoRead = true;
+        check("카톡 화면 읽기를 켜셨어도 카톡은 사진으로는 안 찍음", !CoachEye.no("com.kakao.talk", "카카오톡", false, none).isEmpty(), "");
+        CoachPolicy.kakaoRead = kr;
+        all = true;
+        for (String[] x : new String[][]{{"com.google.android.youtube", "YouTube"}, {"com.nhn.android.nmap", "네이버 지도"}, {"com.google.android.apps.maps", "지도"}, {"com.sec.android.app.sbrowser", "삼성 인터넷"}, {"com.android.settings", "설정"},
+                {"com.coupang.mobile", "쿠팡"}, {"co.catchtable", "캐치테이블"}, {"com.nhn.android.search", "NAVER"}, {"com.example.game", "게임"}}) if (!CoachEye.no(x[0], x[1], false, rows(3, 300, 100)).isEmpty()) {
+            all = false;
+            System.out.println("     찍어도 되는데 안 찍음: " + x[0] + " " + CoachEye.no(x[0], x[1], false, rows(3, 300, 100)));
+        }
+        check("지도·유튜브·인터넷·쇼핑 앱은 찍을 수 있음", all, "");
+        all = true;
+        for (String x : new String[]{"담당 010-1234-5678", "card@example.com", "카드번호", "배송지: 서울시", "결제하기", "인증번호를 입력하세요", "[숫자]", "예약자 정보"}) if (CoachEye.no("com.coupang.mobile", "쿠팡", false, new JSONArray().put(nd(x, 0, 0, 9, 9))).isEmpty()) {
+            all = false;
+            System.out.println("     개인 화면인데 찍음: " + x);
+        }
+        check("카드·주소·전화번호·메일·인증번호가 보이는 화면은 찍지 않음 (사진은 가릴 수 없다)", all, "");
+        check("비밀번호 칸이 있으면 찍지 않음", !CoachEye.no("com.example.shop", "가게", false, new JSONArray().put(nd("", 0, 0, 9, 9).put("is_password", true))).isEmpty(), "");
+        check("가게 전화번호(02)·평범한 글은 괜찮음", CoachEye.no("com.nhn.android.nmap", "네이버 지도", false, new JSONArray().put(nd("02-449-6628", 0, 0, 9, 9)).put(nd("영업 중 11:00~21:30", 0, 9, 9, 18))).isEmpty(), "");
+
+        check("0칸·지도처럼 가운데가 빈 화면은 글이 모자람", CoachEye.few(none, 0, 2340, 2340) && CoachEye.few(rows(3, 100, 90), 0, 2340, 2340)
+                && CoachEye.few(new JSONArray(rows(6, 60, 70).toString().replaceAll("]$", "," + rows(6, 1950, 60).toString().substring(1))), 0, 2340, 2340), "");
+        check("글이 고루 있는 화면·작은 확인 창은 글자만으로 충분", !CoachEye.few(rows(9, 100, 250), 0, 2340, 2340) && !CoachEye.few(rows(30, 100, 70), 0, 2340, 2340) && !CoachEye.few(rows(3, 1000, 90), 900, 1400, 2340), "");
+        check("막혔으면 사진, 글자로 되면 사진 없음", CoachEye.want("못 찾음", false, false, 40, false, "").equals("못 찾음") && !CoachEye.want("", true, false, 40, false, "").isEmpty() && CoachEye.want("", false, false, 40, true, "다크 모드 켜 줘").isEmpty()
+                && !CoachEye.want("", false, false, 40, true, "이 그림 설명해 줘").isEmpty() && CoachEye.want("", false, false, 40, false, "이 그림 설명해 줘").isEmpty(), "");
+        check("화면을 묻는 말", CoachEye.asks("지금 화면에 뭐가 보여?") && CoachEye.asks("이 메뉴판 읽어 줘") && !CoachEye.asks("유튜브에서 뉴스 틀어 줘") && !CoachEye.asks("화면 밝기 올려 줘") && !CoachEye.asks("사진 정리해 줘"), "");
+
+        CoachEye.Pic blank = pic(1080, 2340, 250, 60), map = pic(1080, 2340, 210, 60, new int[]{100, 1000, 500, 1100}, new int[]{600, 1500, 900, 1600});
+        check("빈 바탕이면 사진을 보내지 않고, 그려진 단추가 있으면 보냄", CoachEye.drawn(blank, none) < CoachEye.DRAWN && CoachEye.drawn(map, none) >= CoachEye.DRAWN, CoachEye.drawn(map, none));
+        CoachEye.Pic txt = pic(1080, 2340, 250, 60, new int[]{60, 300, 900, 360}, new int[]{60, 500, 900, 560});
+        check("그려진 것이 다 읽힌 글이면 보내지 않음", CoachEye.drawn(txt, new JSONArray().put(nd("가", 60, 300, 900, 360)).put(nd("나", 60, 500, 900, 560))) < CoachEye.DRAWN, "");
+        CoachEye.Pic cov = pic(1080, 2340, 250, 0, new int[]{0, 0, 1080, 90}, new int[]{0, 1500, 1080, 2340});
+        cov.cover.add(new int[]{0, 0, 1080, 90});
+        cov.cover.add(new int[]{0, 1500, 1080, 2340});
+        check("까맣게 덮은 자판·알림의 가장자리는 세지 않음", CoachEye.drawn(cov, none) < CoachEye.DRAWN, CoachEye.drawn(cov, none));
+        CoachEye.Pic dim = pic(1080, 2340, 0, 200, new int[]{100, 1000, 500, 1100});
+        check("까만 바탕(다크 모드)의 단추도 봄", CoachEye.drawn(dim, none) >= CoachEye.DRAWN, CoachEye.drawn(dim, none));
+
+        int[] f = CoachEye.fit(2448, 1848), g = CoachEye.fit(1080, 2340), s = CoachEye.fit(720, 900);
+        check("긴 쪽 1024 까지 줄이고 키우지 않음", f[0] == 1024 && f[1] == 773 && g[1] == 1024 && g[0] == 473 && s[0] == 720 && s[1] == 900, f[0] + "," + f[1] + " " + g[0]);
+        check("창 그림을 제자리에", Arrays.equals(CoachEye.place(1080, 2340, 0, 0, 1080, 2340), new int[]{0, 0, 1080, 2340}) && Arrays.equals(CoachEye.place(960, 660, 100, 800, 1000, 1400), new int[]{70, 770, 1030, 1430})
+                && Arrays.equals(CoachEye.place(540, 1170, 0, 0, 1080, 2340), new int[]{0, 0, 1080, 2340}), Arrays.toString(CoachEye.place(960, 660, 100, 800, 1000, 1400)));
+
+        CoachPolicy.Action a = CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"target_id\":\"\",\"target_text\":\"리뷰 보기\",\"x\":540,\"y\":1920,\"rx\":500,\"ry\":800,\"bounds\":[520,1900,560,1940],\"confirm_required\":false,\"confirm_reason\":\"\"}"));
+        check("요청서의 예 그대로 읽힘", a.vision && a.x == 540 && a.y == 1920 && a.rx == 500 && a.ry == 800 && Arrays.equals(CoachEye.spot(a, 1080, 2400), new int[]{540, 1920}), a.x + "," + a.y);
+        check("화면 크기가 다르면(천분율과 어긋남) 누르지 않음", CoachEye.spot(a, 2448, 1848) == null && CoachEye.spot(a, 1080, 1900) == null, "");
+        a.x = a.y = -1;
+        check("천분율만 와도 됨", Arrays.equals(CoachEye.spot(a, 1000, 2000), new int[]{500, 1600}), "");
+        a.rx = a.ry = -1;
+        check("네모만 와도 됨, 아무것도 없으면 안 누름", Arrays.equals(CoachEye.spot(a, 1080, 2400), new int[]{540, 1920}) && CoachEye.spot(CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"target_text\":\"가\"}")), 1080, 2400) == null, "");
+        CoachPolicy.Action old = CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"target_id\":\"n3\",\"target_text\":\"확인\",\"x\":5,\"y\":5}"));
+        check("글자로 찾은 예전 답은 그대로 (자리로 누르지 않음)", !old.vision && CoachEye.spot(old, 1080, 2400) == null && CoachPolicy.logAction(old).equals("click '확인'"), CoachPolicy.logAction(old));
+        check("스크롤·입력에는 사진 자리가 붙지 않음", !CoachPolicy.action(new JSONObject("{\"type\":\"scroll\",\"via\":\"vision\"}")).vision, "");
+
+        a = CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"target_text\":\"리뷰 보기\",\"x\":1,\"y\":1}"));
+        check("평범한 단추는 바로, 이름을 모르면 확인", CoachEye.ask(a, "", "").isEmpty() && !CoachEye.ask(CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"x\":1,\"y\":1}")), "", "").isEmpty(), CoachEye.ask(a, "", ""));
+        check("그 자리의 진짜 글이 위험하면 확인 (사진이 이름을 잘못 읽음)", !CoachEye.ask(a, "삭제", "").isEmpty() && !CoachEye.ask(a, "예약 신청하기", "").isEmpty(), "");
+        a.confirmRequired = true;
+        a.reason = "보낼까요?";
+        check("PC 가 확인하라고 하면 확인", CoachEye.ask(a, "", "").equals("보낼까요?"), "");
+        boolean risky = true;
+        for (String x : new String[]{"삭제", "보내기", "송금하기", "구매하기", "탈퇴", "예약 확정하기"}) {
+            CoachPolicy.Action k = CoachPolicy.action(new JSONObject().put("type", "click").put("via", "vision").put("target_text", x).put("x", 1).put("y", 1));
+            if (CoachEye.ask(k, "", "").isEmpty()) {
+                risky = false;
+                System.out.println("     묻지 않음: " + x);
+            }
+        }
+        check("위험한 이름은 늘 확인 카드", risky, "");
+
+        CoachEye.Pic moved = pic(1080, 2340, 210, 60, new int[]{100, 1000, 500, 1100}, new int[]{600, 700, 900, 800});
+        check("그대로인 화면은 같은 화면", CoachEye.same(map, pic(1080, 2340, 212, 62, new int[]{100, 1000, 500, 1100}, new int[]{600, 1500, 900, 1600}), new int[]{750, 1550}) && CoachEye.still(map, map, 750, 1550), "");
+        check("단추가 옮겨 갔으면 누르지 않음, 다른 단추는 그대로", !CoachEye.still(map, moved, 750, 1550) && CoachEye.still(map, moved, 300, 1050) && !CoachEye.same(map, moved, null), CoachEye.shareAt(map, moved, 750, 1550));
+        CoachEye.Pic on = pic(1080, 2340, 210, 60, new int[]{100, 1000, 500, 1100}, new int[]{600, 1500, 750, 1600});
+        check("작은 단추 하나만 바뀌어도 누른 자리로 알아봄", CoachEye.share(map, on) < 0.015 && !CoachEye.same(map, on, new int[]{800, 1550}) && CoachEye.same(map, on, null), CoachEye.share(map, on));
+        check("화면을 돌리거나 접으면 다른 화면", CoachEye.share(map, pic(2340, 1080, 210, 60)) == 1 && !CoachEye.still(map, pic(2340, 1080, 210, 60), 10, 10), "");
+        check("까맣게 찍힌 화면은 막힌 것", CoachEye.blank(new byte[400]) && !CoachEye.blank(map.g), "");
+
+        CoachPolicy.Tip tv = CoachPolicy.tip(new JSONObject("{\"state\":\"tip\",\"used_vision\":true,\"tip\":{\"title\":\"쿠폰\",\"tip\":\"그림 속 쿠폰은 오늘 밤 12시에 끝나요.\",\"action\":\"쿠폰 받기 누르기\"}}"));
+        CoachPolicy.Tip t0 = CoachPolicy.tip(new JSONObject("{\"state\":\"tip\",\"used_vision\":false,\"tip\":{\"title\":\"쿠폰\",\"tip\":\"그림 속 쿠폰은 오늘 밤 12시에 끝나요.\",\"action\":\"쿠폰 받기 누르기\"}}"));
+        List<String> scr = Arrays.asList("홈", "장바구니");
+        check("사진을 보고 한 팁은 글자 목록에 없는 것도 보여 줌", CoachIdea.dull(tv, scr, new ArrayList<>()).isEmpty() && !tv.action.isEmpty() && !CoachIdea.dull(t0, scr, new ArrayList<>()).isEmpty(), CoachIdea.dull(tv, scr, new ArrayList<>()));
+    }
+
     static CoachBook.Req req(String place, String date, String time, int people) {
         CoachBook.Req r = new CoachBook.Req();
         r.place = r.now = place;
@@ -3298,6 +3423,7 @@ public class CoachTests {
 
         System.out.println();
         v127(td);
+        v138eye();
         v128();
         v129();
         v132();

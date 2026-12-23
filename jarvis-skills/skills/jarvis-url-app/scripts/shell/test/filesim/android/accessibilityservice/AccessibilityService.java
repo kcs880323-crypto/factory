@@ -2,6 +2,12 @@ package android.accessibilityservice;
 import android.view.accessibility.*; import java.util.*;
 public abstract class AccessibilityService extends android.app.Service {
 public static abstract class GestureResultCallback { public void onCompleted(GestureDescription g){} public void onCancelled(GestureDescription g){} }
+/** 1.38 화면 찍기: 0.333초 안에 또 찍으면 '너무 이름'(3), 캡처가 막힌 화면은 창만 찍을 때 6. */
+public static final class ScreenshotResult { final android.hardware.HardwareBuffer b; ScreenshotResult(java.awt.image.BufferedImage i){ b=new android.hardware.HardwareBuffer(i); } public android.hardware.HardwareBuffer getHardwareBuffer(){ return b; } public android.graphics.ColorSpace getColorSpace(){ return null; } }
+public interface TakeScreenshotCallback { void onSuccess(ScreenshotResult r); void onFailure(int e); }
+private long shotAt; private void shoot(boolean window, java.util.concurrent.Executor x, TakeScreenshotCallback c){ new Thread(()->{ try{Thread.sleep(60);}catch(InterruptedException e){} int[] err={1}; java.awt.image.BufferedImage i=null; synchronized(this){ if(System.currentTimeMillis()-shotAt<333) err[0]=3; else { shotAt=System.currentTimeMillis(); i=sim.Phone.now.picture(window,err); } } if(i==null) x.execute(()->c.onFailure(err[0])); else { ScreenshotResult r=new ScreenshotResult(i); x.execute(()->c.onSuccess(r)); } }).start(); }
+public void takeScreenshot(int d, java.util.concurrent.Executor x, TakeScreenshotCallback c){ shoot(false,x,c); }
+public void takeScreenshotOfWindow(int w, java.util.concurrent.Executor x, TakeScreenshotCallback c){ shoot(true,x,c); }
 public abstract void onAccessibilityEvent(AccessibilityEvent e); public abstract void onInterrupt(); protected void onServiceConnected(){} public android.os.IBinder onBind(android.content.Intent i){return null;}
 public AccessibilityNodeInfo getRootInActiveWindow(){ return sim.Phone.now.root(); }
 public List<AccessibilityWindowInfo> getWindows(){ return sim.Phone.now.windows(); }

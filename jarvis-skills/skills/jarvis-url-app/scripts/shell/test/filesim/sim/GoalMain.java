@@ -14,6 +14,8 @@ import java.util.concurrent.*;
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
  * 1.36 PC 가 2026-12-23 에 바뀐 뒤: multi 확실하면 동작을 여러 개, pc26 답마다 2.6초 · blank·blank2 모델이 처음 한 번·두 번 답을 못 함 · okfalse 그때 ok:false · noime 자판의 검색이 안 먹음 · slowopen 검색 화면이 1.1초 뒤에 뜸
  * 1.36 처음 보는 날씨 앱의 고집 센 줄("날씨 앱에서 부산 날씨 보여 줘"): xslow 조금 길게 눌러야 · xleft 왼쪽만 · xouter 바깥 칸만 · xbar 아래 막대에 깔림 · xhand 사람 손만 · xcover 안내 창이 덮음 · xlate 1.7초 뒤에 열림 · banner 위에서 광고가 저절로 바뀜 · xtiny 눌리는데 글 하나만 바뀜 · fill (고집 없음) 목록이 나눠서 불러와짐. 가짜 PC 도 진짜처럼 같은 누르기를 세 번째는 막는다.
+ * 1.38 그림으로만 된 지도 앱("그림지도에서 리뷰 보여 줘"): pix 뒤에 two icon move dead live keys secure black phone(AppsApp.pix), red 위험한 단추(pay 결제 · del 삭제 · noname 이름 모름), wrong 자리 값이 어긋남,
+ *   blindpc 사진을 안 보냈는데 자리를 보냄, noeyes 설정에서 끔. 가짜 PC 는 받은 사진에서 색으로 단추를 찾아 자리를 보내고, 알림이 찍혀 있으면 ⚠ 를 남긴다. 옛 폰은 -Dsdk=33 (SDK=33)
  * alone xhand 인데 부탁해도 아무도 안 눌러 줌 → 나중에 '#'(찰스님이 그 줄을 누름) "이어서 해 줘"
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
@@ -35,6 +37,7 @@ public class GoalMain {
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
         JSONArray a = new JSONArray();
         JSONObject o = new JSONObject().put("ok", true).put("actions", a).put("source", "nvidia");
+        if (goal.contains("리뷰")) return picmap(b, t, o, a);
         if (goal.contains("날씨")) {
             if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));
             if (t.contains("습도 40%")) return o.put("done", true).put("say", "부산은 지금 9도예요.");
@@ -88,6 +91,44 @@ public class GoalMain {
         return o;
     }
 
+    static AppsApp phone;
+    static String mode0 = "";
+
+    /** 진짜 PC 처럼 사진에서 단추를 찾아 자리(x·y 는 화면, rx·ry 는 천분율)를 준다. */
+    static JSONObject picmap(JSONObject b, List<String> t, JSONObject o, JSONArray a) throws Exception {
+        if (!b.optString("package").equals(AppsApp.PIX)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.PIX).put("app_name", "그림지도")));
+        o.put("used_vision", false);
+        if (t.contains("리뷰 128개")) return o.put("done", true).put("say", "리뷰는 128개예요.");
+        String raw = b.optString("screenshot_b64");
+        int W = b.optInt("screen_w"), H = b.optInt("screen_h");
+        if (raw.isEmpty() && mode0.contains("blindpc")) return o.put("actions", a.put(new JSONObject().put("type", "click").put("via", "vision").put("target_text", "리뷰 보기").put("x", 800).put("y", 1910)));
+        if (raw.isEmpty()) return o.put("done", true).put("say", "화면에서 리뷰 버튼을 찾지 못했어요.");
+        java.awt.image.BufferedImage i = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(Base64.getDecoder().decode(raw)));
+        int w = i.getWidth(), h = i.getHeight(), n = 0, l = w, r = 0, u = h, d = 0, pink = 0, dark = 0;
+        boolean green = false;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int p = i.getRGB(x, y), R = p >> 16 & 255, G = p >> 8 & 255, B = p & 255;
+            if (R > 200 && G < 90 && B > 200) pink++;
+            if (R + G + B < 60) dark++;
+            boolean gr = R < 60 && G > 140 && B < 110;
+            if (!gr && !(R > 200 && G > 100 && G < 160 && B < 60) && !(R > 190 && G < 40 && B < 40)) continue;
+            green |= gr;
+            n++;
+            l = Math.min(l, x);
+            r = Math.max(r, x);
+            u = Math.min(u, y);
+            d = Math.max(d, y);
+        }
+        phone.ev.add("PC 가 받은 사진 " + w + "×" + h + "(화면 " + W + "×" + H + ", 까만 곳 " + dark * 100 / (w * h) + "%)" + (pink > 0 ? " ⚠ 알림이 찍힘" : "") + (Math.max(w, h) > 1024 ? " ⚠ 너무 큼" : ""));
+        o.put("used_vision", true);
+        if (n < 40) return o.put("done", true).put("say", "화면에서 리뷰 버튼을 찾지 못했어요.");
+        int rx = (l + r) * 500 / w, ry = (u + d) * 500 / h, x = rx * W / 1000, y = ry * H / 1000;
+        String name = green ? "더 보기" : mode0.contains("pay") ? "결제하기" : mode0.contains("del") ? "삭제" : mode0.contains("noname") ? "" : "리뷰 보기";
+        a.put(new JSONObject().put("type", "click").put("via", "vision").put("target_id", "").put("target_text", name).put("x", mode0.contains("wrong") ? x / 3 : x).put("y", y).put("rx", rx).put("ry", ry)
+                .put("bounds", new JSONArray().put(x - 20).put(y - 20).put(x + 20).put(y + 20)).put("confirm_required", false).put("confirm_reason", ""));
+        return o.put("done", mode0.contains("dead") || mode0.contains("sure"));
+    }
+
     static boolean done;
     static final Map<String, Integer> same = new HashMap<>();
 
@@ -108,6 +149,9 @@ public class GoalMain {
         String mode = a[0];
         AppsApp f = new AppsApp();
         Phone.NOW[0] = f;
+        phone = f;
+        mode0 = mode;
+        if (mode.contains("pix")) f.pix = mode;
         f.tubeOnVideo = mode.contains("video");
         f.deaf = mode.contains("deaf");
         f.dark = mode.contains("dark");
@@ -128,6 +172,7 @@ public class GoalMain {
         ap.put(AppsApp.SET, "설정");
         ap.put(AppsApp.MEMO, "메모");
         ap.put(AppsApp.SKY, "날씨");
+        ap.put(AppsApp.PIX, "그림지도");
         ap.put("com.kakao.talk", "카카오톡");
         ap.put("com.kbstar.kbbank", "KB스타뱅킹");
         HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -189,13 +234,19 @@ public class GoalMain {
             } catch (Exception ignored) {
             }
         };
+        if (mode.contains("noeyes")) {
+            Method m = cs.getDeclaredMethod("setEyes", android.content.Context.class, boolean.class);
+            m.setAccessible(true);
+            m.invoke(null, svc, false);
+        }
         Thread no = new Thread(() -> {
             try {
                 while (true) {
                     Object q = get(svc, "confirmQ");
                     if (q != null) {
-                        f.ev.add("확인 카드 → 아니요");
-                        ((ArrayBlockingQueue<Boolean>) q).offer(false);
+                        boolean yes = mode.contains("yes");
+                        f.ev.add("확인 카드 → " + (yes ? "네" : "아니요"));
+                        ((ArrayBlockingQueue<Boolean>) q).offer(yes);
                         Thread.sleep(300);
                     }
                     Thread.sleep(50);
@@ -258,6 +309,7 @@ public class GoalMain {
         Method all = Class.forName("app.jarvis.urlapp.CoachLog").getDeclaredMethod("all", android.content.Context.class);
         all.setAccessible(true);
         if (System.getProperty("log") != null) for (Object s : (List<?>) all.invoke(null, svc)) System.out.println("   " + s);
+        if (!android.graphics.Bitmap.live.isEmpty() || android.hardware.HardwareBuffer.open != 0) System.out.println("⚠ 버리지 않은 그림 " + android.graphics.Bitmap.live.size() + " · " + android.hardware.HardwareBuffer.open);
         System.exit(0);
     }
 }

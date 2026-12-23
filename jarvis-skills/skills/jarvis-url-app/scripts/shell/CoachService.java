@@ -384,6 +384,15 @@ public class CoachService extends AccessibilityService {
 
     // ---------- 1.23 카톡 화면 읽기 · 중요 카톡 미리보기 (폰 설정, 기본 끔) ----------
 
+    /** 1.38 화면 사진 같이 보기 (기본 켬 — 직접 시키거나 ✨ 지금 봐줘를 누르셨을 때만 찍는다). */
+    static boolean eyes(Context c) {
+        return prefs(c).getBoolean("eyes", true);
+    }
+
+    static void setEyes(Context c, boolean v) {
+        prefs(c).edit().putBoolean("eyes", v).apply();
+    }
+
     static boolean kakaoRead(Context c) {
         return prefs(c).getBoolean("kakao_read", false);
     }
@@ -961,6 +970,193 @@ public class CoachService extends AccessibilityService {
         return c == null ? "" : c.toString();
     }
 
+    // ---------- 1.38 화면 사진 ----------
+
+    private volatile CoachEye.Pic eye; // 이번 계획에 같이 보낸 사진 (누르기 직전에 다시 찍었으면 그것)
+    private volatile int[] eyeAt;      // 방금 사진으로 찾아 누른 자리
+    private int eyeShots;
+    private String eyeSaid = "";
+    private static final String EYE_NODE = "칸으로";
+
+    /** 지금 화면을 찍지 않는 까닭 (찍어도 되면 빈 글). */
+    private String eyeNo(Screen s) {
+        if (!eyes(this)) return "설정에서 끔";
+        if (android.os.Build.VERSION.SDK_INT < 30) return "안드로이드 11부터 됨";
+        if (s == null || s.blocked || s.own) return "보호하는 화면";
+        String no = CoachEye.no(s.pkg, s.label, s.pkg.equals(homePkg()), s.nodes);
+        return !no.isEmpty() ? no : CoachStep.personal(cells(appRoot(), new ArrayList<>())) ? "이름·번호가 있는 화면" : "";
+    }
+
+    /** 글자 목록만으로는 모자란 화면인지. */
+    private boolean few(Screen s) {
+        AccessibilityNodeInfo root = appRoot();
+        Rect r = new Rect();
+        if (root != null) root.getBoundsInScreen(r);
+        int H = screenSize()[1];
+        return CoachEye.few(s.nodes, r.isEmpty() ? 0 : r.top, r.isEmpty() ? H : r.bottom, H);
+    }
+
+    /** 까닭(why)이 있으면 찍는다. 안 찍거나 못 찍으면 null (글자만 보낸다). */
+    private CoachEye.Pic look(CoachPolicy.Command cmd, Screen s, String why) {
+        if (why.isEmpty()) return null;
+        String no = eyeShots >= CoachEye.MAX_SHOTS ? "이 일에서 충분히 찍음" : eyeNo(s);
+        if (!no.isEmpty()) {
+            if (!eyeSaid.equals(s.pkg + no) && !no.equals("홈 화면")) log("사진", "안 찍음 — " + no + " (" + why + ")"); // 같은 까닭은 한 번만
+            eyeSaid = s.pkg + no;
+            return null;
+        }
+        CoachEye.Pic p = shot(s.pkg);
+        if (!p.ok()) {
+            log("사진", p.why + " → 글자만 보냄");
+            return null;
+        }
+        if (why.startsWith(CoachEye.FEW_WHY) && CoachEye.drawn(p, s.nodes) < CoachEye.DRAWN) return null; // 글만 적은 화면 — 사진이 더 알려 줄 것이 없다
+        eyeShots++;
+        log("사진", "같이 보냄 — " + why + " · " + p.size());
+        ui(() -> showRunning("📷 화면 사진도 같이 보고 있어요…"));
+        return p;
+    }
+
+    private void putEye(JSONObject body, CoachEye.Pic p, String why) {
+        log("사진", p.ok() ? "같이 보냄 — " + why + " · " + p.size() : p.why + " → 글자만 보냄");
+        try {
+            body.put("screenshot_b64", p.b64).put("screen_w", p.W).put("screen_h", p.H);
+        } catch (Exception ignored) {
+            // 넣을 수 없는 값 없음
+        }
+    }
+
+    /** 앞에 있는 앱(pkg)의 창을 찍는다. 화면 스레드에서 부르지 않는다. 그 사이 다른 앱으로 넘어갔으면 찍지 않는다. */
+    private CoachEye.Pic shot(String pkg) {
+        CoachEye.Pic bad = new CoachEye.Pic();
+        CoachCam.Shot q = new CoachCam.Shot();
+        try {
+            AccessibilityNodeInfo root = appRoot();
+            if (root == null || !pkg.contentEquals(str(root.getPackageName()))) {
+                bad.why = "다른 화면으로 넘어감";
+                return bad;
+            }
+            int[] z = screenSize();
+            q.W = z[0];
+            q.H = z[1];
+            root.getBoundsInScreen(q.root);
+            AccessibilityWindowInfo w = root.getWindow();
+            if (w == null) for (AccessibilityWindowInfo x : getWindows()) if (x.getId() == root.getWindowId()) w = x;
+            if (w == null) {
+                bad.why = "창을 못 찾음";
+                return bad;
+            }
+            q.window = w.getId();
+            w.getBoundsInScreen(q.frame);
+            q.cover = new ArrayList<>();
+            for (AccessibilityWindowInfo x : getWindows()) { // 위에 덮인 자판·알림·다른 앱은 까맣게 (우리 얼굴은 창만 찍거나 감춰서 안 찍힌다)
+                if (x.getId() == w.getId() || x.getLayer() <= w.getLayer() || x.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+                Rect r = new Rect();
+                x.getBoundsInScreen(r);
+                if (!r.intersect(q.frame)) continue;
+                if ((long) r.width() * r.height() > (long) q.frame.width() * q.frame.height() * 6 / 10) {
+                    if (android.os.Build.VERSION.SDK_INT >= 34) continue; // 창만 찍으니 안 찍힌다
+                    bad.why = "다른 창이 덮고 있음";
+                    return bad;
+                }
+                q.cover.add(r);
+            }
+        } catch (RuntimeException e) {
+            bad.why = "창을 못 읽음";
+            return bad;
+        }
+        q.hide = () -> veil(true);
+        q.show = () -> veil(false);
+        return CoachCam.take(this, q);
+    }
+
+    private float faceAlpha = 1f;
+
+    /** 화면 전체를 찍는 동안(안드로이드 11~13)만 얼굴·말풍선·알림 카드를 감춘다. */
+    private void veil(boolean on) {
+        CountDownLatch d = new CountDownLatch(1);
+        main.post(() -> {
+            if (face != null) {
+                if (on) faceAlpha = face.getAlpha(); // 쉬는 동안 흐리게 해 둔 것 그대로 되돌린다
+                face.setAlpha(on ? 0f : faceAlpha);
+            }
+            for (View v : new View[]{balloon, noteBar}) if (v != null) v.setAlpha(on ? 0f : 1f);
+            d.countDown();
+        });
+        if (!on) return;
+        try {
+            d.await(1, TimeUnit.SECONDS);
+            Thread.sleep(90); // 감춘 화면이 그려질 때까지
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * PC 가 사진에서 찾은 자리 누르기. null = 눌렀음, EYE_NODE = 글이 똑같은 칸이 하나 있어 그 칸으로(pressTarget), 그 밖은 까닭.
+     * 자리는 틀리면 엉뚱한 단추가 눌리므로: 사진을 보낸 답일 때만 · 화면이 그때 그대로일 때만 · 결제 단추는 누르지 않고 · 위험하거나 이름을 모르면 확인 카드로.
+     */
+    private String eyeClick(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd, boolean longPress) {
+        clickPlain = false;
+        deafNode = null;
+        String name = a.targetText.isEmpty() ? "사진에서 찾은 자리" : CoachPolicy.cut(a.targetText, 40), none = "누를 버튼('" + name + "')을 찾지 못했어요.";
+        CoachEye.Pic sent = eye;
+        int[] p = sent == null || s == null || cmd.book != null ? null : CoachEye.spot(a, sent.W, sent.H);
+        if (p == null) {
+            log("사진", sent == null ? "사진을 보내지 않았는데 자리만 옴 → 누르지 않음" : "자리 값이 맞지 않음 (" + a.x + "," + a.y + " / " + a.rx + "," + a.ry + ") → 누르지 않음");
+            return none;
+        }
+        List<AccessibilityNodeInfo> refs = new ArrayList<>();
+        List<CoachStep.Cell> c = cells(appRoot(), refs);
+        int at = -1, many = 0;
+        for (int i = 0; i < c.size(); i++) if (!a.targetText.isEmpty() && c.get(i).s().equals(a.targetText.trim()) && !CoachStep.covered(c, i)) {
+            at = i;
+            many++;
+        }
+        if (many == 1 && !longPress && Math.abs(c.get(at).cx() - p[0]) < sent.W * 0.12 && Math.abs(c.get(at).cy() - p[1]) < sent.H * 0.06) {
+            pressTarget = refs.get(at);
+            return EYE_NODE;
+        }
+        for (int round = 0; ; round++) {
+            AccessibilityNodeInfo root = appRoot();
+            String pkg = root == null ? "" : str(root.getPackageName());
+            if (!pkg.equals(s.pkg) || !eyeNo(s).isEmpty()) return none;
+            CoachEye.Pic now = shot(pkg);
+            if (!now.ok() && sleep(400)) now = shot(pkg);
+            if (!now.ok()) { // 그대로인지 볼 수 없으면 누르지 않는다
+                log("사진", now.why + " → 그대로인지 몰라 누르지 않음");
+                return none;
+            } else {
+                if (!CoachEye.still(sent, now, p[0], p[1])) {
+                    if (!sleep(400)) return "■ 멈췄어요.";
+                    CoachEye.Pic again = shot(pkg);
+                    boolean moving = again.ok() && !CoachEye.still(now, again, p[0], p[1]) && CoachEye.share(sent, again) < 0.35; // 영상·움직이는 지도: 그 자리는 늘 다르게 찍힌다
+                    if (!moving) {
+                        log("사진", "답을 기다리는 사이 그 자리가 바뀜 → 누르지 않고 다시 봄");
+                        return none;
+                    }
+                    now = again;
+                }
+                eye = now;
+            }
+            if (round > 0) break;
+            AccessibilityNodeInfo n = nodeAt(p[0], p[1]);
+            Rect r = new Rect();
+            if (n != null) n.getBoundsInScreen(r);
+            String own = n == null || (long) r.width() * r.height() > (long) sent.W * sent.H / 4 ? "" : (str(n.getText()) + " " + str(n.getContentDescription())).trim(); // 화면을 덮는 큰 칸의 글은 그 자리의 글이 아니다
+            if (CoachBook.pay(a.targetText) || CoachBook.pay(own)) return "🔒 결제 단추는 사진만 보고 누르지 않아요 — 내용을 보고 직접 눌러 주세요.";
+            String q = CoachEye.ask(a, own, CoachBook.screenText(s.nodes));
+            if (q.isEmpty()) break;
+            if (!confirm(q, false)) return "취소했어요 — 누르지 않았어요.";
+            sent = eye; // 카드를 보시는 동안 화면이 바뀌었는지 한 번 더
+        }
+        boolean ok = longPress ? longTap(p[0], p[1]) : tap(p[0], p[1]);
+        log("사진", "사진에서 찾은 '" + name + "' " + (longPress ? "길게 " : "") + "누름 (" + p[0] + "," + p[1] + ")" + (ok ? "" : " → 손짓이 취소됨"));
+        if (!ok) return "버튼을 누르지 못했어요.";
+        eyeAt = p;
+        return sleep(450) ? null : "■ 멈췄어요.";
+    }
+
     // ---------- 자동·수동 코칭 ----------
 
     private void analyze(Screen s, boolean manual) {
@@ -982,8 +1178,11 @@ public class CoachService extends AccessibilityService {
         } catch (Exception ignored) {
             // 넣을 수 없는 값 없음
         }
+        final String eyeNo = manual ? eyeNo(s) : "자동 보기"; // 1.38 자동으로 볼 때는 찍지 않는다 — 누르셨을 때만
         net.execute(() -> {
-            CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, 25_000);
+            if (eyeNo.isEmpty()) putEye(body, shot(s.pkg), "지금 봐줘");
+            else if (manual) log("사진", "안 찍음 — " + eyeNo);
+            CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, eyeNo.isEmpty() ? 35_000 : 25_000);
             main.post(() -> onAnalyzed(res, manual));
         });
     }
@@ -2314,6 +2513,12 @@ public class CoachService extends AccessibilityService {
         boolean acted = false, hinted = false;
         int turned = 0;
         String didSig = ""; // 1.36 지난번에 본 화면 (한 일이 화면을 바꿨는지 PC 에 알리려고)
+        String eyeHelp = "", eyeKey = ""; // 1.38 사진이 필요한 까닭 · 글이 거의 없는 화면을 사진으로 가려 보는 번호
+        final java.util.Set<String> eyeTried = new java.util.HashSet<>();
+        eye = null;
+        eyeAt = null;
+        eyeShots = 0;
+        eyeSaid = "";
         final long loopAt = System.currentTimeMillis();
         waitFrom = 0;
         waitWhy = "";
@@ -2352,7 +2557,21 @@ public class CoachService extends AccessibilityService {
             }
             lastPkg = s.pkg;
             lastLabel = s.label;
-            if (step > 1 && didSig.equals(s.sig) && !cmd.did.isEmpty() && !cmd.did.get(cmd.did.size() - 1).endsWith(CoachPolicy.SAME_AFTER)) cmd.did.add(cmd.did.remove(cmd.did.size() - 1) + CoachPolicy.SAME_AFTER);
+            boolean sameNow = step > 1 && didSig.equals(s.sig);
+            if (cmd.book != null || cmd.fileWanted && !cmd.fileTried) eye = null;
+            else { // 1.38 글자만으로 모자라면 화면 사진도 (예약·파일 정리는 폰이 하는 일이라 찍지 않는다)
+                CoachEye.Pic was = eye;
+                boolean few = few(s);
+                eye = look(cmd, s, CoachEye.want(eyeHelp, sameNow, few, s.nodes.length(), step == 1, cmd.said));
+                eyeHelp = "";
+                boolean kept = was != null && eye != null && CoachEye.same(was, eye, eyeAt);
+                if (was != null && eye != null && !kept) sameNow = false; // 글은 그대로여도 그림이 바뀌었다
+                if (!few || eye == null) eyeKey = "";
+                else if (!kept) eyeKey = "사진" + step;
+                eyeAt = null;
+                if (planStop) return "■ 멈췄어요.";
+            }
+            if (sameNow && !cmd.did.isEmpty() && !cmd.did.get(cmd.did.size() - 1).endsWith(CoachPolicy.SAME_AFTER)) cmd.did.add(cmd.did.remove(cmd.did.size() - 1) + CoachPolicy.SAME_AFTER);
             didSig = s.sig;
             if (cmd.book != null && cmd.book.pressed < 2 && !cmd.book.cancel) { // 1.28 안내 창 닫기·막힌 화면 풀기는 폰이 먼저 (취소는 cancelStep 이 제 창인지 먼저 본다)
                 java.util.Set<String> w0 = CoachPc.words(s.nodes);
@@ -2432,6 +2651,7 @@ public class CoachService extends AccessibilityService {
                 if (CoachPolicy.kakaoRead && CoachPolicy.isKakao(s.pkg)) body.put("user_allowed", "kakao_read");
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
                 if (nudge) body.put("need_actions", true);
+                if (eye != null) body.put("screenshot_b64", eye.b64).put("screen_w", eye.W).put("screen_h", eye.H);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -2455,6 +2675,7 @@ public class CoachService extends AccessibilityService {
             for (CoachPolicy.Action a : CoachPolicy.actions(o.optJSONArray("actions"))) la.append(la.length() == 0 ? "" : ", ").append(CoachPolicy.logAction(a));
             String from = CoachPolicy.cut(o.optString("source", ""), 16);
             log("PC", "계획 " + took + (from.isEmpty() ? "" : "·" + from) + (nudge ? "(동작으로 다시)" : "") + (repGoal != null ? "(다른 방법으로)" : "") + ": " + (la.length() == 0 ? "동작 없음" : la)
+                    + (eye == null ? "" : o.optBoolean("used_vision", false) ? " · 사진 봄" : " · 사진은 안 씀")
                     + (o.optBoolean("done", false) ? " · done" : "") + (o.optString("say", "").isEmpty() ? "" : " · 말 '" + CoachPolicy.cut(o.optString("say", ""), 60) + "'"));
             String noAnswer = CoachPolicy.noAnswer(o); // 1.36 모델이 답하지 못함 — 잠깐 그런 것이 많아, 오래 걸리는 스스로 판단 전에 바로 한 번만 다시 묻는다
             if (!noAnswer.isEmpty()) {
@@ -2466,7 +2687,7 @@ public class CoachService extends AccessibilityService {
                     continue;
                 }
             } else blanks = 0;
-            String sigNow = s.sig + "|" + la;
+            String sigNow = s.sig + eyeKey + "|" + la;
             // 1.25: 숫자·시간만 저절로 바뀌는 화면('2분 24초 작업 중')도 비슷한 화면으로 세어 두 번째는 손가락으로 (전에는 매번 새 화면으로 보아 안 켜졌다).
             // 멈추기·다른 방법(rep)은 예전처럼 똑같은 화면일 때만 — '인원 +'를 여러 번 누르는 일은 그대로 된다.
             java.util.Set<String> wordsNow = CoachPc.words(s.nodes);
@@ -2512,6 +2733,7 @@ public class CoachService extends AccessibilityService {
             if (rep == 3) { // 세 번째는 하지 않고 다른 방법을 부탁
                 repGoal = CoachPolicy.repeatHint(cmd.goal, la.toString(), 2);
                 log("길", "같은 동작 되풀이 → 다른 방법을 부탁");
+                eyeHelp = "같은 동작이 안 먹음";
                 continue;
             }
             boolean finger = rep == 2 || soft == 2 || (doneSig != null && doneSig.contentEquals(la));
@@ -2565,7 +2787,13 @@ public class CoachService extends AccessibilityService {
                     if (planStop) return "■ 멈췄어요.";
                     if (cmd.book == null && allTried(cmd, s)) return wornText(); // 어느 단추인지 이름을 넣어 알린다
                 }
-                if (cmd.book == null && "click".equals(a.type) && worn(cmd, s, a)) { // 1.36 폰의 방법이 다 안 된 그 단추를 또 누르라고 함 (화면 글이 저절로 바뀌면 PC 의 되풀이 막기가 안 걸린다)
+                if ("ask_user".equals(a.type) && cmd.book == null && eye == null && CoachThink.stuck(a.text + " " + a.reason) && eyeTried.add(s.pkg + s.sig) && eyeNo(s).isEmpty()) { // 1.38
+                    log("길", "글자만으로는 못 찾겠다고 함 → 화면 사진을 같이 보내 한 번 더");
+                    eyeHelp = "PC가 못 찾겠다고 함";
+                    again = true;
+                    break;
+                }
+                if (cmd.book == null && "click".equals(a.type) && !a.vision && worn(cmd, s, a)) { // 1.36 폰의 방법이 다 안 된 그 단추를 또 누르라고 함 (화면 글이 저절로 바뀌면 PC 의 되풀이 막기가 안 걸린다)
                     if (!hinted) {
                         hinted = true;
                         repGoal = CoachPolicy.repeatHint(cmd.goal, "click " + CoachPolicy.cut(deafName, 40), 2);
@@ -2611,6 +2839,7 @@ public class CoachService extends AccessibilityService {
                     lastFix = res;
                     repGoal = CoachPolicy.recoverGoal(cmd.goal, fb);
                     log("길", "까닭을 알려 주고 다른 길로 (" + fixes + ")");
+                    eyeHelp = "그 칸을 못 찾음";
                     again = true;
                     break;
                 }
@@ -2623,6 +2852,13 @@ public class CoachService extends AccessibilityService {
             lastFix = "";
             boolean lost = acts.isEmpty() && (!noAnswer.isEmpty() || CoachThink.stuck(say)); // 1.30 '못 찾겠다' = 끝난 게 아니라 막힌 것
             if (lost && !cmd.fileStuck.isEmpty()) return "⚠ " + cmd.fileStuck; // 고른 파일은 그대로 두고 멈춘다
+            if (lost && cmd.book == null && eye == null && step < maxSteps && eyeTried.add(s.pkg + s.sig) && eyeNo(s).isEmpty()) { // 1.38 오래 걸리는 스스로 판단 전에 사진으로 한 번
+                log("길", "글자만으로는 못 찾겠다고 함 → 화면 사진을 같이 보내 한 번 더");
+                eyeHelp = "PC가 못 찾겠다고 함";
+                nudge = false;
+                repGoal = null;
+                continue;
+            }
             if (lost || cmd.book != null && o.optBoolean("done", false) && cmd.book.pressed == 0 && !CoachBook.doneScreen(cmd.book, CoachBook.screenText(s.nodes))) {
                 log("길", (CoachThink.canned(say) ? "PC가 정해진 말로 답함 (화면을 본 판단이 아님)" : lost ? "PC가 못 하겠다고 함" : "끝이라는데 예약한 증거가 화면에 없음") + " → 스스로 판단");
                 String h = step >= maxSteps ? null : selfHelp(cmd, s, say);
@@ -2639,6 +2875,17 @@ public class CoachService extends AccessibilityService {
                 // 1.25 (찰스님 캡처: ▶ 이대로 해 줘 → 눌렀다는데 그대로): 누르고 '끝'이라면 화면이 정말 바뀌었는지 본다.
                 // 그대로면 바로 또 누르지 않고(재생·담기가 두 번 될 수 있다) PC 가 화면을 다시 보게 한다 — 이미 됐으면 끝, 또 같은 누르기면 그때 손가락으로.
                 CoachPolicy.Action lastA = acts.isEmpty() ? null : acts.get(acts.size() - 1);
+                if (lastA != null && lastA.vision && eye != null && doneSig == null && step < maxSteps) { // 1.38 사진으로 찾아 눌렀으면 사진으로 확인
+                    if (!sleep(500)) return "■ 멈췄어요.";
+                    CoachEye.Pic now = shot(s.pkg);
+                    if (now.ok() && CoachEye.same(eye, now, eyeAt)) {
+                        log("동작", "사진으로 찾아 눌렀는데 화면이 그대로 → PC가 다시 보고 판단");
+                        doneSig = la.toString();
+                        repGoal = CoachPc.unmoved(cmd.goal, lastA.targetText);
+                        eyeHelp = "방금 누른 것이 안 먹음";
+                        continue;
+                    }
+                }
                 if (lastA != null && "click".equals(lastA.type) && clickPlain) {
                     boolean mv = moved(onto, onto == s ? wordsNow : CoachPc.words(onto.nodes), cmd);
                     if (mv && finger) learnTap(s.pkg);
@@ -2972,6 +3219,13 @@ public class CoachService extends AccessibilityService {
 
     private String click(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd, boolean longPress) {
         tapped = null;
+        if (a.vision && pressTarget == null) { // 1.38
+            String e = eyeClick(a, s, cmd, longPress);
+            if (!EYE_NODE.equals(e)) {
+                if (e == null) trail = null; // 자리로 누른 일은 기억하지 않는다 (다음에는 다른 것이 거기 있을 수 있다)
+                return e;
+            }
+        }
         String r = click0(a, s, cmd, longPress);
         CoachMemo.Act t = tapped;
         tapped = null;

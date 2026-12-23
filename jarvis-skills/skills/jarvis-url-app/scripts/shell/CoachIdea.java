@@ -332,10 +332,10 @@ final class CoachIdea {
         String say = t.title + " " + t.tip + " " + t.action;
         if (CANNED.matcher(say).find()) return "정해진 말";
         int n = touches(say, screen);
-        if (n == 0) return "화면에 있는 것을 짚지 않음";
+        if (n == 0 && !t.vision) return "화면에 있는 것을 짚지 않음"; // 1.38 사진을 보고 한 말은 글자 목록에 없는 것을 짚을 수 있다
         if (n < 2 && BLAND.matcher(t.tip).find()) return "누구나 아는 말";
         for (String b : before) if (alike(b, t.title + " " + t.tip) >= 0.6) return "전에 한 말";
-        if (!t.action.isEmpty() && touches(t.action, screen) == 0) t.action = "";
+        if (!t.action.isEmpty() && !t.vision && touches(t.action, screen) == 0) t.action = "";
         return "";
     }
 

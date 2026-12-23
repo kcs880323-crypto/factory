@@ -202,6 +202,15 @@ public class CoachSettingsActivity extends Activity {
         follow.setOnCheckedChangeListener((v, checked) -> CoachService.setFollow(this, checked));
         panel.addView(follow);
 
+        CheckBox eyes = new CheckBox(this); // 1.38
+        eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자란 화면(지도·그림·글이 안 읽히는 화면)에서 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
+                + "PC가 바깥 AI(제미나이)에게 보여 줄 수 있어요. 금융·결제·비밀번호·대화·사진·파일·메일·연락처 앱은 찍지 않고, 사진은 폰에 저장하지 않아요" + (android.os.Build.VERSION.SDK_INT < 30 ? " (안드로이드 11부터 돼요)" : ""));
+        eyes.setTextSize(13.5f);
+        eyes.setTextColor(INK);
+        eyes.setChecked(CoachService.eyes(this));
+        eyes.setOnCheckedChangeListener((v, checked) -> CoachService.setEyes(this, checked));
+        panel.addView(eyes);
+
         // 1.23 찰스님 "카카오톡 화면 읽기는 허용해 주고, 카톡 오면 미리 보기로 알려 줄 수 있나? 중요 내용이라 판단되는 것들"
         CheckBox kread = new CheckBox(this);
         kread.setText("💬 카톡 화면 읽기 — ✨ 지금 봐줘·🎙 시키기 때만 카톡 화면을 자비스 PC로 보내요 (자동 보기는 안 함, 텔레그램·문자·금융 앱은 계속 안 봄)");
