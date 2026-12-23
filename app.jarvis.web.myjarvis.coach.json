@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 35,
- "version_name": "1.35",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v35.bin",
- "sha256": "1a251809eb5301186ce1e431975bff28599cbf60cce4f59ab49ee803d84069e0",
- "size": 763473,
- "notes": "더 빠르게, 한 번 한 일은 기억해서 바로, 예약 신청서 끝까지, 화면 보고 하는 제안과 중요 알림 개선",
- "published_at": "2026-12-23 02:22",
+ "version_code": 36,
+ "version_name": "1.36",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v36.bin",
+ "sha256": "d70b8372b0c48394054fbaa58a041284ea6244a944f9c29b59e2dcf5a0479aaa",
+ "size": 804433,
+ "notes": "예약 취소를 끝까지, 예약 중 멈추던 두 곳 해결, 안 눌리는 버튼은 다른 방법으로",
+ "published_at": "2026-12-23 08:00",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "b14ca7704602be7a439869f8bd1d760156dfa5c98003732636ab9634f58e0a9a"
+ "apk_sha256": "1d226e465d607b3d310dcecbbdd9bf9e8bb3a65e4d2067ea50771f544dbc5f63"
 }
