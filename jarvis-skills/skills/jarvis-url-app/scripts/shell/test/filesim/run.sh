@@ -12,6 +12,7 @@
 #   앱의 모양: on cover stuck nolist dead far split fee loss fail logout ring noring stale late nodock · nfee nlogin nempty nwhy nfail
 # 아무 일이나: bash run.sh goal <상황> "말" "!말" "@1" …   (! 홈으로 간 뒤 시킴 · @N 사용자가 화면의 N번째 것을 누름 · 가짜 PC 는 한 번 묻는 데 4초)  상황: plain · renamed 메뉴 이름이 바뀜 · video · deaf 손가락이 안 먹음 · dark · off PC 꺼짐
 #   1.36: multi 한 답에 여러 동작 · pc26 답마다 2.6초 · blank/blank2/okfalse 모델이 답을 못 함 · noime · slowopen · 처음 보는 날씨 앱의 안 먹는 단추 xslow/xleft/xouter/xbar/xhand/xcover/xlate/xtiny(-banner) (자세한 것은 sim/GoalMain.java 위쪽)
+#   1.38 그림으로만 된 지도 앱: bash run.sh goal "pix-pc26" "그림지도에서 리뷰 보여 줘"   pix 뒤에 two icon move dead live keys secure black phone red(-pay·-del) · noname · byid 칸 번호도 옴 · wrong 자리 값이 틀림 · blindpc · noeyes 설정에서 끔
 # 말풍선·중요 카톡 카드·제안: bash run.sh ui   (화면 부품까지 흉내 — 일하는 중에 온 카톡, 잠금 화면, 닫으면 뜸하게)
 # 준비물: URL_APP_TC(android.jar 이 있는 도구 폴더), JSON_JAR(json-20240303.jar)
 set -e
