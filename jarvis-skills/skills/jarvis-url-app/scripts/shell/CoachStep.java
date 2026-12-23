@@ -57,7 +57,7 @@ final class CoachStep {
     }
 
     static final String ASK = "ask", TICK = "tick", FILL = "fill", SIGN = "sign", UP = "up"; // 1.35 신청서: 찰스님께 묻기 · 네모 칸 체크 · 답을 적기 · 확인 카드 한 장 · 위로 올리기
-    static final String CLOSE = "close", TAP = "tap", PRESS = "press", CHOOSE = "choose", SWIPE = "swipe", DOWN = "down", WAIT = "wait", END = "end", HELP = "help"; // HELP = 1.36 찰스님께 한 번 눌러 달라고 부탁하고 지켜보기
+    static final String CLOSE = "close", TAP = "tap", PRESS = "press", CHOOSE = "choose", SWIPE = "swipe", DOWN = "down", WAIT = "wait", END = "end", HELP = "help", GOODS = "goods"; // GOODS = 1.47 예약 상품이 여럿이라 찰스님께 여쭙기 · HELP = 1.36 찰스님께 한 번 눌러 달라고 부탁하고 지켜보기
 
     /** 다음에 할 일. CHOOSE = 인원·날짜·시간 고르기(한 번만), TAP = 들어가기, PRESS = 예약·다음 단추(확인 카드를 거칠 수 있음), SWIPE = cell 줄을 왼쪽으로 밀기. */
     static final class Move {
@@ -85,6 +85,10 @@ final class CoachStep {
         int stale, reopens, nones, requeries, boots; // 1.31 옛 검색어가 남은 화면 · 결과 없음
         boolean entered; // 검색 칸에 글을 넣었는지
         boolean ghost, gDate, gPeople, gTime, gWent; // 1.44 예약 창이 글로 안 읽혀 사진으로 봄 · 사진으로 고른 것 · 시간까지 고르고 다음으로 넘어갔는지
+        int ghosts, ghostAt = -1; // 1.47 같은 자리에서 '예약 창이 읽힘'을 되풀이한 횟수 · 그때까지 한 일의 수
+        final java.util.Map<String, Good> goods = new java.util.LinkedHashMap<>(); // 1.47 '예약' 탭에서 본 상품들
+        int goodDowns, goodTaps, goodWaits; // 1.47 상품을 찾아 내려 본 횟수 · 상품을 누른 횟수 · 열리기를 기다린 횟수
+        String goodKey = "", goodLast = ""; // 1.47 상품을 누를 때의 화면 · 내려 보기 전의 화면
         int gBad; // 1.44 사진에서 다른 날짜·시간·인원을 누르려 한 횟수
         int peeks; // 1.43 인원이 맞게 골라졌는지 그림으로 본 횟수
         int opening, presses, back; // 1.32 예약 단추를 누른 뒤 창이 뜨는 중 · 예약 단추를 누른 횟수 · 인원 줄을 왼쪽으로 되돌린 횟수
@@ -1157,6 +1161,10 @@ final class CoachStep {
         if (v != null) return v == PC ? null : v;
         if (!m.time && !m.form && m.sheet && "catch".equals(r.kind) && !r.time.isEmpty() && !r.date.isEmpty() && whenShown(c) && (inForm(c, H, m) || formLike(c, H))) m.time = true; // 1.45 (기록 23:18:51) 6시를 사진으로 누른 뒤의 신청서를 '모르는 화면'으로 보고 포기함. 적힌 날짜·시간·인원이 맞는지는 apply 가 본다
         if ((m.time || m.form) && (inForm(c, H, m) || "catch".equals(r.kind) && m.sheet && formLike(c, H))) return apply(r, c, W, H, m, today); // 1.35 예약 신청서 · 1.44 단추가 '예약 신청'인 신청서도 [필수]를 보고 나서
+        if (!"catch".equals(r.kind) && !m.time && !m.form && goodsPage(c)) { // 1.47 네이버 가게의 '예약' 탭
+            Move g = goods(r, c, H, m, key, today);
+            if (g != null) return g == PC ? null : g;
+        }
         Move k = pick(r, c, m, key);
         if (k != null) return k;
         if (m.time && m.sheet && m.after > 0 && pickTitle(c).isEmpty() && days(c).size() < 14 && peopleChips(c).size() < 4 && !lastPage(c)) { // 1.32 시간을 누르면 고르는 창이 닫히고 1~3초 뒤 '방문이 맞으신가요' 창이나 다음 화면이 뜬다
@@ -2305,6 +2313,212 @@ final class CoachStep {
             if (best < 0 || full && !was || full == was && (full ? x.t > c.get(best).t : x.click && !c.get(best).click)) best = i;
         }
         return best;
+    }
+
+    // ---------- 1.47 네이버 가게의 '예약' 탭: 예약 상품 고르기 ----------
+
+    /** 예약 상품 하나 (기록 2026-12-24 00:12:28: 방문예약 / 선결제 / 바로확정 / 네이버페이 / … / 160,000원 (2~4인 예약) / 12. 27. (일)이용불가 / 12. 28. (월) 예약가능). */
+    static final class Good {
+        String title = "", price = "";
+        boolean prepaid;
+        int lo, hi; // 받는 인원 (0 = 안 적힘)
+        final List<String> yes = new ArrayList<>(), no = new ArrayList<>(); // 되는 날 · 안 되는 날 ('12. 28.')
+        int open;   // 부탁한 날짜: 1 예약가능 · -1 이용불가 · 0 안 보임
+        int name = -1, cost = -1, day = -1; // 누를 수 있는 칸: 상품 이름 · 값 · 그 날짜
+
+        boolean fits(int people) {
+            return people <= 0 || (lo <= 0 || people >= lo) && (hi <= 0 || people <= hi);
+        }
+
+        String label() {
+            return CoachPolicy.cut(title.isEmpty() ? "예약 상품" : title, 40) + (price.isEmpty() || price.matches("0 ?원~?|무료") ? "" : " · " + price) + (hi > 0 ? " (" + (lo > 0 && lo != hi ? lo + "~" : "") + hi + "명)" : "");
+        }
+    }
+
+    private static final Pattern GOOD_TOP = Pattern.compile("방문 ?예약"), GOOD_FIND = Pattern.compile("인원, ?날짜, ?시간으로 ?검색"),
+            GOOD_DAY = Pattern.compile("^(\\d{1,2}\\. ?\\d{1,2}\\.?) ?(\\([월화수목금토일]\\))? ?(예약 ?가능|이용 ?불가|예약 ?불가|예약 ?마감|마감|매진|휴무)$"),
+            GOOD_COST = Pattern.compile("^([\\d,]+ ?원~?|무료)( ?\\(.*)?$"), GOOD_MEN = Pattern.compile("(?:(\\d{1,2}) ?[~∼-] ?)?(\\d{1,2}) ?(?:인|명)( ?예약)?\\)?$"),
+            GOOD_TAG = Pattern.compile("^(방문 ?예약|선결제|예약금.{0,12}|바로 ?확정|네이버 ?페이.{0,8}|N ?페이.{0,8}|쿠폰.{0,10}|이벤트|할인.{0,8}|신규|인기|추천|NEW|BEST|\\d+%|\\d(\\.\\d+)? ?리뷰.*|별점.*|리뷰 ?[\\d,]+.*|더보기|상세.{0,6}|이전|다음)$", Pattern.CASE_INSENSITIVE);
+
+    /** 가게 화면의 '예약' 탭(예약 상품 목록)인지. 날짜·인원·시간을 고르는 창이 떠 있으면 아니다. */
+    static boolean goodsPage(List<Cell> c) {
+        boolean find = false, top = false, day = false, cost = false;
+        for (Cell x : c) {
+            String s = x.s();
+            find |= GOOD_FIND.matcher(s).find();
+            top |= GOOD_TOP.matcher(s).matches();
+            day |= GOOD_DAY.matcher(s).matches();
+            cost |= GOOD_COST.matcher(s).matches() && s.contains("예약)");
+        }
+        return (find && (top || day || cost) || top && (day || cost)) && !formish(c);
+    }
+
+    /** 화면에 보이는 예약 상품들 (위에서 아래로). */
+    static List<Good> goodsIn(List<Cell> c, LocalDate want, LocalDate today) {
+        List<Cell> tops = new ArrayList<>();
+        for (Cell x : c) if (GOOD_TOP.matcher(x.s()).matches()) {
+            boolean twin = false; // 같은 글이 겹쳐 두 번 읽힌 것
+            for (Cell y : tops) twin |= Math.abs(y.cy() - x.cy()) < Math.max(20, x.h());
+            if (!twin) tops.add(x);
+        }
+        tops.sort((a, b) -> a.t - b.t);
+        List<Good> out = new ArrayList<>();
+        int end = -1; // 앞 상품의 마지막 칸 아래
+        for (int k = 0; k < tops.size(); k++) {
+            int from = tops.get(k).t - 6, to = k + 1 < tops.size() ? tops.get(k + 1).t - 6 : Integer.MAX_VALUE;
+            Good g = new Good();
+            int costTop = to, last = tops.get(k).b;
+            for (int i = 0; i < c.size(); i++) {
+                Cell x = c.get(i);
+                String s = x.s();
+                if (x.t < from || x.t >= to) continue;
+                Matcher d = GOOD_DAY.matcher(s);
+                if (d.matches()) {
+                    boolean yes = d.group(3).contains("가능");
+                    String w = d.group(1).trim();
+                    if (!(yes ? g.yes : g.no).contains(w)) (yes ? g.yes : g.no).add(w);
+                    if (want != null && sameDate(s, want, today)) {
+                        g.open = yes ? 1 : -1;
+                        if (yes) g.day = i;
+                    }
+                    last = Math.max(last, x.b);
+                } else if (GOOD_COST.matcher(s).matches() && g.cost < 0) {
+                    g.cost = i;
+                    costTop = x.t;
+                    g.price = s.replaceAll(" ?\\(.*", "");
+                    Matcher p = GOOD_MEN.matcher(s);
+                    if (p.find()) {
+                        g.hi = Integer.parseInt(p.group(2));
+                        g.lo = p.group(1) == null ? 0 : Integer.parseInt(p.group(1));
+                    }
+                    last = Math.max(last, x.b);
+                } else if (s.matches("선 ?결제|예약금.{0,12}")) g.prepaid = true;
+            }
+            for (int i = 0; i < c.size(); i++) { // 이름: 표시들과 값 사이의 가장 긴 글
+                Cell x = c.get(i);
+                if (x.t < from || x.t >= costTop || !named(x)) continue;
+                if (g.name < 0 || x.s().length() > c.get(g.name).s().length()) g.name = i;
+            }
+            if (g.name < 0) for (int i = 0; i < c.size(); i++) { // 이름이 표시들 위에 있는 모양
+                Cell x = c.get(i);
+                if (x.b <= tops.get(k).t + 6 && x.t >= end && tops.get(k).t - x.b < 160 && named(x) && (g.name < 0 || x.t > c.get(g.name).t)) g.name = i;
+            }
+            if (g.name >= 0) g.title = c.get(g.name).s();
+            end = last;
+            out.add(g);
+        }
+        return out;
+    }
+
+    private static boolean named(Cell x) {
+        String s = x.s();
+        return s.length() >= 3 && !x.edit && !GOOD_TAG.matcher(s).matches() && !GOOD_DAY.matcher(s).matches() && !GOOD_COST.matcher(s).matches() && !GOOD_FIND.matcher(s).find()
+                && !TAB_WORD.matcher(s).matches() && !MAP_WORD.matcher(s).matches() && !(s.contains("방문예약") && s.contains("원"));
+    }
+
+    private static final Pattern GOOD_ODD = Pattern.compile("룸|대관|단체|행사|돌잔치|케이크|주차|포장|픽업|키즈|파티|코스|세트|특선|상차림|스페셜|크리스마스|이벤트"), LUNCH = Pattern.compile("런치|점심|lunch", Pattern.CASE_INSENSITIVE), DINNER = Pattern.compile("디너|저녁|dinner", Pattern.CASE_INSENSITIVE);
+
+    /** 돈을 먼저 내지 않는 상품이 여럿일 때: 시간대가 안 맞는 것을 빼고, 보통 자리 예약 하나만 남으면 그것. 아니면 그대로(여쭙는다). */
+    static List<Good> narrow(List<Good> l, String time) {
+        List<Good> a = new ArrayList<>(l);
+        if (!time.isEmpty()) {
+            final boolean noon = min(time) < 16 * 60;
+            a.removeIf(g -> noon ? DINNER.matcher(g.title).find() && !LUNCH.matcher(g.title).find() : LUNCH.matcher(g.title).find() && !DINNER.matcher(g.title).find());
+        }
+        if (a.isEmpty()) a = new ArrayList<>(l);
+        if (a.size() < 2) return a;
+        List<Good> plain = new ArrayList<>();
+        for (Good g : a) if (!GOOD_ODD.matcher(g.title).find()) plain.add(g);
+        return plain.size() == 1 ? plain : a;
+    }
+
+    private static Move goods(CoachBook.Req r, List<Cell> c, int H, Mem m, String key, LocalDate today) {
+        if (!m.shop && !m.reserve && m.presses == 0) return null; // 이 가게로 들어온 것인지 모름
+        List<Good> l = goodsIn(c, r.date.isEmpty() ? null : LocalDate.parse(r.date), today);
+        m.shop = m.reserve = true;
+        for (Good g : l) {
+            String id = flat(g.title + g.price);
+            Good was = m.goods.get(id);
+            if (was == null || g.open != 0 || was.hi == 0) m.goods.put(id, g);
+        }
+        if (m.goodTaps > 0 && key.equals(m.goodKey) && m.goodWaits < 2) { // 누른 상품이 열리는 중
+            m.goodWaits++;
+            Move w = new Move(WAIT, -1, "누른 예약 상품이 열리기를 기다림");
+            w.max = 900;
+            return w;
+        }
+        boolean chosen = !r.good.isEmpty() && r.goodAt.equals(r.place);
+        List<Good> free = new ArrayList<>();
+        for (Good g : l) if (chosen ? flat(g.title).equals(flat(r.good)) : !g.prepaid && g.open >= 0 && g.fits(r.people)) free.add(g);
+        if (!chosen) free = narrow(free, r.time);
+        if (free.size() > 1) {
+            CoachBook.offerGoods(r, free, false);
+            if (r.goods.size() > 1) return new Move(GOODS, -1, "돈을 먼저 내지 않는 예약 상품이 " + r.goods.size() + "개");
+            r.goods.clear(); // 이름이 안 읽히거나 똑같아 여쭐 수 없음 → 맨 위의 것 (마지막에 확인 카드가 뜬다)
+            free = free.subList(0, 1);
+        }
+        if (free.size() == 1) {
+            Good g = free.get(0);
+            int[] at = {g.name, g.cost, g.day};
+            for (int k = m.goodTaps; k < 3; k++) { // 이름 → 값 → 그 날짜 (눌러도 그대로면 다른 자리)
+                int i = at[k];
+                if (i < 0) continue;
+                if (c.get(i).cy() > H * 0.93) break;
+                m.goodTaps = k + 1;
+                m.goodKey = key;
+                m.goodWaits = 0;
+                return new Move(TAP, i, "예약 상품 '" + CoachPolicy.cut(g.title.isEmpty() ? g.price : g.title, 30) + "'" + (g.prepaid ? " (선결제 — 말씀하신 것)" : ""));
+            }
+            if (m.goodTaps >= 3) return new Move(END, -1, "예약 상품 '" + CoachPolicy.cut(g.title, 24) + "'을(를) 눌러도 열리지 않음");
+        }
+        if (m.goodDowns < 4 && !key.equals(m.goodLast)) { // 아래에 더 있을 수 있다 (안 움직이면 끝까지 본 것)
+            m.goodDowns++;
+            m.goodLast = key;
+            return new Move(DOWN, -1, "다른 예약 상품이 있는지 내려 보기");
+        }
+        if (m.goods.isEmpty()) return null;
+        if (chosen) return new Move(END, -1, "고르신 예약 상품 '" + CoachPolicy.cut(r.good, 24) + "'이(가) 안 보임");
+        List<Good> pay = new ArrayList<>();
+        Set<String> men = new java.util.LinkedHashSet<>(), days = new java.util.LinkedHashSet<>();
+        boolean shut = false;
+        for (Good g : m.goods.values()) {
+            if (!g.fits(r.people)) {
+                men.add((g.lo > 0 ? g.lo + "~" : "") + g.hi + "명");
+                continue;
+            }
+            if (g.open < 0) {
+                shut = true;
+                days.addAll(g.yes);
+            } else if (g.prepaid) pay.add(g);
+            else return PC; // 될 것 같은 상품을 지나쳤다 → 화면을 보고 판단
+        }
+        if (!pay.isEmpty()) {
+            CoachBook.offerGoods(r, pay, true);
+            return new Move(END, -1, "돈을 먼저 내는(선결제) 상품만 있음 — " + pay.get(0).label());
+        }
+        LocalDate w = r.date.isEmpty() ? null : LocalDate.parse(r.date);
+        r.days.clear();
+        for (String d : days) if (r.days.size() < 4) r.days.add(CoachBook.day(d));
+        if (shut) return new Move(END, -1, (w == null ? "그 날" : w.getMonthValue() + "월 " + w.getDayOfMonth() + "일") + "은 예약을 안 받음" + (r.days.isEmpty() ? "" : ", 되는 날 " + String.join("·", r.days)));
+        return new Move(END, -1, r.people + "명을 받는 예약 상품이 없음 (" + String.join(", ", men) + "만)");
+    }
+
+    /** 1.47 결제 화면인지: 누를 수 있는 '…원 결제하기' 같은 단추가 있고 날짜·인원을 고르는 창이 아니다. */
+    static boolean payPage(List<Cell> c) {
+        if (formish(c) || goodsPage(c)) return false;
+        for (Cell x : c) if (x.click && x.enabled && x.s().length() <= 30 && x.s().matches("(총 ?)?([\\d,]+ ?원 ?)?(동의(하고)? ?)?결제(하기|하고 예약(하기|신청)?|진행(하기)?)")) return true;
+        return false;
+    }
+
+    /** 1.47 감싼 칸이 '안 보임'이라 통째로 빠진 글까지 읽었을 때(b)가 보통 읽기(a)보다 훨씬 많은지. */
+    static boolean fuller(int a, int b) {
+        return a < 18 && b >= a + 6 && b >= a * 3 / 2;
+    }
+
+    static int texts(List<Cell> c) {
+        int n = 0;
+        for (Cell x : c) if (!x.s().isEmpty()) n++;
+        return n;
     }
 
     private static final Pattern ASKED = Pattern.compile("예약 ?(이 ?)?(마감|안내|불가|오픈|전용|중지|문의|접수)|(당일|사전) ?예약");

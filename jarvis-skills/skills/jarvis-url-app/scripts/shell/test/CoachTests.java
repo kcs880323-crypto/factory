@@ -144,6 +144,122 @@ public class CoachTests {
     private static final String SHELL = "지도@400,60,500,130*;;|지도 레이어@1130,150,1220,240*;;|저장 장소@1130,260,1220,350*;;|거리뷰 레이어 켜기@1130,370,1220,460*;;|내 위치로 이동@640,1700,730,1790*;;|거리뷰 상세 보기@1130,1700,1220,1790*";
 
     /** 1.46 (기록 2026-12-23 23:54~23:56) */
+    /** 기록 2026-12-24 00:12:28 의 '예약' 탭 (상품 이름은 지어낸 것). */
+    private static final String[] TAB = {"소식@47,20,111,66*", "메뉴@111,20,174,66*", "예약@174,20,237,66*", "리뷰@237,20,301,66*", "사진@301,20,364,66*", "주변@364,20,428,66*", "인원, 날짜, 시간으로 검색@16,90,459,130*"};
+
+    private static java.util.List<CoachStep.Cell> tab(String... more) {
+        java.util.List<String> l = new java.util.ArrayList<>(java.util.Arrays.asList(TAB));
+        l.addAll(java.util.Arrays.asList(more));
+        return cs(l);
+    }
+
+    private static String[] card(int y, boolean pay, String title, String price, String... days) {
+        java.util.List<String> l = new java.util.ArrayList<>();
+        l.add("방문예약@16," + y + ",70," + (y + 18));
+        if (pay) l.add("선결제@74," + y + ",120," + (y + 18));
+        l.add("바로확정@124," + y + ",180," + (y + 18));
+        if (pay) l.add("네이버페이@184," + y + ",250," + (y + 18));
+        if (!title.isEmpty()) l.add(title + "@16," + (y + 24) + ",459," + (y + 46) + "*");
+        l.add("3.63리뷰 4@16," + (y + 50) + ",120," + (y + 68));
+        l.add(price + "@16," + (y + 72) + ",300," + (y + 92) + "*");
+        int x = 16;
+        for (String d : days) {
+            l.add(d + "@" + x + "," + (y + 100) + "," + (x + 100) + "," + (y + 140) + "*");
+            x += 108;
+        }
+        return l.toArray(new String[0]);
+    }
+
+    private static String[] both(String[] a, String[] b) {
+        java.util.List<String> l = new java.util.ArrayList<>(java.util.Arrays.asList(a));
+        l.addAll(java.util.Arrays.asList(b));
+        return l.toArray(new String[0]);
+    }
+
+    private static void v147() {
+        System.out.println("1.47 네이버 '예약' 탭의 상품, 제자리걸음, 기록 접기");
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 24);
+        String[] d = {"12. 27. (일)이용불가", "12. 28. (월) 예약가능", "12. 29. (화) 예약가능"};
+        String name = "크리스마스 한우 모둠 4인 코스 상차림 (음료 별도)";
+        java.util.List<CoachStep.Cell> c = tab(card(160, true, name, "160,000원 (2~4인 예약)", d));
+        ok47("예약 탭 알아봄", CoachStep.goodsPage(c));
+        java.util.List<CoachStep.Good> g = CoachStep.goodsIn(c, java.time.LocalDate.of(2026, 12, 28), today);
+        ok47("상품 하나 · 이름 · 선결제 · 2~4명 · 되는 날", g.size() == 1 && g.get(0).title.equals(name) && g.get(0).prepaid && g.get(0).lo == 2 && g.get(0).hi == 4 && g.get(0).open == 1 && g.get(0).price.equals("160,000원"));
+        ok47("그 날은 이용불가", CoachStep.goodsIn(c, java.time.LocalDate.of(2026, 12, 27), today).get(0).open == -1);
+        ok47("이름이 안 읽혀도 상품으로 봄", CoachStep.goodsIn(tab(card(160, true, "", "160,000원 (2~4인 예약)", d)), null, today).get(0).cost >= 0);
+        for (String s : new String[]{CoachScreens.NV_NONE, CoachScreens.NV_SHOP, CoachScreens.NV_BIZ, CoachScreens.NV_ITEM, CoachScreens.NV_FORM, CoachScreens.NV_TIME, CoachScreens.NV_DONE})
+            ok47("다른 네이버 화면은 예약 탭이 아님", !CoachStep.goodsPage(real(s)) && !CoachStep.payPage(real(s)));
+
+        CoachBook.Req r = naver("2026-12-28", 3);
+        CoachStep.Move m = CoachStep.next(r, c, 475, 750, r.mem, today);
+        ok47("선결제뿐이면 누르지 않고 아래를 더 봄: " + say47(m), m != null && m.kind.equals(CoachStep.DOWN));
+        m = CoachStep.next(r, c, 475, 750, r.mem, today);
+        ok47("그래도 없으면 다음 앱: " + say47(m), m != null && m.kind.equals(CoachStep.END) && m.why.contains("선결제") && r.goodsPay && r.goods.contains(name));
+        ok47("결과는 다음 앱으로", CoachBook.outcome("❓ 예약불가: " + m.why, 0, false).equals(CoachBook.NEXT));
+        ok47("'응'·'그걸로 해 줘' = 그 상품", CoachBook.pickGood("응", r) == 0 && CoachBook.pickGood("그걸로 해 줘", r) == 0 && CoachBook.pickGood("결제할게 해 줘", r) == 0);
+        ok47("'아니'·'다른 데 추천해 줘'는 고르는 말이 아님", CoachBook.pickGood("아니", r) == -1 && CoachBook.pickGood("다른 데 추천해 줘", r) == -1 && CoachBook.pickGood("그거 말고", r) == -1);
+        CoachBook.Req q = naver("2026-12-28", 3);
+        q.good = name;
+        q.goodAt = q.place;
+        m = CoachStep.next(q, c, 475, 750, q.mem, today);
+        ok47("고르신 뒤에는 그 상품을 누름: " + say47(m), m != null && m.kind.equals(CoachStep.TAP) && c.get(m.cell).s().equals(name));
+
+        r = naver("2026-12-27", 3);
+        CoachStep.next(r, c, 475, 750, r.mem, today);
+        m = CoachStep.next(r, c, 475, 750, r.mem, today);
+        ok47("안 되는 날이면 되는 날을 말함: " + say47(m), m.kind.equals(CoachStep.END) && m.why.contains("12월 27일") && m.why.contains("12월 28일") && r.days.size() == 2);
+        r = naver("2026-12-28", 6);
+        CoachStep.next(r, c, 475, 750, r.mem, today);
+        m = CoachStep.next(r, c, 475, 750, r.mem, today);
+        ok47("인원이 안 맞으면 그 까닭: " + say47(m), m.kind.equals(CoachStep.END) && m.why.contains("6명") && m.why.contains("2~4명"));
+
+        c = tab(both(card(160, true, name, "160,000원 (2~4인 예약)", d), card(400, false, "가온식탁 홀 좌석 예약", "0원 (1~8인 예약)", d)));
+        r = naver("2026-12-28", 3);
+        m = CoachStep.next(r, c, 475, 750, r.mem, today);
+        ok47("돈을 안 내는 상품을 고름: " + say47(m), m.kind.equals(CoachStep.TAP) && c.get(m.cell).s().equals("가온식탁 홀 좌석 예약"));
+        c = tab(both(card(160, false, "점심 홀 좌석", "0원 (1~8인 예약)", d), both(card(320, false, "1층 홀 좌석", "0원 (1~8인 예약)", d), card(480, false, "2층 창가 좌석", "0원 (1~8인 예약)", d))));
+        r = naver("2026-12-28", 3);
+        m = CoachStep.next(r, c, 475, 750, r.mem, today);
+        ok47("저녁인데 점심은 빼고 둘이면 여쭘: " + say47(m), m.kind.equals(CoachStep.GOODS) && r.goods.size() == 2 && !r.goodsPay);
+        ok47("'2층으로'·'1번'·'두 번째'·'응'", CoachBook.pickGood("2층으로 해 줘", r) == 1 && CoachBook.pickGood("1번", r) == 0 && CoachBook.pickGood("두 번째", r) == 1 && CoachBook.pickGood("응", r) == -2);
+        CoachBook.Req cat = naver("2026-12-28", 3);
+        cat.kind = "catch";
+        m = CoachStep.next(cat, c, 475, 750, cat.mem, today);
+        ok47("캐치테이블에서는 이 길을 쓰지 않음", m == null || !m.kind.equals(CoachStep.GOODS));
+
+        ok47("결제 화면", CoachStep.payPage(cs("결제 수단@40,100,300,130", "160,000원 결제하기@40,700,440,740*")) && !CoachStep.payPage(cs("현장에서 결제 가능@40,100,300,130*", "예약하기@40,700,440,740*")));
+        ok47("더 많이 읽힌 것만", CoachStep.fuller(11, 43) && !CoachStep.fuller(11, 13) && !CoachStep.fuller(40, 80));
+
+        java.util.ArrayDeque<String> l = new java.util.ArrayDeque<>();
+        l.add("00:12:00 [시작] ━━━━ 예약해 줘");
+        for (int i = 0; i < 57; i++) for (String s : new String[]{"[화면] 1번째: 네이버지도", "[화면] 지도만 읽힘 · 칸 " + (405 + i % 5) + "·보임 100", "[화면] 읽힘 (0." + (4 + i % 3) + "초)"}) {
+            l.add(String.format("00:12:%02d %s", i, s));
+            CoachLog.fold(l);
+        }
+        ok47("되풀이한 줄은 접혀 시작 줄이 남음: " + l.size() + " · " + l.peekLast(), l.size() == 7 && l.peekFirst().contains("시작") && l.peekLast().contains("⟲ 같은 기록 55번 더 (~00:12:56)"));
+        l.clear();
+        for (int i = 0; i < 9; i++) {
+            l.add("00:12:0" + i + " [길] " + (i + 1) + "번째 화면");
+            CoachLog.fold(l);
+        }
+        ok47("다른 줄은 접지 않음", l.size() == 9);
+    }
+
+    private static void ok47(String label, boolean cond) {
+        check(label, cond, "");
+    }
+
+    private static CoachBook.Req naver(String date, int people) {
+        CoachBook.Req r = req("가온식탁", date, "18:00", people);
+        r.kind = "map";
+        r.mem.shop = r.mem.reserve = true;
+        return r;
+    }
+
+    private static String say47(CoachStep.Move m) {
+        return m == null ? "없음" : m.kind + " " + m.why;
+    }
+
     private static void v146() {
         System.out.println("1.46 날짜·시간·인원을 여러 말로, 말끝, 검색 막대의 닫기");
         java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 23);
@@ -4128,6 +4244,7 @@ public class CoachTests {
         v144();
         v145();
         v146();
+        v147();
         v128();
         v129();
         v132();

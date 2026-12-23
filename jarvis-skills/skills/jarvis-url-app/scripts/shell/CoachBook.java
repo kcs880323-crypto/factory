@@ -71,6 +71,10 @@ final class CoachBook {
         boolean own;        // 1.36 이 앱에서 끝낸 까닭을 폰이 화면에서 직접 봤는지 (PC 의 AI 가 지어낸 '전화 예약만 받아요'를 그대로 전하지 않게)
         boolean held;       // 1.36 지금 누르는 것이 자리만 잡고 신청서를 여는 단추인지 (CoachStep 이 그 창을 읽고 정함)
         CoachMemo.Spot like; // 1.35 지난번에 예약한 그 가게 (모르는 시간·인원을 '지난번처럼'으로 채울 때)
+        final List<String> goods = new ArrayList<>(), goodsLine = new ArrayList<>(); // 1.47 여쭌 예약 상품의 이름 · 보여 드린 글
+        final List<String> days = new ArrayList<>(); // 1.47 그 날은 안 되고 되는 날들 ('12월 28일')
+        boolean goodsPay;   // 1.47 그 상품들이 돈을 먼저 내는 것인지
+        String goodsApp = "", good = "", goodAt = ""; // 1.47 어느 앱에서 봤는지 · 고르신 상품과 그 가게
         String slim = "";   // 1.46 검색에 안 나와서 줄인 이름
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
         CoachCancel.Mem undo = new CoachCancel.Mem(); // 1.36 취소: 이 앱에서 어디까지 했는지
@@ -1036,6 +1040,53 @@ final class CoachBook {
         return r.spot() + " " + when(r) + " — 앱에서 예약하지 못했어요.";
     }
 
+    // ---------- 1.47 예약 상품을 여쭙기 ----------
+
+    static void offerGoods(Req r, List<CoachStep.Good> l, boolean pay) {
+        r.goods.clear();
+        r.goodsLine.clear();
+        r.goodsPay = pay;
+        r.goodsApp = r.appLabel;
+        for (CoachStep.Good g : l) if (!g.title.isEmpty() && r.goods.size() < ASK_MAX && !r.goods.contains(g.title)) {
+            r.goods.add(g.title);
+            r.goodsLine.add(g.label());
+        }
+    }
+
+    /** '12. 28.' → '12월 28일'. */
+    static String day(String d) {
+        Matcher m = Pattern.compile("(\\d{1,2})\\D+(\\d{1,2})").matcher(d);
+        return m.find() ? m.group(1) + "월 " + m.group(2) + "일" : d;
+    }
+
+    static String askGoods(Req r) {
+        StringBuilder b = new StringBuilder((r.spot() + " " + when(r)).trim());
+        b.append(r.goodsPay ? "\n" + r.goodsApp + "에는 돈을 먼저 내는(선결제) 예약만 있어요." : "\n" + r.goodsApp + "에 예약 상품이 여러 개예요. 어느 것으로 할까요?");
+        for (int i = 0; i < r.goodsLine.size(); i++) b.append("\n").append(i + 1).append(". ").append(r.goodsLine.get(i));
+        return b.append(r.goodsPay ? "\n" + (r.goods.size() == 1 ? "'그걸로 해 줘'" : "'1번으로 해 줘'") + "라고 하시면 날짜·인원·시간까지 골라 드릴게요. 결제는 제가 하지 않고 직접 하셔야 해요." : "\n'1번'이나 상품 이름으로 말해 주세요.").toString();
+    }
+
+    /** 여쭌 상품 가운데 어느 것인지. -1 = 고르는 말이 아님, -2 = 어느 것인지 모르겠음(다시 여쭙기). */
+    static int pickGood(String text, Req r) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        if (r.goods.isEmpty() || t.isEmpty() || t.length() > 60 || CoachPc.no(t) || t.contains("말고")) return -1;
+        int hit = -1, best = 0;
+        for (int i = 0; i < r.goods.size(); i++) {
+            int sc = 0;
+            for (String w : r.goods.get(i).split("[\\s,()\\[\\]/·+]+")) if (w.length() >= 2 && t.replace(" ", "").contains(w) && !w.matches("예약|방문|상품") && !r.place.contains(w)) sc += w.length();
+            if (sc > best) {
+                best = sc;
+                hit = i;
+            } else if (sc == best && sc > 0) hit = -2;
+        }
+        Matcher m = Pattern.compile("(\\d{1,2}) ?(번|번째|째)").matcher(t);
+        int k = m.find() ? Integer.parseInt(m.group(1)) : t.matches("(첫 ?번째|첫째|맨 ?위|제일 ?위|처음).*") ? 1 : t.matches("(두 ?번째|둘째).*") ? 2 : t.matches("(세 ?번째|셋째).*") ? 3 : t.matches("(네 ?번째|넷째).*") ? 4 : t.matches("(마지막|맨 ?아래).*") ? r.goods.size() : 0;
+        if (k >= 1 && k <= r.goods.size()) return k - 1;
+        if (hit >= 0) return hit;
+        boolean ok = CoachPc.yes(t) || t.matches("(그럼 |그래 |응 |네 )?(그걸로|그거로|그거|이걸로|이거로|선결제(로|라도|도)?|결제(는|할게|할께|하는 ?걸로)).{0,24}");
+        return ok ? r.goods.size() == 1 ? 0 : -2 : hit == -2 ? -2 : -1;
+    }
+
     static String askBranch(Req r, String app) {
         List<Branch> l = r.asked;
         String brand = brand(r), w = when(r);
@@ -1378,6 +1429,7 @@ final class CoachBook {
     static final String PAY_END = "💳 결제(예약금) 화면이에요", NO_END = "취소했어요 — 누르지 않았어요.";
     static final String FORM_END = "❓ 신청서: "; // 1.35 신청서까지 왔는데 찰스님이 정하거나 적을 것이 있음
     static final String BLIND_END = "❓ 안 읽힘: "; // 1.37 창은 떠 있는데 글이 하나도 안 읽힘 (눌러 주셨는지 알 수 없다)
+    static final String GOODS_END = "❓ 예약 상품: "; // 1.47 예약 상품이 여럿 → 어느 것으로 할지 여쭙는다
     static final String CHOOSE_END = "❓ 고르는 중: "; // 1.32 예약 창은 열렸는데 다 고르지 못함 (다른 가게로 넘어가지 않는다)
 
     /**

@@ -62,8 +62,39 @@ final class CoachLog {
         if (c == null) return;
         load(c);
         lines.addLast(CoachPolicy.logLine(System.currentTimeMillis(), tag, msg));
+        fold(lines);
         while (lines.size() > MAX_LINES) lines.removeFirst();
         save(c);
+    }
+
+    private static final java.util.regex.Pattern AGAIN = java.util.regex.Pattern.compile(" ⟲ 같은 기록 (\\d+)번 더 \\(~\\d\\d:\\d\\d:\\d\\d\\)$");
+
+    /** 시각·걸린 시간·칸 수만 다른 줄은 같은 줄로 본다. */
+    private static String same(String s) {
+        String x = AGAIN.matcher(s).replaceAll("");
+        return (x.length() > 9 ? x.substring(9) : x).replaceAll("\\d+\\.\\d초", "0초").replaceAll("(칸|보임|글|누를 곳|단추|자식) \\d+", "$1 0");
+    }
+
+    /**
+     * 1.47 같은 줄 묶음(1~4줄)이 세 번 이어지면 하나로 접는다 (찰스님 기록 00:12:27~59: 되풀이한 줄 백여 개가 앞의 명령·버전을 밀어냈다).
+     * 처음 두 번은 그대로 남고, 그 뒤는 마지막 줄에 '⟲ 같은 기록 n번 더'로 센다.
+     */
+    static void fold(ArrayDeque<String> q) {
+        List<String> l = new ArrayList<>();
+        java.util.Iterator<String> it = q.descendingIterator();
+        while (it.hasNext() && l.size() < 12) l.add(it.next()); // 맨 뒤부터
+        for (int p = 1; p <= 4 && l.size() >= p * 3; p++) {
+            boolean ok = true;
+            for (int i = 0; i < p && ok; i++) ok = !l.get(i).contains("━━━━") && same(l.get(i)).equals(same(l.get(i + p))) && same(l.get(i)).equals(same(l.get(i + p * 2)));
+            if (!ok) continue;
+            String at = l.get(0).substring(0, 8);
+            for (int i = 0; i < p; i++) q.removeLast();
+            String last = q.removeLast();
+            java.util.regex.Matcher m = AGAIN.matcher(last);
+            int n = m.find() ? Integer.parseInt(m.group(1)) : 0;
+            q.addLast(AGAIN.matcher(last).replaceAll("") + " ⟲ 같은 기록 " + (n + 1) + "번 더 (~" + at + ")");
+            return;
+        }
     }
 
     /** 새로 시킨 일의 시작 줄. */
