@@ -83,6 +83,7 @@ final class CoachStep {
         int waits, typed, enters, opens, sheets, downs; // 1.30 검색·결과 목록
         int stale, reopens, nones, requeries, boots; // 1.31 옛 검색어가 남은 화면 · 결과 없음
         boolean entered; // 검색 칸에 글을 넣었는지
+        int peeks; // 1.43 인원이 맞게 골라졌는지 그림으로 본 횟수
         int opening, presses, back; // 1.32 예약 단추를 누른 뒤 창이 뜨는 중 · 예약 단추를 누른 횟수 · 인원 줄을 왼쪽으로 되돌린 횟수
         boolean sheet; // 1.32 고르는 창을 봤는지 (닫혔으면 다시 연다)
         int after, grey, settle, coming, finds, notice, day; // 1.32 시간을 고른 뒤 다음 창 기다리기 · 시간 단추가 꺼져 있는 동안 · 창이 덜 뜬 동안 · 가게 화면이 뜨는 동안 · 마지막 단추 찾아 내리기 · 시간 대신 뜬 안내 글 · 날짜를 다시 고른 횟수
@@ -1489,6 +1490,7 @@ final class CoachStep {
                     boolean back = line && want2 < first;
                     return swipe(c, ts, ts.get(back ? 0 : ts.size() - 1), back, Math.max(1, ts.size() - 3), why);
                 }
+                if (line && want2 > end && cut(c, ts)) return null; // 1.43 줄이 끝까지 안 넘어간 것뿐이다 → '자리가 없어요'라고 하지 않는다
                 return new Move(END, ts.get(0), CoachBook.clock(r.time) + " 자리가 화면에 없음" + left(m, r.time));
             }
         }
@@ -2008,6 +2010,24 @@ final class CoachStep {
 
     private static final Pattern NO_TIME = Pattern.compile("예약 ?가능한 ?기간이 ?아니|예약.{0,8}전화로|전화로 ?(만 ?)?(확인|문의|예약)해|(가능한|예약 ?가능) ?(시간|자리|좌석)(이|가)? ?없|예약(이|은|을)? ?(모두 ?)?(마감되|마감됐|불가능|불가합|받지 ?않)|만석(입니다|이에요)|(이 ?날|선택한 ?날|해당 ?(날짜|일)).{0,8}휴무|빈자리 ?알림 ?(신청|받기)");
 
+    /**
+     * 1.43 (영상·기록 2026-12-23 21:09: 6시를 보려고 시간 줄을 미는데 '뒤로 가기'가 되어 예약 창이 닫힘) 화면 끝에서 시작한 옆 밀기는 안드로이드의 뒤로 가기다
+     * → 옆으로 밀 때는 늘 양 끝에서 edge 만큼 안쪽에서 시작한다. 돌려주는 값: {어디서, 어디로}.
+     */
+    static int[] inner(int from, int to, int W, int edge) {
+        int e = Math.min(edge, W / 4), a = Math.max(e, Math.min(W - e, from)), d = to - from;
+        return new int[]{a, Math.max(e / 2, Math.min(W - e / 2, a + d))};
+    }
+
+    /** 1.43 줄의 마지막 칸이 화면(창) 끝에 잘려 있음 = 옆으로 더 있다. */
+    private static boolean cut(List<Cell> c, List<Integer> row) {
+        Cell z = c.get(row.get(row.size() - 1));
+        int w = 0, r = 0;
+        for (Cell x : c) r = Math.max(r, x.r);
+        for (int i : row) w = Math.max(w, c.get(i).w());
+        return z.r >= r - 3 || z.w() < w * 0.8;
+    }
+
     /** 그 줄에 보이는 칸들 안에서만 need 칸쯤 민다. back = 앞쪽(오른쪽으로 밀기). */
     private static Move swipe(List<Cell> c, List<Integer> row, int cell, boolean back, int need, String why) {
         int l = Integer.MAX_VALUE, r = 0, n = 0, y = c.get(cell).cy();
@@ -2161,11 +2181,17 @@ final class CoachStep {
             m.reserve = true;
             boolean shut = m.sheet && m.presses < 4; // 1.32 고르는 창이 닫혀 가게 화면으로 돌아옴 → 다시 연다
             if (!m.shop || !m.first("예약" + key) && !shut) return null;
-            if (shut) m.people = m.date = m.time = false;
+            if (shut) {
+                m.people = m.date = m.time = false;
+                m.seen = "";
+                m.tried.removeIf(x -> x.startsWith("인원줄") || x.startsWith("시간")); // 1.43 새로 연 창에서는 줄을 다시 넘겨 볼 수 있다
+            }
             m.sheet = false;
             m.swipes = m.back = 0;
             m.presses++;
-            return new Move(PRESS, best, "'" + c.get(best).s() + "'" + (shut ? " (창이 닫혀 다시 엶)" : ""));
+            Move v = new Move(PRESS, best, "'" + c.get(best).s() + "'" + (shut ? " (창이 닫혀 다시 엶)" : ""));
+            v.held = shut && "catch".equals(r.kind) && c.get(best).s().replace(" ", "").matches("예약(하기)?") && !lastPage(c) && times(c, new ArrayList<>()).isEmpty(); // 1.43 아까 그 단추로 날짜 고르는 창을 또 여는 것뿐이다 (기록 21:09:45: 닫히는 중인 창의 글을 보고 확인 카드를 띄움)
+            return v;
         }
         if (!m.shop || r.now.isEmpty()) return null;
         boolean any = false;

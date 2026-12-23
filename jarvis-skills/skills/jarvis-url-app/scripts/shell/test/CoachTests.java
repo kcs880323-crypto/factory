@@ -121,6 +121,66 @@ public class CoachTests {
         }
     }
 
+    /** 고르는 창 (폭 1080): 인원 줄과 시간 줄. times = 보이는 시간들, 마지막 칸은 화면 끝에 잘려 있다. */
+    private static java.util.List<CoachStep.Cell> pick143(boolean cut, String... times) {
+        java.util.List<String> o = new java.util.ArrayList<>();
+        o.add("오늘@400,300,470,350*");
+        o.add("2026년 12월@500,300,700,350*");
+        month(o, 400, 2, 31, 9, true, 23);
+        for (int k = 0; k < 6; k++) o.add((k + 2) + "명@" + (45 + k * 123) + ",1220," + (155 + k * 123) + ",1330*");
+        for (int k = 0; k < times.length; k++) {
+            int l = 45 + k * 200;
+            o.add(times[k] + "@" + l + ",1390," + (k == times.length - 1 && cut ? 1080 : l + 183) + ",1470*");
+        }
+        o.add("닫기@45,1520,1035,1625*");
+        return cs(o);
+    }
+
+    private static void v143() {
+        System.out.println("1.43 옆으로 밀기와 뒤로 가기 (찰스님 영상 21:09), 여는 앱, 제안 간격");
+        int[] a = CoachStep.inner(1070, 270, 1080, 168), b = CoachStep.inner(5, 400, 1080, 168), c = CoachStep.inner(700, 400, 1080, 168), d = CoachStep.inner(300, 20, 320, 168);
+        check("오른쪽 끝에 걸친 칸에서 밀기 시작하지 않음", a[0] == 912 && a[1] == 112, a[0] + ">" + a[1]);
+        check("왼쪽 끝에서도", b[0] == 168 && b[1] == 563, b[0] + ">" + b[1]);
+        check("가운데서 미는 것은 그대로", c[0] == 700 && c[1] == 400, c[0] + ">" + c[1]);
+        check("좁은 창에서도 안쪽에서", d[0] == 240 && d[1] >= 0 && d[1] < d[0], d[0] + ">" + d[1]);
+        CoachBook.Req r = req("백마김씨네", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.shop = r.mem.reserve = r.mem.sheet = r.mem.people = r.mem.date = true;
+        String[] noon = {"오전 11:30", "오후 12:00", "오후 12:30", "오후 1:00", "오후 1:30", "오후 2:00"};
+        String got = "";
+        for (int i = 0; i < 6; i++) {
+            String x = mv(r, pick143(true, noon));
+            got += x + " ";
+            if (x.startsWith("end") || x.equals("모름")) break;
+        }
+        check("시간 줄이 안 넘어갔을 뿐이면 '자리가 없음'이라고 하지 않음", got.contains("swipe:") && !got.contains("자리가 화면에 없음") && got.trim().endsWith("모름"), got);
+        r = req("백마김씨네", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.shop = r.mem.reserve = r.mem.sheet = r.mem.people = r.mem.date = true;
+        mv(r, pick143(true, noon));
+        got = mv(r, pick143(false, "오후 1:30", "오후 2:00", "오후 5:30", "오후 6:30", "오후 7:00"));
+        check("넘겨서 앞뒤 시간을 다 봤는데 없을 때만 없다고 함", got.contains("오후 6시 자리가 화면에 없음"), got);
+        int w = 300;
+        int[] px = new int[w * 60];
+        java.util.Arrays.fill(px, 0xffffffff);
+        java.util.List<int[]> l = new java.util.ArrayList<>();
+        for (int k = 0; k < 4; k++) l.add(new int[]{10 + k * 70, 5, 60 + k * 70, 55});
+        check("골라진 칸이 없으면 모름", CoachBox.filled(px, w, 60, l) == -1, "");
+        for (int y = 5; y < 55; y++) for (int x = 150; x < 200; x++) if (Math.hypot(x - 175, y - 30) < 25) px[y * w + x] = 0xffff3d00;
+        check("주황색으로 칠해진 셋째 칸", CoachBox.filled(px, w, 60, l) == 2, CoachBox.filled(px, w, 60, l));
+        for (int y = 5; y < 55; y++) for (int x = 10; x < 60; x++) px[y * w + x] = 0xffff3d00;
+        check("둘이 칠해져 있으면 모름", CoachBox.filled(px, w, 60, l) == -1, "");
+        check("'도곡본점' → 도곡, '문정역점' → 문정, '본점'은 지역이 아님", CoachBook.stem("도곡본점").equals("도곡") && CoachBook.stem("문정역점").equals("문정") && !CoachBook.stem("본점").isEmpty(), CoachBook.stem("도곡본점") + "/" + CoachBook.stem("본점"));
+        r = req("백마김씨네 도곡본점", "2026-12-24", "18:00", 2);
+        check("캐치테이블 검색어", CoachBook.catchWords(r, r.place).get(0).equals("도곡 백마김씨네"), CoachBook.catchWords(r, r.place));
+        java.util.List<String[]> apps = new java.util.ArrayList<>();
+        for (String x : new String[]{"유튜브", "배달의민족", "메모", "삼성 노트"}) apps.add(new String[]{"pkg." + x, x});
+        String[] y = CoachMemo.into("유튜브 열어서 아이유 노래 찾아 줘", apps), n = CoachMemo.into("메모에 우유 사기 적어 줘", apps), e = CoachMemo.into("유튜브 열어 줘", apps);
+        check("앱 이름으로 시작하는 부탁은 그 앱부터 엶", y != null && y[0].equals("pkg.유튜브"), y == null ? "없음" : y[0]);
+        check("'메모에 …'·'유튜브 열어 줘'는 해당 없음", n == null && e == null, "");
+        check("화면 보기 간격: 앱이 바뀌면 3초, 같은 앱 12초, 헛수고가 이어지면 1분까지", CoachIdea.askGap(true, 0) == 3000 && CoachIdea.askGap(false, 0) == 12000 && CoachIdea.askGap(false, 9) == 60000 && CoachIdea.askGap(false, 3) == 24000, CoachIdea.askGap(false, 3));
+    }
+
     private static void v142box() {
         System.out.println("1.42 신청서의 빈 필수 칸 (찰스님 기록 20:32 — 베이비체어 '[필수]'를 건너뛰고 예약하기만 두 번)");
         int w = 600, h = 400;
@@ -971,10 +1031,10 @@ public class CoachTests {
         CoachIdea.said(m, "files:a", now);
         check("같은 것은 하루에 한 번, 같은 종류는 5분 뒤에", !CoachIdea.fresh(m, "files:a", now + H) && CoachIdea.fresh(m, "files:a", now + 25 * H) && !CoachIdea.may(m, "files", now + 60_000) && CoachIdea.may(m, "files", now + 6 * 60_000), "");
         CoachIdea.react(m, "files", CoachIdea.CLOSED, now);
-        check("닫으면 45분", !CoachIdea.may(m, "files", now + 40 * 60_000) && CoachIdea.may(m, "files", now + 46 * 60_000), "");
+        check("닫으면 12분 (1.43)", !CoachIdea.may(m, "files", now + 11 * 60_000) && CoachIdea.may(m, "files", now + 13 * 60_000), "");
         CoachIdea.react(m, "files", CoachIdea.CLOSED, now);
         CoachIdea.react(m, "files", CoachIdea.CLOSED, now);
-        check("거듭 닫으면 사흘까지", !CoachIdea.may(m, "files", now + 40 * H) && CoachIdea.may(m, "files", now + 73 * H), "");
+        check("거듭 닫으면 세 시간 (1.43 — 전에는 사흘)", !CoachIdea.may(m, "files", now + 3 * H) && CoachIdea.may(m, "files", now + 4 * H), "");
         CoachIdea.react(m, "files", CoachIdea.DONE, now);
         CoachIdea.react(m, "files", CoachIdea.DONE, now);
         check("누르시면 다시 자주", CoachIdea.may(m, "files", now + 6 * 60_000), "");
@@ -3844,6 +3904,7 @@ public class CoachTests {
         v140files();
         v141hand();
         v142box();
+        v143();
         v128();
         v129();
         v132();

@@ -80,16 +80,28 @@ final class CoachIdea {
         return o.toString();
     }
 
-    /** 이 종류를 다시 말해도 되는 때까지: 5분에서 시작해 닫거나 지나칠 때마다 세 배씩 (사흘까지). */
+    /** 이 종류를 다시 말해도 되는 때까지: 3분에서 시작해 지나치면 두 배, 닫으면 네 배씩 (반나절까지). 1.43: 전에는 5분에서 세 배씩 사흘까지라, 몇 번 지나치기만 해도 며칠 조용했다. */
     static long waitMs(int points) {
-        long w = 5 * 60_000L;
-        for (int i = 0; i < points && w < 72 * 3600_000L; i++) w *= 3;
-        return Math.min(w, 72 * 3600_000L);
+        long w = 3 * 60_000L;
+        for (int i = 0; i < points && w < 12 * 3600_000L; i++) w *= 2;
+        return Math.min(w, 12 * 3600_000L);
+    }
+
+    /** 1.43 하루 지날 때마다 한 점씩 풀린다. */
+    private static int points(Stat s, long now) {
+        return now < s.at ? s.points : (int) Math.max(0, s.points - (now - s.at) / (24 * 3600_000L));
+    }
+
+    /** 1.43 PC 에 다시 묻기까지: 다른 앱으로 넘어갔으면 바로, 같은 앱이면 12초. 그 앱에서 할 말이 없던 것이 이어지면 조금씩 뜸하게 (1분까지). */
+    static long askGap(boolean otherApp, int dry) {
+        long w = otherApp ? 3000 : 12_000;
+        for (int i = 2; i < dry && w < 60_000; i++) w *= 2;
+        return Math.min(w, 60_000);
     }
 
     static boolean may(Map<String, Stat> m, String kind, long now) {
         Stat s = m.get(kind);
-        return s == null || now - s.at >= waitMs(s.points) || now < s.at;
+        return s == null || now - s.at >= waitMs(points(s, now)) || now < s.at;
     }
 
     /** 같은 내용은 하루에 한 번. */
@@ -101,6 +113,7 @@ final class CoachIdea {
     static void react(Map<String, Stat> m, String kind, int how, long now) {
         Stat s = m.get(kind);
         if (s == null) m.put(kind, s = new Stat());
+        s.points = points(s, now);
         if (how == SHOWN) {
             s.shown++;
             s.at = now;

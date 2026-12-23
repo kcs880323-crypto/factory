@@ -187,7 +187,7 @@ public class CoachSettingsActivity extends Activity {
         panel.addView(sw);
 
         CheckBox auto = new CheckBox(this);
-        auto.setText("자동으로 봐 주기 — 지금 화면에 있는 것으로 바로 해 드릴 일이 있을 때만 말해요. ✕ 로 닫으신 제안은 점점 뜸해져요 (끄면 얼굴의 ✨ 지금 봐줘 때만)");
+        auto.setText("자동으로 봐 주기 — 이럴 때만 먼저 말해요: 지울 만한 파일·캡처가 쌓였을 때, 전에 예약한 가게, 늘 하시던 일, PC 자비스가 화면에 있는 내용을 콕 짚어 말할 때. 누구나 아는 말은 안 해요. 지나치거나 ✕ 로 닫으시면 뜸해지고, 하루 지나면 풀려요 (끄면 얼굴의 ✨ 지금 봐줘 때만)");
         auto.setTextSize(13.5f);
         auto.setTextColor(INK);
         auto.setChecked(CoachService.auto(this));

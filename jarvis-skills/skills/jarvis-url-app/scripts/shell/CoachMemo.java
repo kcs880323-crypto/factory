@@ -671,6 +671,31 @@ final class CoachMemo {
         return null;
     }
 
+    /** 1.43 '배민에서 치킨집 보여 줘'처럼 앱 이름으로 시작해 그 앱에서 할 일을 말했으면 그 앱 {패키지, 이름}. 어느 앱인지 하나로 정해지지 않으면 null. */
+    static String[] into(String text, List<String[]> apps) {
+        if (text == null || text.length() > 200 || apps == null) return null;
+        String t = text.toLowerCase().replaceAll("\\s+", " ").trim().replaceAll("^(자비스|코치)(야)?[, ]+", "");
+        List<String[]> names = new ArrayList<>();
+        for (String[] a : apps) names.add(new String[]{a[1], a[0]});
+        for (String[] k : CALLED) for (String[] a : apps) if (a[0].equals(k[1])) names.add(k);
+        String pkg = "";
+        int most = 0;
+        boolean two = false;
+        for (String[] k : names) {
+            String n = k[0].toLowerCase().replaceAll("\\s+", "");
+            if (n.length() < 2 || n.length() < most) continue;
+            StringBuilder b = new StringBuilder("^");
+            for (char x : n.toCharArray()) b.append(Pattern.quote(String.valueOf(x))).append(" ?");
+            if (!Pattern.compile(b + "(앱|어플)?(에서|을|를|에)? ?((열|켜|들어가|실행해|가)(어|고|서|어서)? ?)?(?<=에서|열어서|열고|켜서|켜고|들어가서|실행해서) .+$").matcher(t).matches()) continue;
+            two = n.length() == most && two || n.length() == most && !k[1].equals(pkg);
+            most = n.length();
+            pkg = k[1];
+        }
+        if (pkg.isEmpty() || two) return null;
+        for (String[] a : apps) if (a[0].equals(pkg)) return a;
+        return null;
+    }
+
     // ---------- ④ 처음 시키는 일도 바로: '유튜브에서 뉴스 틀어 줘'는 그 앱이 여는 검색 주소로 (화면을 보며 한 걸음씩 묻지 않는다) ----------
 
     static final class Go {

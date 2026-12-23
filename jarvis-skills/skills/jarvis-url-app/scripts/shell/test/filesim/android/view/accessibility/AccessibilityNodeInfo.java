@@ -1,7 +1,7 @@
 package android.view.accessibility;
 import android.graphics.Rect; import java.util.*;
 public class AccessibilityNodeInfo {
-public static final class AccessibilityAction { final int id; AccessibilityAction(int i){id=i;} public static final AccessibilityAction ACTION_SCROLL_FORWARD=new AccessibilityAction(4096), ACTION_SCROLL_BACKWARD=new AccessibilityAction(8192), ACTION_IME_ENTER=new AccessibilityAction(16908372); public int getId(){return id;} }
+public static final class AccessibilityAction { final int id; AccessibilityAction(int i){id=i;} public static final AccessibilityAction ACTION_SCROLL_FORWARD=new AccessibilityAction(4096), ACTION_SCROLL_BACKWARD=new AccessibilityAction(8192), ACTION_IME_ENTER=new AccessibilityAction(16908372), ACTION_SHOW_ON_SCREEN=new AccessibilityAction(16908342); public int getId(){return id;} }
 public String text, desc, id, cls="android.widget.TextView", tag=""; public boolean click, lng, checkable, checked, scroll; public Rect b=new Rect(); public AccessibilityNodeInfo up; public final List<AccessibilityNodeInfo> kids=new ArrayList<>(); public final List<AccessibilityAction> acts=new ArrayList<>(); public java.util.function.IntPredicate on;
 public AccessibilityNodeInfo add(AccessibilityNodeInfo k){k.up=this;kids.add(k);return k;}
 public CharSequence getText(){return text;} public CharSequence getContentDescription(){return desc;} public String hint; public CharSequence getHintText(){return hint;} public boolean isShowingHintText(){return hint!=null&&(text==null||text.isEmpty()||text.equals(hint));} public String getViewIdResourceName(){return id;} public String pkg="com.sec.android.app.myfiles"; public CharSequence getPackageName(){return pkg;} public CharSequence getClassName(){return cls;}

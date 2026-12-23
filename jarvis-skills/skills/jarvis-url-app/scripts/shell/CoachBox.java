@@ -45,6 +45,24 @@ final class CoachBox {
         return Math.abs(lum(p) - lum(bg)) >= 110 || Math.abs(hue(p) - hue(bg)) >= 80;
     }
 
+    /** 1.43 나란한 칸들 가운데 혼자 진한 빛깔로 칠해진 칸의 차례 (골라진 것). 없거나 둘 이상이면 -1. boxes = 그림 속 {왼쪽, 위, 오른쪽, 아래}. */
+    static int filled(int[] px, int w, int h, List<int[]> boxes) {
+        int got = -1;
+        for (int i = 0; i < boxes.size(); i++) {
+            int[] b = boxes.get(i);
+            int n = 0, on = 0;
+            for (int y = b[1] + (b[3] - b[1]) / 8; y < b[3] - (b[3] - b[1]) / 8; y++) for (int x = b[0] + (b[2] - b[0]) / 5; x < b[2] - (b[2] - b[0]) / 5; x++) {
+                if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                n++;
+                if (hue(px[y * w + x]) >= 110) on++;
+            }
+            if (n < 9 || on < n * 0.55) continue;
+            if (got >= 0) return -1;
+            got = i;
+        }
+        return got;
+    }
+
     /** 가장 넓은 바탕색부터 (넓이가 8% 넘는 것만, 셋까지). */
     static int[] grounds(int[] px) {
         java.util.HashMap<Integer, int[]> n = new java.util.HashMap<>();

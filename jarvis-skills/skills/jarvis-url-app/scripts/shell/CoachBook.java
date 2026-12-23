@@ -709,7 +709,7 @@ final class CoachBook {
     }
 
     static String stem(String w) {
-        String s = w.replaceAll("(직영점|지점|점)$", "");
+        String s = w.replaceAll("(?<=[가-힣]{2})본점$", "").replaceAll("(직영점|지점|점)$", ""); // 1.43 '도곡본점' → 도곡 (기록 21:08:50: '도곡본 백마김씨네'로 검색함)
         return s.length() >= 3 ? s.replaceAll("(역|동|구|읍|면|시|군)$", "") : s;
     }
 

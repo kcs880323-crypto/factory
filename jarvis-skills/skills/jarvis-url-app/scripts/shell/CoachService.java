@@ -75,13 +75,13 @@ public class CoachService extends AccessibilityService {
     static final int TEACH_EVENTS = EVENTS | AccessibilityEvent.TYPE_VIEW_CLICKED | AccessibilityEvent.TYPE_VIEW_LONG_CLICKED;
     static final int TEACH_CLICKS = AccessibilityEvent.TYPE_VIEW_CLICKED | AccessibilityEvent.TYPE_VIEW_LONG_CLICKED;
     static final long TEACH_MAX_MS = 5 * 60_000L, STUCK_FRESH_MS = 3 * 60_000L, RESULT_HOLD_MS = 60_000L;
-    static final long SETTLE_MS = 1500, SETTLE_MAX_MS = 5000, AUTO_GAP_MS = 12_000, TIP_SHOW_MS = 15_000;
+    static final long EARLY_MS = 500, EARLY_MAX_MS = 1500, SETTLE_MS = 900, SETTLE_MAX_MS = 3000, TIP_SHOW_MS = 15_000;
     static final long SNOOZE_MS = 30 * 60_000L, AUTH_BACKOFF_MS = 10 * 60_000L, CONFIRM_WAIT_S = 90;
 
     static volatile CoachService instance;
 
     final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final ExecutorService net = Executors.newCachedThreadPool(); // 1.43 전에는 한 줄이라, ✨ 를 눌러도 하던 자동 보기가 끝날 때까지(길게는 25초) 기다렸다
     private HandlerThread planThread;
     private Handler plan;
 
@@ -806,6 +806,9 @@ public class CoachService extends AccessibilityService {
         main.removeCallbacks(settle);
         long at = Math.min(SETTLE_MS, Math.max(0, pendingSince + SETTLE_MAX_MS - now));
         main.postDelayed(settle, at);
+        if (earlySince == 0) earlySince = now; // 1.43 폰이 스스로 짚는 일은 더 빨리
+        main.removeCallbacks(early);
+        main.postDelayed(early, Math.min(EARLY_MS, Math.max(0, earlySince + EARLY_MAX_MS - now)));
     }
 
     private boolean isIme(String pkg) {
@@ -833,22 +836,41 @@ public class CoachService extends AccessibilityService {
         else setRing("watch");
     }
 
+    private long earlySince;
+
+    /** 지금은 스스로 말을 꺼내지 않을 때인지. */
+    private boolean hush() {
+        if (!on(this) || planRunning || confirmQ != null || teaching) return true;
+        if (pcCard != null || pcVisible()) return true; // 1.25 PC 자비스의 물음·확인 카드를 자동 팁이 덮지 않게
+        if (System.currentTimeMillis() - taskEndAt < RESULT_HOLD_MS) return true; // 1.15 시킨 일의 결과를 자동 팁이 덮지 않게
+        if (snoozed() || !auto(this)) return true;
+        return balloon != null && balloon.getParent() != null && (!tipUp || ideaUp != null); // 1.35 읽고 계신 결과·물음을(1.43 폰이 짚은 제안도) 팁이 덮지 않게
+    }
+
+    /** 1.43 폰이 바로 짚을 일은 화면이 0.5초 멈추면 (PC 에 묻지 않으니 기다릴 까닭이 없다). */
+    private final Runnable early = new Runnable() {
+        @Override
+        public void run() {
+            earlySince = 0;
+            if (!hush()) idea(currentPkg());
+        }
+    };
+
+    private final Map<String, Integer> dry = new HashMap<>(); // 1.43 그 앱에서 PC 가 할 말이 없던 것이 이어진 횟수
+
     private final Runnable settle = new Runnable() {
         @Override
         public void run() {
             pendingSince = 0;
-            if (!on(CoachService.this) || planRunning || analyzing || confirmQ != null || teaching) return;
-            if (pcCard != null || pcVisible()) return; // 1.25 PC 자비스의 물음·확인 카드를 자동 팁이 덮지 않게
-            if (System.currentTimeMillis() - taskEndAt < RESULT_HOLD_MS) return; // 1.15 시킨 일의 결과를 자동 팁이 덮지 않게
-            if (snoozed() || !auto(CoachService.this)) return;
-            if (balloon != null && balloon.getParent() != null && !tipUp) return; // 1.35 읽고 계신 결과·물음을 팁이 덮지 않게
+            if (analyzing || hush()) return;
             String pkg = currentPkg();
             if (idea(pkg)) return; // 1.35 폰이 바로 짚어 줄 것이 있으면 PC 에 묻지 않는다
             if (pkg.isEmpty() || pkg.equals(homePkg()) || !CoachIdea.may(ideaStats(), "tip:" + pkg, System.currentTimeMillis())) return; // 홈 화면 · 팁을 늘 닫으신 앱
             if (authFailAt > 0 && System.currentTimeMillis() - authFailAt < AUTH_BACKOFF_MS) return;
-            long gap = System.currentTimeMillis() - lastAnalyzeAt;
-            if (gap < AUTO_GAP_MS) {
-                main.postDelayed(this, AUTO_GAP_MS - gap);
+            long gap = System.currentTimeMillis() - lastAnalyzeAt, need = CoachIdea.askGap(!pkg.equals(analyzePkg), dry.containsKey(pkg) ? dry.get(pkg) : 0);
+            if (gap < need) {
+                main.removeCallbacks(this);
+                main.postDelayed(this, need - gap);
                 return;
             }
             Screen s = capture(null, false);
@@ -1158,6 +1180,27 @@ public class CoachService extends AccessibilityService {
         return z;
     }
 
+    /** 1.43 인원 줄에서 색칠된 칸이 몇 명인지 (폰 안에서만 보고 버린다). 모르면 0. */
+    private int eyePeople() {
+        List<CoachStep.Cell> c = cells(appRoot(), new ArrayList<>());
+        List<Integer> pc = CoachStep.peopleChips(c);
+        if (pc.size() < 2) return 0;
+        Rect a = new Rect(Integer.MAX_VALUE, Integer.MAX_VALUE, 0, 0);
+        for (int i : pc) a.set(Math.min(a.left, c.get(i).l), Math.min(a.top, c.get(i).t), Math.max(a.right, c.get(i).r), Math.max(a.bottom, c.get(i).b));
+        if (a.height() > dp(120)) return 0;
+        CoachEye.Pic p = eyePart(new Rect(a));
+        if (p == null) return 0;
+        List<int[]> l = new ArrayList<>();
+        for (int i : pc) {
+            CoachStep.Cell x = c.get(i);
+            l.add(new int[]{(int) ((x.l - p.pl) * p.k), (int) ((x.t - p.pt) * p.k), (int) ((x.r - p.pl) * p.k), (int) ((x.b - p.pt) * p.k)});
+        }
+        int at = CoachBox.filled(p.px, p.pw, p.ph, l);
+        p.px = null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d{1,2}").matcher(at < 0 ? "" : c.get(pc.get(at)).s());
+        return m.find() ? Integer.parseInt(m.group()) : 0;
+    }
+
     private static void onScreen(CoachBox.Seen z, CoachEye.Pic p) {
         z.l = p.pl + (int) Math.round(z.l / p.k);
         z.t = p.pt + (int) Math.round(z.t / p.k);
@@ -1348,14 +1391,82 @@ public class CoachService extends AccessibilityService {
         } catch (Exception ignored) {
             // 넣을 수 없는 값 없음
         }
-        final String eyeNo = manual ? eyeNo(s) : "자동 보기"; // 1.38 자동으로 볼 때는 찍지 않는다 — 누르셨을 때만
-        net.execute(() -> {
-            if (eyeNo.isEmpty() && CoachPolicy.messenger(s.pkg, s.label)) log("사진", "안 찍음 — 대화 화면은 글로만 봄");
-            else if (eyeNo.isEmpty()) putEye(body, shot(s.pkg), "지금 봐줘");
-            else if (manual) log("사진", "안 찍음 — " + eyeNo);
-            CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, eyeNo.isEmpty() ? 35_000 : 25_000);
-            main.post(() -> onAnalyzed(res, manual));
+        final long t0 = System.currentTimeMillis();
+        if (!manual) {
+            final int no = lookNo;
+            net.execute(() -> {
+                CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, 25_000);
+                main.post(() -> {
+                    if (no != lookNo) return; // 1.43 그 사이 ✨ 를 누르심 → 그 답이 먼저
+                    lookMs = System.currentTimeMillis() - t0;
+                    onAnalyzed(res, false);
+                });
+            });
+            return;
+        }
+        final String eyeNo = eyeNo(s); // 1.38 사진은 누르셨을 때만
+        final boolean pic = eyeNo.isEmpty() && !CoachPolicy.messenger(s.pkg, s.label), words = !pic || !few(s);
+        if (!pic) log("사진", "안 찍음 — " + (eyeNo.isEmpty() ? "대화 화면은 글로만 봄" : eyeNo));
+        final int no = ++lookNo;
+        lookLeft = (pic ? 1 : 0) + (words ? 1 : 0);
+        lookTip = null;
+        lookRes = null;
+        JSONObject b2 = body;
+        if (pic && words) try {
+            b2 = new JSONObject(body.toString());
+        } catch (Exception ignored) {
+            // 방금 만든 글이라 늘 읽힌다
+        }
+        final JSONObject seen = b2;
+        if (words) net.execute(() -> { // 1.43 글만 보고 하는 답(2~4초)을 먼저 보여 드리고, 사진까지 본 답(6초쯤)은 덧붙인다
+            CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, 25_000);
+            main.post(() -> onLook(res, no, false, System.currentTimeMillis() - t0));
         });
+        if (pic) net.execute(() -> {
+            CoachEye.Pic p = shot(s.pkg);
+            if (!p.ok() && words) { // 못 찍었으면 같은 글을 두 번 묻지 않는다
+                log("사진", p.why + " → 글자만 봄");
+                main.post(() -> onLook(null, no, true, 0));
+                return;
+            }
+            putEye(seen, p, "지금 봐줘");
+            CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", seen, 35_000);
+            main.post(() -> onLook(res, no, true, System.currentTimeMillis() - t0));
+        });
+    }
+
+    // 1.43 ✨ 지금 봐줘 한 번: 번호 · 아직 안 온 답 · 먼저 보여 드린 PC 답 · 보여 줄 것이 없던 답 · 걸린 시간
+    private int lookNo, lookLeft;
+    private CoachPolicy.Tip lookTip;
+    private CoachApi.Res lookRes;
+    private long lookMs;
+
+    /** ✨ 지금 봐줘의 답 하나 (글만 본 것 · 사진까지 본 것). 쓸 만한 답이 먼저 오면 바로 보여 드리고, 나중 답은 새로운 말일 때만 덧붙인다. */
+    private void onLook(CoachApi.Res res, int no, boolean pic, long ms) {
+        if (no != lookNo || face == null) return; // 그 사이 다시 누르심
+        lookLeft--;
+        CoachPolicy.Tip t = res == null || !res.ok() ? new CoachPolicy.Tip() : CoachPolicy.tip(res.body);
+        boolean tip = "tip".equals(t.state);
+        String dull = tip ? CoachIdea.dull(t, analyzeTexts, new ArrayList<>()) : "";
+        if (res != null) log("PC", "지금 봐줘 " + ms / 100 / 10.0 + "초·" + (pic ? "사진" : "글") + ": " + (!res.ok() ? res.code + " " + res.why : !tip ? "할 말 없음" : dull.isEmpty() ? "됨" : "넘김 — " + dull));
+        if (lookTip != null) { // 앞의 답을 읽고 계신 중
+            if (!tip || !dull.isEmpty() || CoachIdea.alike(lookTip.title + " " + lookTip.tip, t.title + " " + t.tip) >= 0.5) return;
+            if (balloon == null || balloon.getParent() == null || !tipUp || tipShown != lookTip && ideaUp == null) return;
+            bText.setText(bText.getText() + "\n\n📷 " + t.tip);
+            told(t);
+            return;
+        }
+        boolean good = tip && dull.isEmpty(), stop = res != null && (res.code == 401 || res.shut || "private".equals(t.state) || "disabled".equals(t.state));
+        if (!good && !stop) {
+            if (res != null && (lookRes == null || res.ok())) lookRes = res;
+            if (lookLeft > 0) return; // 남은 답을 기다린다
+            res = lookRes;
+        }
+        if (stop) lookNo++;
+        if (res == null) return;
+        if (good) lookTip = t;
+        onAnalyzed(res, true);
+        if (good && tipShown != null) lookTip = tipShown;
     }
 
     private void onAnalyzed(CoachApi.Res res, boolean manual) {
@@ -1386,12 +1497,15 @@ public class CoachService extends AccessibilityService {
         switch (t.state) {
             case "tip": {
                 String dull = CoachIdea.dull(t, analyzeTexts, manual ? new ArrayList<>() : toldTips);
-                if (!dull.isEmpty()) log("제안", "PC 팁 넘김 — " + dull);
+                if (!manual) {
+                    dry.put(analyzePkg, dull.isEmpty() ? 0 : (dry.containsKey(analyzePkg) ? dry.get(analyzePkg) : 0) + 1);
+                    log("제안", (dull.isEmpty() ? "PC 팁" : "PC 팁 넘김 — " + dull) + " (" + lookMs / 100 / 10.0 + "초)");
+                }
                 if (manual) {
                     onLooked(dull.isEmpty() ? t : null);
                     break;
                 }
-                if (!dull.isEmpty() || balloon != null && balloon.getParent() != null && !tipUp) { // 1.35 화면에 있는 것을 짚지 못한 말·전에 한 말은 하지 않는다
+                if (!dull.isEmpty() || balloon != null && balloon.getParent() != null && (!tipUp || ideaUp != null)) { // 1.35 화면에 있는 것을 짚지 못한 말·전에 한 말은 하지 않는다
                     refreshRing();
                     break;
                 }
@@ -1418,6 +1532,7 @@ public class CoachService extends AccessibilityService {
             default:
                 refreshRing();
                 if (manual) onLooked(null);
+                else if ("no_tip".equals(t.state)) dry.put(analyzePkg, (dry.containsKey(analyzePkg) ? dry.get(analyzePkg) : 0) + 1);
         }
     }
 
@@ -1668,6 +1783,15 @@ public class CoachService extends AccessibilityService {
         String kt = kf != null ? kf : CoachPolicy.kakaoText(rel == CoachTalk.RETRY ? said : text, al); // 1.12: 등록한 별명을 말하면 카톡을 직접 부른 것으로 ('와이프한테 곧 간다고 보내 줘')
         CoachPolicy.explicitKakao(cmd, kt);
         if (CoachPolicy.KIND_KAKAO.equals(cmd.kind)) CoachPolicy.applyAlias(cmd, al); // 1.8: '와이프' → 진짜 방 이름
+        String[] in = fromTip || rel != CoachTalk.NEW || fc != null || !cmd.kind.isEmpty() || !cmd.goal.isEmpty() && !cmd.initial.isEmpty() ? null : CoachMemo.into(said, apps());
+        if (in != null && !in[0].equals(currentPkg()) && (cmd.pkg.isEmpty() || cmd.pkg.equals(in[0])) && !CoachPolicy.messenger(in[0], in[1]) && !CoachPolicy.sensitive(in[0], in[1])) { // 1.43 말한 앱을 여는 것은 PC 에 묻지 않는다 (한 번 묻는 2~4초)
+            CoachPolicy.Action a = new CoachPolicy.Action();
+            a.type = "open_app";
+            a.pkg = in[0];
+            a.appName = in[1];
+            cmd.initial.add(0, a);
+            log("길", "말한 앱 '" + in[1] + "'부터 바로 엶");
+        }
         cmd.heard = kt;
         cmd.said = fromTip ? "" : said;
         cmd.askedBefore = !fromTip && System.currentTimeMillis() - taskEndAt < 180_000;
@@ -3684,6 +3808,25 @@ public class CoachService extends AccessibilityService {
         return sheetUp(k, -1);
     }
 
+    /** 1.43 옆으로 긴 줄을 손가락 없이 넘긴다 (줄을 감싼 칸의 '앞으로/뒤로 밀기', 없으면 끝에 걸친 칸을 화면 안으로). */
+    private boolean rowScroll(AccessibilityNodeInfo n, boolean back, int[] z) {
+        try {
+            AccessibilityNodeInfo p = n;
+            for (int i = 0; p != null && i < 7; i++, p = p.getParent()) {
+                Rect b = new Rect();
+                p.getBoundsInScreen(b);
+                if (b.height() > z[1] * 0.3) break; // 화면 전체를 미는 칸은 아니다
+                if (!p.isScrollable()) continue;
+                stillAt = 0;
+                if (p.performAction(back ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true;
+            }
+            stillAt = 0;
+            return n != null && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private boolean sheetUp(int k, int grip) {
         int[] z = screenSize();
         float[] from = {0.86f, 0.79f, 0.91f};
@@ -4396,11 +4539,20 @@ public class CoachService extends AccessibilityService {
                 res = landed(bookApp, r.query, 2500) ? null : "■ 멈췄어요.";
                 break;
             case CoachStep.SWIPE:
-                Path p = new Path();
-                p.moveTo(mv.from >= 0 ? mv.from : z[0] * 0.80f, x.cy()); // 1.32 그 줄 안에서 (넓은 화면의 예약 창은 가운데 절반만 쓴다)
-                p.lineTo(mv.to >= 0 ? mv.to : z[0] * 0.25f, x.cy());
-                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 400)).build(), mv.from >= 0 ? mv.from : z[0] * 0.80f, x.cy());
-                until(look, 60, 900);
+                int[] ft = CoachStep.inner(mv.from >= 0 ? mv.from : (int) (z[0] * 0.80f), mv.to >= 0 ? mv.to : (int) (z[0] * 0.25f), z[0], Math.max(dp(64), z[0] / 10)); // 1.32 그 줄 안에서 (넓은 화면의 예약 창은 가운데 절반만 쓴다) · 1.43 화면 끝에서 시작하지 않게
+                boolean moved = false;
+                if (!r.mem.tried.contains("손가락으로 안 넘어감")) {
+                    Path p = new Path();
+                    p.moveTo(ft[0], x.cy());
+                    p.lineTo(ft[1], x.cy());
+                    gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 400)).build(), ft[0], x.cy());
+                    moved = until(look, 60, 900);
+                    if (moved && !planStop) sleep(180); // 손을 뗀 뒤 조금 더 미끄러진다
+                    stillAt = 0;
+                }
+                if (!moved && !planStop && rowScroll(n, ft[1] > ft[0], z)) { // 1.43
+                    if (until(look, 60, 900) && r.mem.tried.add("손가락으로 안 넘어감")) log("동작", "손가락으로는 줄이 안 넘어감 → 접근성으로 넘김");
+                }
                 break;
             case CoachStep.PRESS: // 예약·다음 단추: 마지막 누르기면 click 이 확인 카드를 띄운다
                 if (r.mem.form || r.mem.sheet) { // 1.35 신청서(1.36 고르는 창)에서는 이어서 왔으므로 지금 화면으로
@@ -4431,6 +4583,15 @@ public class CoachService extends AccessibilityService {
                 res = bookTap(n, x.cx(), x.cy(), false, once, s, cmd);
                 tapMax = 0;
                 if (when) r.mem.choseAt = System.currentTimeMillis(); // 1.35 이 뒤에 새로 뜬 시간표만 믿는다
+                if (res == null && mv.why.startsWith("인원 ") && "catch".equals(r.kind) && r.mem.peeks < 3) { // 1.43 (영상 21:09:22: 2명을 눌렀는데 3명이 골라짐 — 줄이 미끄러지는 중이었음) 글로는 안 읽히므로 그림으로 본다
+                    r.mem.peeks++;
+                    int got = eyePeople();
+                    if (got > 0 && got != r.people) {
+                        log("동작", "👁 " + got + "명이 골라져 있음 → " + r.people + "명으로 다시");
+                        r.mem.people = false;
+                        r.mem.tried.removeIf(k -> k.startsWith("인원줄"));
+                    }
+                }
                 if (res != null && CoachPolicy.recover(res) != null) res = null;
         }
         if (planStop) return "■ 멈췄어요.";
@@ -6835,6 +6996,12 @@ public class CoachService extends AccessibilityService {
                 break;
             }
         }
+        for (int k = 1; k < as.size(); k++) if (!r.openPkg.isEmpty() && as.get(k)[0].equals(r.openPkg) && places.contains(r.openAt) && stillOpen(r.openPkg) > 0) { // 1.43 (기록 21:08:12 '이어서해' → 열어 둔 캐치테이블 창을 두고 네이버지도로 감)
+            as.add(0, as.remove(k));
+            r.wide = false;
+            log("길", "예약 창이 열려 있는 " + as.get(0)[1] + "부터");
+            break;
+        }
         StringBuilder tried = new StringBuilder();
         r.open = r.shut = "";
         long limit = System.currentTimeMillis() + 8 * 60_000L; // 폰을 너무 오래 붙잡지 않게
@@ -8178,6 +8345,7 @@ public class CoachService extends AccessibilityService {
     private CoachIdea.Idea ideaUp, lastIdea; // 지금 말풍선에 있는 제안 · 접힌 제안 (얼굴을 누르면 다시)
     private boolean tipUp;       // 말풍선에 있는 것이 제안·팁인지 (결과·물음이 아니라)
     private String tipKind = ""; // 그 종류 — 누르고 닫으신 것을 세려고
+    private String ideaPkg = "";
     private long ideaAt, balloonAt;
     private final List<String> toldTips = new ArrayList<>(); // 이미 한 말 (열 개, 폰이 켜져 있는 동안만)
     private List<String> analyzeTexts = new ArrayList<>();
@@ -8218,8 +8386,9 @@ public class CoachService extends AccessibilityService {
     /** 화면이 멈췄을 때: 폰이 바로 짚어 줄 것이 있으면 보여 주고 true (PC 에 묻지 않는다). */
     private boolean idea(String pkg) {
         long now = System.currentTimeMillis();
-        if (pkg.isEmpty() || now - ideaAt < 4000 || CoachPolicy.blockedForWatch(pkg, label(pkg)) || CoachPolicy.messenger(pkg, label(pkg))) return false;
+        if (pkg.isEmpty() || now - ideaAt < (pkg.equals(ideaPkg) ? 2500 : 0) || CoachPolicy.blockedForWatch(pkg, label(pkg)) || CoachPolicy.messenger(pkg, label(pkg))) return false;
         ideaAt = now;
+        ideaPkg = pkg;
         Map<String, CoachIdea.Stat> st = null;
         for (CoachIdea.Idea i : findIdeas(pkg)) {
             if (st == null) st = ideaStats();

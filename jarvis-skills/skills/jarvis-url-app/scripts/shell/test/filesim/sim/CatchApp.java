@@ -37,6 +37,34 @@ public class CatchApp implements Phone {
     // unsaid '[필수]'라는 글이 없는데도 꼭 체크해야 하는 칸
     public boolean behind, nobox, unsaid;
     public int skips;
+    // 1.43 (영상·기록 2026-12-23 21:09: 시간 줄을 화면 끝에서 밀어 '뒤로 가기'로 먹히고 예약 창이 닫힘) row 실제처럼 인원·시간 줄이 화면보다 길다 · frozen 손가락으로는 줄이 안 넘어감
+    public boolean row, frozen, slip; // slip 줄이 미끄러지는 중에 눌러 옆 사람 수가 골라짐 (영상 21:09:22)
+    int timeOff, peopleOff;
+    static final int EDGE = 110;
+
+    /** 화면 끝에서 시작한 옆 밀기 = 안드로이드의 뒤로 가기. */
+    void sideways(int x0, int y0, int x1) {
+        if (x0 < EDGE || x0 > W - EDGE) {
+            ev.add("⚠ 화면 끝에서 밀어 뒤로 가기가 됨 (" + x0 + ")");
+            if (page.equals("sheet")) go("shop", 200);
+            else if (page.equals("visit") || page.equals("form")) go("sheet", 200);
+            else if (page.equals("shop")) go("results", 200);
+            return;
+        }
+        if (!row || !page.equals("sheet") || frozen && y0 > 1140) return;
+        slide(y0, x0 - x1);
+    }
+
+    boolean slide(int y, int d) {
+        int was = timeOff + peopleOff * 10000;
+        if (y > 1140 && y < 1260) timeOff = Math.max(0, Math.min(ROW.split(",").length * 215 + 45 - W, timeOff + d));
+        else if (y > 940 && y < 1080) peopleOff = Math.max(0, Math.min(12 * 142 + 45 - W, peopleOff + d));
+        ev.add("줄 밀림 " + d);
+        event.run();
+        return was != timeOff + peopleOff * 10000;
+    }
+
+    static final String ROW = "오전 11:30,오후 12:00,오후 12:30,오후 1:00,오후 1:30,오후 2:00,오후 5:00,오후 5:30,오후 6:00,오후 6:30,오후 7:00,오후 7:30";
     boolean posterUp;
     static final int[] X = {1080, 330, 1180, 430};
 
@@ -54,6 +82,13 @@ public class CatchApp implements Phone {
             }
             g.setColor(new java.awt.Color(255, 130, 0));
             g.fillRect(X[0], X[1], X[2] - X[0], X[3] - X[1]);
+        } else if (page.equals("sheet") && row) { // 1.43 골라진 인원만 주황색으로 칠해진 동그라미
+            for (int k = 1; k <= 12; k++) {
+                int l = 45 + (k - 1) * 142 - peopleOff;
+                g.setColor(k == people ? new java.awt.Color(255, 61, 0) : new java.awt.Color(150, 153, 158));
+                if (k == people) g.fillOval(l, 960, 130, 100);
+                else g.drawOval(l, 960, 130, 100);
+            }
         } else if (page.equals("form")) { // 1.42 신청서의 네모 칸과 글 줄
             build();
             for (Map.Entry<int[], String> e : drawn.entrySet()) {
@@ -182,6 +217,10 @@ public class CatchApp implements Phone {
             }
             if (page.equals("form")) formAt = nextAt;
             if (page.equals("visit")) visitAt = nextAt;
+            if (page.equals("sheet")) {
+                timeOff = 0;
+                peopleOff = row ? 284 : 0; // 3명부터 보임 (기록 21:09:08)
+            }
             hole(page); // visit · sheet
             if (page.equals("saving")) {
                 mine.booked(day, picked, people);
@@ -551,10 +590,18 @@ public class CatchApp implements Phone {
             c.off = d.isBefore(LocalDate.now());
             c.click = !c.off;
         }
-        for (int k = 1; k <= 8; k++) {
+        AccessibilityNodeInfo line = back;
+        for (int k = 1; k <= (row ? 12 : 8); k++) {
             final int kk = k;
-            int l = 60 + (k - 1) * 145;
-            AccessibilityNodeInfo r = btn(back, null, null, l, 960, l + 130, 1060, () -> {
+            int l = row ? 45 + (k - 1) * 142 - peopleOff : 60 + (k - 1) * 145;
+            if (row && (l + 130 < 40 || l > W - 40)) continue;
+            AccessibilityNodeInfo r = btn(back, null, null, Math.max(0, l), 960, Math.min(W, l + 130), 1060, () -> {
+                if (slip) {
+                    slip = false;
+                    people = kk + 1;
+                    ev.add("미끄러져 인원 " + people + "명이 눌림");
+                    return;
+                }
                 if (people != kk) { // 이미 골라진 것을 또 누르면 아무 일도 없다 (영상)
                     timesAt = System.currentTimeMillis() + net / 2;
                     if (!race2 && !race3) stale = false;
@@ -571,7 +618,23 @@ public class CatchApp implements Phone {
         if (System.currentTimeMillis() >= timesAt) {
             int l = 60;
             if (day.equals(LocalDate.now())) back.add(n("당일 예약은 전화로 확인해주세요", null, 400, 1200, 860, 1250));
-            else for (String t : (full ? "오전 11:30,오후 12:00,오후 2:00,오후 2:30" : "오전 11:30,오후 12:00,오후 12:30,오후 1:00,오후 1:30,오후 2:00").split(",")) {
+            else if (row) {
+                line = n(null, null, 0, 1150, W, 1250);
+                line.scroll = true;
+                line.on = a -> (a == 4096 || a == 8192) && slide(1200, a == 4096 ? 900 : -900);
+                back.add(line);
+                int k = -1;
+                for (String t : ROW.split(",")) {
+                    if (full && t.equals("오후 6:00")) continue;
+                    int x = 45 + ++k * 215 - timeOff;
+                    if (x + 190 < 10 || x > W - 10) continue;
+                    btn(line, t, null, Math.max(0, x), 1160, Math.min(W, x + 190), 1240, () -> {
+                        picked = t;
+                        ev.add("시간 " + t);
+                        go(rel().matches("오늘|내일") ? "visit" : "formload", 300 + net);
+                    });
+                }
+            } else for (String t : (full ? "오전 11:30,오후 12:00,오후 2:00,오후 2:30" : "오전 11:30,오후 12:00,오후 12:30,오후 1:00,오후 1:30,오후 2:00").split(",")) {
                 btn(back, t, null, l, 1160, l + 180, 1240, () -> {
                     picked = t;
                     ev.add("시간 " + t);
@@ -795,6 +858,10 @@ public class CatchApp implements Phone {
 
     public synchronized void finger(float x0, float y0, float x1, float y1, long ms) {
         AccessibilityNodeInfo r = build();
+        if (Math.abs(y1 - y0) <= 20 && Math.abs(x1 - x0) > 20) {
+            sideways((int) x0, (int) y0, (int) x1);
+            return;
+        }
         if (Math.abs(y1 - y0) > 20 || Math.abs(x1 - x0) > 20) {
             int m = page.equals("form") ? max : page.equals("results") ? 2100 : page.equals("mine") ? mine.max : 0;
             boolean first = page.equals("results") && off == 0;
