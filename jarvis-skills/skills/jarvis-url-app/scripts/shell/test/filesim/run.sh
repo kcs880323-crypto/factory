@@ -4,6 +4,7 @@
 # 상황(붙여 쓸 수 있음): mid 길게 누른 메뉴가 0.75초 늦게 뜸(찰스님 폰, 1.32 기록) · every1/2/3/5 누를 때마다 메뉴 · nolate 메뉴 없음 · backends 메뉴를 닫으면 고른 것도 풀림
 #   menuonly 길게 누르면 메뉴만 · finger 손가락 길게도 됨 · full 'N개 선택됨' · nocount 개수 글 없음 · extra 허락 안 한 파일이 같이 골라짐(지우면 안 됨)
 #   kinds '중복된 apk파일 삭제'인데 PDF·동영상 복사본이 섞여 있음(1.33 기록 — 그대로 두어야 함)
+#   head 큰 제목 줄이 접히고 펴지는 폴더(1.40, 기록 17:18 — 1.39 는 여기서 파일을 건너뛰고 0개를 고른다) · upper 지울 것이 위쪽에 · frozen 위로는 안 넘어감 → 폴더를 다시 연다
 # 식당 예약: bash run.sh book <상황> "<시킬 말>" ["이어서 할 말"…]   예) bash run.sh book slow-mapo "내일 1시에 4명으로 문정역 송도갈비 예약" "문정역에 있어"
 #   상황(붙여 쓸 수 있음): plain · slow 가게가 4초 뒤 열림 · dead 눌러도 안 열림 · direct 이름으로 검색하면 바로 가게 · half 반쪽 창 · miss 첫 검색에 그 지점 없음 · none 아예 없음 · book 예약 단추 있음 · sep 이름·업종 따로 · mapo 캐치테이블 없음 · nav 네이버 앱도
 #   ct 를 붙이면 실제 신청서까지 흉내 낸 캐치테이블(예: "ct yes sure"): yes 카드 승인 · agree/sure/ask/pay 신청서 모양 · full 그 시간 자리 없음 · late/lag/dim/nolink/nochk/nostate · mute/race/race2/race3/shy/lostdtpk 1.36 영상의 확인 창 · '+'로 시작하는 말은 새로 시킨 두 번째 예약(기억한 것으로)
