@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 36,
- "version_name": "1.36",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v36.bin",
- "sha256": "d70b8372b0c48394054fbaa58a041284ea6244a944f9c29b59e2dcf5a0479aaa",
- "size": 804433,
- "notes": "예약 취소를 끝까지, 예약 중 멈추던 두 곳 해결, 안 눌리는 버튼은 다른 방법으로",
- "published_at": "2026-12-23 08:00",
+ "version_code": 37,
+ "version_name": "1.37",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v37.bin",
+ "sha256": "fea9380cf6b196ea0bc5a2d51d3c22101204bf805e5488e5c8a4ad76df3eecfa",
+ "size": 808529,
+ "notes": "식당 예약 중 화면이 안 읽혀도 다시 읽어 끝까지 예약",
+ "published_at": "2026-12-23 08:52",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "1d226e465d607b3d310dcecbbdd9bf9e8bb3a65e4d2067ea50771f544dbc5f63"
+ "apk_sha256": "2b215cd95257e55566c7c49e69f3c1995bfe8b68acc375ea98098b3a207fb369"
 }
