@@ -22,6 +22,7 @@ public class CatchApp implements Phone {
     public boolean mute, race, race2, shy; // race2 인원을 눌러도 첫 확인 창에는 2명 (취소하고 다시 골라야 맞음)
     public String lost = ""; // '방문이 맞으신가요' 창에서 '안 보임'으로 읽히는 글: d 날짜 · t 시간 · p 인원 · k 확인 단추
     public int net = 900;
+    final CatchMine mine = new CatchMine(this); // 1.36 예약 목록과 취소
 
     String page = "home", q = "", next, picked = "";
     long nextAt, formAt, timesAt, tick;
@@ -67,11 +68,17 @@ public class CatchApp implements Phone {
             }
             if (page.equals("form")) formAt = nextAt;
             if (page.equals("visit")) visitAt = nextAt;
-            if (page.equals("saving")) go("done", net);
+            if (page.equals("saving")) {
+                mine.booked(day, picked, people);
+                if (!mine.on) mine.covered = mine.busy = false;
+                go(mine.on ? "mine" : "done", net);
+            }
+            if (page.equals("undoing")) go("undone", 1800);
             if (page.equals("formload")) go("form", net);
             ev.add("화면: " + page);
             event.run();
         }
+        mine.step();
         if (page.equals("visit") && next == null && shy && System.currentTimeMillis() - visitAt > 9000) {
             ev.add("찰스님이 [확인]을 직접 누름");
             go("formload", 300);
@@ -95,6 +102,21 @@ public class CatchApp implements Phone {
         }
         NOW[0] = this;
         next = null;
+        boolean fresh = (i.flags & 0x8000) != 0; // FLAG_ACTIVITY_CLEAR_TASK
+        if (u.contains("/mydining/") || u.contains("/reservation/detail/")) {
+            mine.opened(fresh);
+            page = "blank";
+            if (mine.nolist) {
+                ev.add("예약 목록 주소를 안 받음 → 홈");
+                go("home", 1500);
+                return;
+            }
+            ev.add((u.contains("/detail/") ? "예약 상세" : "예약 목록") + " 주소로 열림" + (fresh ? " (앱을 새로)" : ""));
+            for (CatchMine.Res x : mine.all) if (u.endsWith("/" + x.ref)) mine.cur = x;
+            go(u.contains("/detail/") ? "detail" : "mine", mine.late ? 3600 : 900);
+            return;
+        }
+        if (fresh) mine.opened(true);
         if (u.contains("/ct/shop/")) {
             if (nolink) {
                 ev.add("가게 주소를 안 받음 → 홈");
@@ -192,6 +214,18 @@ public class CatchApp implements Phone {
         } else root.add(n(t, null, 130, y, 1100, y + 50));
     }
 
+    /** 맨 아래 탭 줄. */
+    void tabs(AccessibilityNodeInfo root) {
+        int x = 0;
+        for (String w : new String[]{"홈", "검색", "타임라인", "마이다이닝", "MY"}) {
+            btn(root, w, null, x, 1850, x + 240, 1960, w.equals("마이다이닝") ? () -> {
+                ev.add("마이다이닝 탭");
+                go("mine", 600);
+            } : () -> { });
+            x += 248;
+        }
+    }
+
     // ---------- 화면들 ----------
 
     AccessibilityNodeInfo build() {
@@ -210,11 +244,7 @@ public class CatchApp implements Phone {
                 root.add(n("캐치트렌드 연말 에디션", null, 60, 260, 700, 320));
                 root.add(n("2026 가장 핫한 연말을 보낼 TOP 50", null, 60, 330, 900, 390));
                 btn(root, "보러가기", null, 60, 420, 260, 490, () -> { });
-                int x = 0;
-                for (String w : new String[]{"홈", "검색", "타임라인", "마이다이닝", "MY"}) {
-                    btn(root, w, null, x, 1850, x + 240, 1960, () -> { });
-                    x += 248;
-                }
+                tabs(root);
                 return root;
             case "find":
                 btn(root, null, "뒤로", 20, 90, 90, 170, () -> go("results", 300));
@@ -255,6 +285,7 @@ public class CatchApp implements Phone {
                 btn(root, "홈으로", null, 640, 1700, 1180, 1800, () -> go("home", 300));
                 return root;
             default: // my
+                if (mine.has(page)) return mine.build(root, page);
                 root.add(n("MY", null, 60, 90, 200, 160));
                 root.add(n("팔로워 0", null, 60, 300, 300, 350));
                 btn(root, "프로필 수정", null, 60, 380, 600, 450, () -> { });
@@ -595,7 +626,7 @@ public class CatchApp implements Phone {
         if (a == 1) {
             ev.add("뒤로 (" + page + ")");
             if (page.equals("form")) ev.add("신청서를 닫음!");
-            go(page.equals("sheet") ? "shop" : page.equals("shop") || page.equals("find") ? "results" : page.equals("form") ? "my" : "home", 300);
+            go(mine.has(page) ? mine.back(page) : page.equals("sheet") ? "shop" : page.equals("shop") || page.equals("find") ? "results" : page.equals("form") ? "my" : "home", 300);
         }
         return true;
     }
@@ -603,7 +634,7 @@ public class CatchApp implements Phone {
     public synchronized void finger(float x0, float y0, float x1, float y1, long ms) {
         AccessibilityNodeInfo r = build();
         if (Math.abs(y1 - y0) > 20 || Math.abs(x1 - x0) > 20) {
-            int m = page.equals("form") ? max : page.equals("results") ? 2100 : 0;
+            int m = page.equals("form") ? max : page.equals("results") ? 2100 : page.equals("mine") ? mine.max : 0;
             boolean first = page.equals("results") && off == 0;
             off = Math.max(0, Math.min(m, off + (int) (y0 - y1)));
             if (first && (hid || low)) off = 2130 - (hid ? 240 : H - 120); // 하필 가게 이름이 막대 밑에 깔린 자리에 멈춘다

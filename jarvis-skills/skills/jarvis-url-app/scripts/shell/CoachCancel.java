@@ -69,13 +69,34 @@ final class CoachCancel {
 
     /** 앱 하나에서 취소하는 동안의 기억. */
     static final class Mem {
-        int opens, fresh, hits, downs, backs, asks, finals, helps, covers, tabs, checks;
+        int opens, fresh, hits, downs, backs, asks, finals, helps, covers, tabs, checks, picks; // picks 취소 사유를 고른 횟수
         boolean ok;     // 확인 카드에서 승인받음
-        boolean listed, detail, picked, filled, scrolled;
+        boolean listed, detail, filled, scrolled;
         String code = "", text = "", note = "", warn = "", line = "", waitWhy = "", bottom = "", before = "", ref = "", reason = "", tel = "", tapped = "";
         long waitAt, askedAt, finalAt;
         final Set<String> skip = new HashSet<>();
         final List<Item> choices = new ArrayList<>();
+        Item found;     // 목록에서 연 그 예약 (말씀하지 않은 날짜·시간·인원은 여기서)
+        int finalKind;  // 마지막 단추를 누른 창의 종류
+        String listLook = ""; // 목록에서 누를 때의 화면
+        boolean sure;   // 이 상세 화면이 그 예약인 것을 위쪽 글에서 확인함 (아래로 내려 가게·날짜가 안 보여도)
+        int looks;      // 상세 화면에서 [취소]를 찾아 내려 본 횟수
+    }
+
+    /** 부탁하신 것에 목록에서 고른 예약의 날짜·시간·인원을 채운 것 (뒤 화면이 그 예약인지 견주고, 카드에 보이려고). */
+    static CoachBook.Req whole(CoachBook.Req r, Mem m) {
+        Item f = m.found;
+        if (f == null) return r;
+        CoachBook.Req t = new CoachBook.Req();
+        t.place = r.place;
+        t.now = f.name.isEmpty() ? r.now : f.name;
+        t.date = r.date.isEmpty() && f.date != null ? f.date.toString() : r.date;
+        t.time = r.time.isEmpty() ? f.time : r.time;
+        t.people = r.people == 0 ? f.people : r.people;
+        t.said = r.said;
+        t.kind = r.kind;
+        t.cancelWhat = r.cancelWhat;
+        return t;
     }
 
     // ---------- 찰스님 말·폰의 기록 ----------
@@ -376,6 +397,13 @@ final class CoachCancel {
         return -1;
     }
 
+    /** 지금 화면이 덮인 것 없는 예약 목록이고 부탁하신 예약이 거기 하나 보이는지 (그러면 새로 열지 않고 바로 누른다). */
+    static boolean onList(CoachBook.Req r, List<Cell> c, int W, int H, LocalDate today) {
+        if (!listPage(c) || has(c, COVER) || has(c, DRAWER) || window(c) != null) return false;
+        for (Cell x : c) if (BUSY.matcher(x.s()).matches()) return false;
+        return fit(r, items(c, W, H, today), new Mem(), today).size() == 1;
+    }
+
     static boolean listPage(List<Cell> c) {
         return has(c, PLANNED) && (has(c, VISITED) || has(c, DROPPED)) || has(c, MINE);
     }
@@ -511,6 +539,10 @@ final class CoachCancel {
     static Move next(CoachBook.Req r, List<Cell> c, int W, int H, Mem m, LocalDate today, long now) {
         Move v = decide(r, c, W, H, m, today, now);
         if (v == null || !WAIT.equals(v.kind)) m.waitWhy = "";
+        if (v != null && (OPEN.equals(v.kind) || BACK.equals(v.kind) || SHOW.equals(v.kind))) { // 다른 화면으로 간다
+            m.sure = m.detail = false;
+            m.looks = 0;
+        }
         return v;
     }
 
@@ -569,12 +601,19 @@ final class CoachCancel {
             if (has(c, Pattern.compile("초대된 ?예약"))) return end(m, FAILED, "다른 분이 한 예약이라 예약하신 분만 취소할 수 있어요.");
         }
 
+        if (!list && m.hits > 0 && (m.listed || !CoachStep.look(c).equals(m.listLook)) && (m.sure || !here.wrong() && here.shop > 0)) return bare(c, m, tel, now); // 카드를 눌러 연 상세 화면인데 [취소]가 안 보임
+
         List<Item> its = items(c, W, H, today), fit = fit(r, its, m, today);
         boolean exact = false; // 가게와 날짜가 한 줄에 같이 있음 → 어느 화면이든 그 예약이다
         for (Item x : fit) exact |= !r.place.isEmpty() && !r.date.isEmpty() && fits(r, x, today) >= 2;
         if (list || exact) {
             m.listed |= list;
-            if (fit.size() == 1) return enter(c, m, fit.get(0), list);
+            if (fit.size() == 1) {
+                m.found = fit.get(0);
+                m.listLook = CoachStep.look(c);
+                m.detail = m.sure = false;
+                return enter(c, m, m.found, list);
+            }
             if (fit.size() > 1) {
                 m.choices.clear();
                 m.choices.addAll(fit);
@@ -650,12 +689,28 @@ final class CoachCancel {
         return v;
     }
 
+    /** 상세 화면인데 [취소]가 안 보임: 다 뜨기를 기다리고 → 아래로 내려 찾고 → 없으면 그렇다고 (엉뚱한 곳을 누르지 않는다). */
+    private static Move bare(List<Cell> c, Mem m, String tel, long now) {
+        m.sure = true;
+        Move w = m.looks > 0 ? null : hold(m, "상세 화면의 [취소]가 뜨기를 기다림", 2200, now);
+        if (w != null) return w;
+        String at = CoachStep.look(c);
+        if (m.looks < 5 && !at.equals(m.bottom)) {
+            m.looks++;
+            m.bottom = at;
+            return new Move(DOWN, -1, "상세 화면에서 [취소]를 찾아 아래로");
+        }
+        return end(m, FAILED, "상세 화면에 [취소] 단추가 없어요 (취소 기한이 지났거나 가게에서만 취소할 수 있는 예약일 수 있어요).");
+    }
+
     /** 상세 화면: 그 예약이 맞는지 보고 [취소] (아직 되돌릴 수 있다 — 묻는 창이 뜬다). */
-    private static Move detail(CoachBook.Req r, List<Cell> c, Mem m, int undo, LocalDate today, long now) {
+    private static Move detail(CoachBook.Req q, List<Cell> c, Mem m, int undo, LocalDate today, long now) {
+        CoachBook.Req r = whole(q, m);
         Look l = look(r, c, 0, today);
-        if (l.wrong() && !(r.place.isEmpty() && r.date.isEmpty())) {
+        if (!m.sure && l.wrong() && !(r.place.isEmpty() && r.date.isEmpty())) {
             if (!m.tapped.isEmpty()) m.skip.add(m.tapped); // 눌러 연 그 줄은 다시 열지 않는다
             m.tapped = "";
+            m.found = null;
             m.hits = 0;
             if (m.backs++ < 3) return m.opens == 0 ? open(m, "다른 예약의 화면 → 예약 목록 열기", false) : new Move(BACK, -1, "다른 예약이라 뒤로 (" + CoachPolicy.cut(l.line, 40) + ")");
             return null;
@@ -673,7 +728,8 @@ final class CoachCancel {
     }
 
     /** 묻는 창: 읽고 → 확인 카드(한 번) → 승인받은 뒤에만 누른다. */
-    private static Move ask(CoachBook.Req r, List<Cell> c, Mem m, int[] win, LocalDate today, long now) {
+    private static Move ask(CoachBook.Req q, List<Cell> c, Mem m, int[] win, LocalDate today, long now) {
+        CoachBook.Req r = whole(q, m);
         int kind = win[0], from = win[1];
         boolean front = false; // 제목 앞(위)에 가게·일시가 적힌 창도 있어, 제목 뒤에 날짜가 없으면 화면 전체로 본다
         for (int i = from; i < c.size(); i++) front |= !dates(c.get(i).s(), today).isEmpty();
@@ -686,7 +742,8 @@ final class CoachCancel {
             String loss = loss(text), free = free(text);
             if (!loss.isEmpty() && kind != 4) m.warn = loss;
             if (!free.isEmpty()) m.note = free;
-            if (!m.ok && l.wrong() && !(r.place.isEmpty() && r.date.isEmpty())) {
+            boolean wrong = m.detail ? l.date < 0 && l.shop < 0 : l.wrong(); // 그 예약의 상세에서 연 창이면 가게·날짜가 안 적혀 있어도 그 예약이다
+            if (!m.ok && wrong && !(r.place.isEmpty() && r.date.isEmpty())) {
                 int keep = keepButton(c);
                 m.asks = 0;
                 if (m.backs++ < 3) return keep >= 0 ? new Move(TAP, keep, "다른 예약의 취소 창이라 그대로 두기") : new Move(BACK, -1, "다른 예약의 취소 창이라 뒤로");
@@ -700,35 +757,53 @@ final class CoachCancel {
             if (m.reason.isEmpty()) m.reason = reason(r.said);
             int o = option(c, m.reason, from);
             if (o < 0) o = firstOption(c, from, go);
-            if (o >= 0 && !m.picked) {
-                m.picked = true;
+            if (o >= 0 && m.picks == 0) {
+                m.picks++;
                 return new Move(PICK, o, c.get(o).s());
             }
             if (!CoachStep.live(c, go)) {
-                Move w = hold(m, "'" + c.get(go).s() + "'가 켜지기를 기다림", 1200, now);
+                Move w = hold(m, "'" + c.get(go).s() + "'가 켜지기를 기다림", m.picks < 3 ? 900 : 1500, now);
                 if (w != null) return w;
-                if (o >= 0 && m.finals == 0 && !m.filled) { // 글을 눌러 안 골라졌으면 앞의 동그라미를
-                    m.filled = true;
-                    for (int i = o; i >= Math.max(from, o - 3); i--) if (c.get(i).radio || c.get(i).box) return new Move(PICK, i, c.get(o).s());
-                    return new Move(PICK, o, c.get(o).s());
+                if (o >= 0 && m.picks < 3) { // 글을 눌러 안 골라졌으면 그 앞의 동그라미를, 그래도 안 되면 다른 까닭을
+                    m.picks++;
+                    int ring = m.picks == 2 ? ring(c, o, from) : -1;
+                    if (ring < 0) ring = ring(c, firstOption(c, from, go), from);
+                    return new Move(PICK, ring >= 0 ? ring : o, c.get(o).s());
                 }
+                return m.helps++ == 0 ? new Move(HELP, go, REASONS) : end(m, STUCK, REASONS);
             }
         }
         if (kind == 4 && !CoachStep.live(c, go) && !m.filled) for (int i = from; i < c.size(); i++) if (c.get(i).edit) { // 까닭을 적어야 켜지는 창
             m.filled = true;
             return new Move(FILL, i, "개인 사정");
         }
-        if (m.finals > 0 && now - m.finalAt < 1500) {
+        if (m.finals > 0 && m.finalKind == kind && now - m.finalAt < 1500) {
             Move w = hold(m, "누른 뒤 다음 창을 기다림", 1500, now);
             if (w != null) return w;
         }
         if (m.finals >= 5) return null;
         m.finals++;
+        m.finalKind = kind;
         m.finalAt = now;
         m.before = join(c, 0, c.size());
         Move v = new Move(FINAL, go, c.get(go).s());
         v.level = kind == 2 ? c.get(go).s().equals("다음") ? 1 : 2 : kind == 1 && "catch".equals(r.kind) || kind == 4 ? 1 : 2;
         return v;
+    }
+
+    static final String REASONS = "취소 사유";
+
+    /** 그 글과 같은 줄의 동그라미(또는 글 없는 누를 칸). 없으면 -1. */
+    private static int ring(List<Cell> c, int o, int from) {
+        if (o < 0) return -1;
+        Cell x = c.get(o);
+        int best = -1;
+        for (int i = Math.max(0, from); i < c.size(); i++) {
+            Cell y = c.get(i);
+            if (i == o || y.edit || Math.abs(y.cy() - x.cy()) > Math.max(12, x.h()) || !y.radio && !y.box && !(y.click && y.s().isEmpty() && y.h() < x.h() * 3)) continue;
+            if (best < 0 || (y.radio || y.box) && !(c.get(best).radio || c.get(best).box)) best = i;
+        }
+        return best;
     }
 
     private static int firstOption(List<Cell> c, int from, int go) {
@@ -757,7 +832,7 @@ final class CoachCancel {
                 return w != null ? w : end(m, UNSURE, "단추까지 눌렀는데 예약 목록에 아직 남아 있어요.");
             }
         }
-        Move w = hold(m, "취소됐는지 보는 중", 6000, now);
+        Move w = hold(m, "취소됐는지 보는 중", 3500, now);
         if (w != null) return w;
         if (m.checks++ == 0) return open(m, "취소됐는지 목록에서 확인", false);
         return end(m, UNSURE, "단추까지 눌렀는데 취소됐는지 확인하지 못했어요.");
@@ -777,7 +852,8 @@ final class CoachCancel {
         return p.isEmpty() && w.isEmpty() ? r.cancelWhat.isEmpty() ? "예약" : r.cancelWhat : ((p.isEmpty() ? "" : "「" + p + "」 ") + w).trim();
     }
 
-    static String cardText(CoachBook.Req r, Mem m, List<Cell> c, LocalDate today) {
+    static String cardText(CoachBook.Req q, Mem m, List<Cell> c, LocalDate today) {
+        CoachBook.Req r = whole(q, m);
         int[] win = window(c);
         boolean front = false;
         for (int i = win == null ? 0 : win[1]; i < c.size(); i++) front |= !dates(c.get(i).s(), today).isEmpty();

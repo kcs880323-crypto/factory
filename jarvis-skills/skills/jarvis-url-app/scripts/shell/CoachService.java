@@ -3754,18 +3754,24 @@ public class CoachService extends AccessibilityService {
                 until(look, 80, 1200);
                 break;
             case CoachCancel.HELP:
-                log("길", "눌러도 안 열림 → 한 번 눌러 달라고 부탁하고 지켜봄");
-                progress("👆 뒤 화면의 " + CoachPolicy.cut(mv.why, 40) + " 예약을 한 번 눌러 주세요 — 열리면 제가 이어서 취소할게요");
+                boolean why = CoachCancel.REASONS.equals(mv.why);
+                log("길", "눌러도 " + (why ? "안 골라짐" : "안 열림") + " → 한 번 눌러 달라고 부탁하고 지켜봄");
+                progress(why ? "👆 뒤 화면에서 취소 사유를 하나 골라 주세요 — 고르시면 제가 이어서 할게요"
+                        : "👆 뒤 화면의 " + CoachPolicy.cut(mv.why, 40) + " 예약을 한 번 눌러 주세요 — 열리면 제가 이어서 취소할게요");
                 for (long t0 = System.currentTimeMillis(); System.currentTimeMillis() - t0 < 45_000 && !planStop && sleep(300); ) {
                     List<CoachStep.Cell> h = cells(appRoot(), new ArrayList<>());
-                    if (CoachCancel.window(h) != null || CoachCancel.undoButton(h, z[1]) >= 0 && !CoachCancel.listPage(h)) break;
+                    int[] win = CoachCancel.window(h);
+                    int g = win == null ? -1 : CoachCancel.goButton(h, win[0], win[1]);
+                    if (why ? win == null || win[0] != 2 || g >= 0 && CoachStep.live(h, g) : win != null || CoachCancel.undoButton(h, z[1]) >= 0 && !CoachCancel.listPage(h)) break;
                 }
                 break;
             case CoachCancel.CARD:
                 confirmLook = new String[]{"🍽 예약 취소 확인", "예약 취소하기"};
                 boolean yes;
+                String card = CoachCancel.cardText(r, m, c, today);
+                log("동작", "확인 카드 — " + CoachPolicy.cut(card.replace("\n", " / "), 260));
                 try {
-                    yes = confirm(CoachCancel.cardText(r, m, c, today), false);
+                    yes = confirm(card, false);
                 } finally {
                     confirmLook = null;
                 }
@@ -5750,13 +5756,20 @@ public class CoachService extends AccessibilityService {
     private boolean undoHere(String[] app, CoachBook.Req r) {
         if (!app[0].equals(currentPkg())) return false;
         List<CoachStep.Cell> c = cells(appRoot(), new ArrayList<>());
-        if (CoachCancel.window(c) != null) return true;
+        if (CoachCancel.window(c) != null || CoachCancel.onList(r, c, screenSize()[0], screenSize()[1], java.time.LocalDate.now())) return true;
         return !CoachCancel.listPage(c) && CoachCancel.undoButton(c, screenSize()[1]) >= 0 && !CoachCancel.look(r, c, 0, java.time.LocalDate.now()).wrong();
     }
 
     /** 앱 하나에서 끝난 결과 → 카드. 다음 앱도 봐야 하면 null. */
     private String[] cancelEnd(CoachBook.Req r, String[] app, String end, StringBuilder tried, String title, boolean more) {
         CoachCancel.Mem m = r.undo;
+        if (m.found != null) { // 말씀하지 않은 날짜·시간은 목록에서 본 그대로 (기록에 남겨 다음에 헷갈리지 않게)
+            CoachBook.Req w = CoachCancel.whole(r, m);
+            r.now = w.now;
+            r.date = w.date;
+            r.time = w.time;
+            r.people = w.people;
+        }
         String label = CoachCancel.label(r) + " (" + app[1] + ")";
         String tel = m.tel.isEmpty() ? "" : "\n📞 " + m.tel;
         log("길", app[1] + " 결과: " + (m.code.isEmpty() ? CoachPolicy.cut(end, 90) : m.code));
@@ -5790,6 +5803,7 @@ public class CoachService extends AccessibilityService {
                 bookReq = null;
                 return new String[]{"done", title, label + "\n" + m.text + "\n" + app[1] + " 앱의 예약 목록에서 한 번 확인해 주세요."};
             case CoachCancel.STUCK:
+                if (CoachCancel.REASONS.equals(m.text)) return new String[]{"talk", title, label + "\n취소 사유를 고르는 창까지 왔는데 제 누르기로는 골라지지 않아요 — 아직 취소되지 않았어요.\n하나 고르시고 '이어서 해 줘'라고 하시거나, 직접 [선택 완료]를 눌러 주세요."};
                 return new String[]{"talk", title, label + "\n예약은 찾았는데 눌러도 열리지 않아요. 그 예약을 한 번 눌러 여신 뒤 '이어서 해 줘'라고 하시면 거기서부터 제가 취소할게요."};
             case CoachCancel.WHICH:
                 return new String[]{"undo", r.choices.size() == 1 ? "🍽 이 예약을 취소할까요?" : "🍽 어느 예약을 취소할까요?", CoachCancel.whichText(r.choices, app[1])};
