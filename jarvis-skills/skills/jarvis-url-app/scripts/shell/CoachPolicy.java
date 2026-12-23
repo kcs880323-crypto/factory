@@ -371,6 +371,7 @@ final class CoachPolicy {
         final List<String> notes = new ArrayList<>(); // 1.27 방금 끝낸 일 — 계획에 알려 같은 일을 또 하지 않게
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
+        CoachMemo.Hit hit; // 1.35 전에 한 길 — 먼저 그대로 해 보고, 모르는 곳부터 PC 와
         CoachBook.Req book; // 1.25 폰에서 식당 예약·취소 (있으면 마지막 누르기는 늘 확인 카드, 결제 화면이면 멈춤)
     }
 

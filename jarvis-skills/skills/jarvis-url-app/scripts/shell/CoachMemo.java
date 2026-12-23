@@ -254,7 +254,7 @@ final class CoachMemo {
 
     // ---------- ② 길 ----------
 
-    /** 한 동작. type: open(앱 열기)·click·long_click·type(글 넣기)·scroll·back. */
+    /** 한 동작. type: open(앱 열기)·home·click·long_click·type(글 넣기)·scroll·back. */
     static final class Act {
         String type = "click", pkg = "", label = "", text = "", desc = "", id = "", dir = "";
         int was; // 켜고 끄는 단추: 누르기 전에 1 켜져 있었음, -1 꺼져 있었음, 0 그런 단추가 아님
@@ -274,7 +274,7 @@ final class CoachMemo {
             if (o == null) return null;
             Act a = new Act();
             a.type = o.optString("t", "");
-            if (!Arrays.asList("open", "click", "long_click", "type", "scroll", "back").contains(a.type)) return null;
+            if (!Arrays.asList("open", "home", "click", "long_click", "type", "scroll", "back").contains(a.type)) return null;
             a.pkg = CoachPolicy.cut(o.optString("p", ""), 120);
             a.label = CoachPolicy.cut(o.optString("l", ""), 40);
             a.text = CoachPolicy.cut(o.optString("x", ""), 80);
@@ -300,6 +300,8 @@ final class CoachMemo {
                     return "넘기기";
                 case "back":
                     return "뒤로";
+                case "home":
+                    return "홈 화면";
                 default:
                     return ("long_click".equals(type) ? "길게 누름 '" : "누름 '") + CoachPolicy.cut(target(), 20) + "'";
             }
@@ -308,9 +310,10 @@ final class CoachMemo {
 
     static final class Route {
         String said = "", start = ""; // 시킨 말 · 시작할 때의 앱
-        long at, ms; // 언제 · 처음에 걸린 시간
+        long at, ms, ran; // 언제 배웠나 · 처음에 걸린 시간 · 이 길만으로 끝까지 한 마지막 때
         int used, bad; // 이 길로 한 횟수 · 이어서 못 간 횟수
         boolean ask; // 화면을 보고 답해야 하는 일 ('날씨 알려 줘') — 마지막에 PC 가 한 번 읽는다
+        boolean sure; // 마지막으로 이 길로 했을 때 끝 화면이 그때와 같았는지
         final List<Act> acts = new ArrayList<>();
         final List<Integer> end = new ArrayList<>(); // 끝난 화면의 글들 (글 자체가 아니라 셈한 값만)
 
@@ -319,7 +322,7 @@ final class CoachMemo {
             try {
                 JSONArray a = new JSONArray();
                 for (Act x : acts) a.put(x.json());
-                o.put("said", said).put("start", start).put("at", at).put("ms", ms).put("used", used).put("bad", bad).put("ask", ask).put("acts", a).put("end", new JSONArray(end));
+                o.put("said", said).put("start", start).put("at", at).put("ms", ms).put("ran", ran).put("used", used).put("bad", bad).put("ask", ask).put("sure", sure).put("acts", a).put("end", new JSONArray(end));
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -333,9 +336,11 @@ final class CoachMemo {
             r.start = o.optString("start", "");
             r.at = o.optLong("at", 0);
             r.ms = o.optLong("ms", 0);
+            r.ran = o.optLong("ran", 0);
             r.used = o.optInt("used", 0);
             r.bad = o.optInt("bad", 0);
             r.ask = o.optBoolean("ask", false);
+            r.sure = o.optBoolean("sure", false);
             JSONArray a = o.optJSONArray("acts"), e = o.optJSONArray("end");
             for (int i = 0; a != null && i < a.length() && i < STEPS; i++) {
                 Act x = Act.of(a.optJSONObject(i));
@@ -406,6 +411,8 @@ final class CoachMemo {
         return t.length() >= 3 && t.length() <= 80 && !RISK.matcher(t).find() && !pointing(t) && !words(t).isEmpty();
     }
 
+    private static final Pattern ONOFF = Pattern.compile("(켜|꺼|끄)(줘|기|고|면|라|둬|놔|\\s|$)"), ONOFF_WORD = Pattern.compile("켜기|끄기|켜짐|꺼짐|사용|시작|중지|해제");
+
     /** 화면을 보고 답해야 하는 일인지. */
     static boolean reads(String said) {
         return READ.matcher(said == null ? "" : said).find();
@@ -429,7 +436,7 @@ final class CoachMemo {
                 l.add(a);
                 continue;
             }
-            if ("open".equals(a.type)) l.clear(); // 새 앱부터 다시 시작한 것
+            if ("open".equals(a.type) || "home".equals(a.type)) l.clear(); // 새 앱부터 다시 시작한 것
             if (a.type.endsWith("click")) {
                 if (a.target().isEmpty() || RISK.matcher(a.text + " " + a.desc).find()) return null;
                 Act p = l.isEmpty() ? null : l.get(l.size() - 1);
@@ -441,8 +448,13 @@ final class CoachMemo {
             }
             l.add(a);
         }
+        while (!l.isEmpty() && "scroll".equals(l.get(l.size() - 1).type) && !reads(said)) l.remove(l.size() - 1); // 다 하고 둘러본 것
         if (l.isEmpty() || l.size() > STEPS) return null;
-        boolean opens = "open".equals(l.get(0).type);
+        Act z = l.get(l.size() - 1);
+        if (ONOFF.matcher(said).find() && z.type.endsWith("click") && z.was == 0 && !ONOFF_WORD.matcher(z.text + " " + z.desc).find()) return null; // 켰는지 껐는지 모르는 단추: 다음에 거꾸로 될 수 있다
+        boolean on = Pattern.compile("켜").matcher(said).find(), off = Pattern.compile("꺼|끄").matcher(said).find();
+        for (Act a : l) if (a.was != 0 && (on && !off && a.was > 0 || off && !on && a.was < 0)) return null; // '켜 줘'인데 끈 것
+        boolean opens = "open".equals(l.get(0).type) || "home".equals(l.get(0).type);
         if (!opens && (start == null || start.isEmpty())) return null;
         Route r = new Route();
         r.said = CoachPolicy.cut(said.trim(), 200);
@@ -519,9 +531,29 @@ final class CoachMemo {
         return h;
     }
 
-    /** 방금 그 길로 했는데 1분 30초 안에 같은 말을 또 하시면 잘 안 된 것 → 그 길은 잊고 새로. */
-    static boolean again(Route r, long now) {
-        return r != null && r.used > 0 && now - r.at < 90_000;
+    /** 방금 그 길로 했는데 1분 30초 안에 같은 말을 또 하시면 잘 안 된 것 → 그 길은 잊고 새로 (잘 된 것이 확실한 '다음 노래' 같은 일은 또 한다). */
+    static boolean again(Route r, boolean retry, long now) {
+        return r != null && r.ran > 0 && now - r.ran < 90_000 && (retry || !r.sure);
+    }
+
+    /** 새로 배운 길을 맨 앞에 (같은 말·같은 시작이면 바꿔 넣고, 쓴 횟수는 이어 센다). */
+    static void put(List<Route> l, Route r) {
+        for (int i = l.size() - 1; i >= 0; i--) {
+            Route o = l.get(i);
+            if (!o.start.equals(r.start) || !words(o.said).equals(words(r.said))) continue;
+            r.used = Math.max(r.used, o.used);
+            l.remove(i);
+        }
+        l.add(0, r);
+        while (l.size() > ROUTES) l.remove(l.size() - 1);
+    }
+
+    /** 이어서 할 PC 에 알려 줄 말: 지난번에 한 차례와 지금 어디까지 했는지. */
+    static String hint(Route r, int did) {
+        StringBuilder b = new StringBuilder("지난번에 이 일은 이렇게 됐다: ");
+        for (int i = 0; i < r.acts.size(); i++) b.append(i == 0 ? "" : " → ").append(r.acts.get(i).show());
+        b.append(did <= 0 ? ". 아직 하나도 하지 않았다." : ". 지금은 앞의 " + did + "개까지 해 둔 화면이다 — 처음부터 다시 하지 말고 이어서 할 것.");
+        return CoachPolicy.cut(b.toString(), 300);
     }
 
     /** 끝난 화면이 그때와 비슷한지 (셈한 값이 반 넘게 같음). 기억한 값이 적으면 알 수 없음 = false. */
@@ -545,9 +577,43 @@ final class CoachMemo {
         return l;
     }
 
+    /** 화면의 칸 가운데 이 단추인 것들의 차례. 글이나 설명이 똑같아야 하고, 여럿이면 이름표(id)까지 같은 것만. 겹쳐 있는 바깥 칸·안쪽 글은 하나로. */
+    static int[] where(Act x, List<CoachStep.Cell> c) {
+        String want = !x.text.isEmpty() ? x.text : x.desc;
+        if (want.isEmpty()) return new int[0];
+        List<Integer> hit = new ArrayList<>(), ids = new ArrayList<>();
+        for (int i = 0; i < c.size(); i++) {
+            CoachStep.Cell k = c.get(i);
+            if (k.edit != "type".equals(x.type) && k.edit) continue; // 글 넣는 칸에 적힌 같은 글은 단추가 아니다
+            if (!want.equals(CoachPolicy.cut(k.text, 80)) && !want.equals(CoachPolicy.cut(k.desc, 80))) continue;
+            boolean nested = false;
+            for (int j : hit) nested |= within(c.get(j), k);
+            if (nested) continue;
+            hit.add(i);
+            if (!x.id.isEmpty() && x.id.equals(k.id)) ids.add(i);
+        }
+        List<Integer> o = hit.size() > 1 && !ids.isEmpty() ? ids : hit;
+        int[] r = new int[o.size()];
+        for (int i = 0; i < r.length; i++) r[i] = o.get(i);
+        return r;
+    }
+
+    /** 한 칸이 다른 칸 안에 (거의) 들어 있는지. */
+    private static boolean within(CoachStep.Cell a, CoachStep.Cell b) {
+        return a.l <= b.cx() && b.cx() <= a.r && a.t <= b.cy() && b.cy() <= a.b || b.l <= a.cx() && a.cx() <= b.r && b.t <= a.cy() && a.cy() <= b.b;
+    }
+
     // ---------- ③ 앱 열기만 하는 말은 PC 에 묻지 않는다 ----------
 
-    private static final Pattern OPEN = Pattern.compile("(앱|어플|어플리케이션)?(을|를|좀|으로|로)?(열|켜|실행|틀|띄워|들어가|가)(어|기|해|요|봐|줘|주세요|줄래|주라|서)*");
+    private static final Pattern OPEN = Pattern.compile("(앱|어플|어플리케이션)?(을|를|좀|으로|로)*(열|켜|실행|띄워|들어가)(어|기|해|시켜|요|봐|줘|주세요|줄래|주라|자)*"); // '틀어 줘'는 노래·영상을 틀라는 말일 수 있어 뺀다
+
+    /** 앱에 적힌 이름과 다르게 부르는 말 (깔려 있을 때만 쓴다). */
+    private static final String[][] CALLED = {{"유튜브", "com.google.android.youtube"}, {"유투브", "com.google.android.youtube"}, {"유튜브뮤직", "com.google.android.apps.youtube.music"},
+            {"카톡", CoachPolicy.KAKAO}, {"카카오톡", CoachPolicy.KAKAO}, {"인스타", "com.instagram.android"}, {"인스타그램", "com.instagram.android"}, {"페이스북", "com.facebook.katana"},
+            {"네이버", CoachBook.NAVER}, {"네이버지도", CoachBook.NAVER_MAP}, {"네이버맵", CoachBook.NAVER_MAP}, {"구글지도", "com.google.android.apps.maps"}, {"구글맵", "com.google.android.apps.maps"},
+            {"크롬", "com.android.chrome"}, {"지메일", "com.google.android.gm"}, {"플레이스토어", "com.android.vending"}, {"쿠팡", "com.coupang.mobile"}, {"넷플릭스", "com.netflix.mediaclient"},
+            {"내파일", "com.sec.android.app.myfiles"}, {"사진첩", "com.sec.android.gallery3d"}, {"갤러리", "com.sec.android.gallery3d"}, {"삼성인터넷", "com.sec.android.app.sbrowser"},
+            {"아웃룩", "com.microsoft.office.outlook"}, {"클로드", "com.anthropic.claude"}, {"챗지피티", "com.openai.chatgpt"}};
 
     /** '유튜브 열어 줘'처럼 앱 이름과 '열어'뿐인 말이면 그 앱 {패키지, 이름}, 아니면 null. */
     static String[] openOnly(String text, List<String[]> apps) {
@@ -563,6 +629,27 @@ final class CoachMemo {
                 many = 1;
             } else if (!a[0].equals(hit[0])) many++;
         }
-        return many == 1 ? hit : null;
+        if (many > 0) return many == 1 ? hit : null;
+        for (String[] k : CALLED) if (t.startsWith(k[0]) && OPEN.matcher(t.substring(k[0].length())).matches())
+            for (String[] a : apps) if (a[0].equals(k[1])) return a;
+        return null;
+    }
+
+    private static final String END = "(가기|가|돌아가|넘어가|나가|이동|열어|켜|보여|내려|펼쳐|띄워|눌러|해)?(줘|주세요|봐|자|요|줄래)*";
+    private static final String[][] MOVES = {
+            {"back", "(한번)?(뒤로|이전(화면)?으로|전화면으로)(한번)?" + END},
+            {"home", "(홈|홈화면|바탕화면)(으로)?" + END},
+            {"recents", "(최근(에쓴|쓴|사용한)?앱(목록)?|앱목록|멀티태스킹)(을|를)?" + END},
+            {"notifications", "(알림창|알림바|상태바|알림목록)(을|를)?" + END},
+            {"quick", "(빠른설정(창)?|퀵패널|퀵설정(창)?)(을|를)?" + END},
+            {"down", "(화면)?(을|를)?(더)?(아래로|밑으로)(더)?(스크롤|내려|넘겨|가|이동)?(해)?(줘|주세요|봐|자|요)*|(화면)?(을|를)?(더)?(내려|스크롤해)(줘|주세요|봐|요)*"},
+            {"up", "(화면)?(을|를)?(더)?위로(더)?(스크롤|올려|넘겨|가|이동)?(해)?(줘|주세요|봐|자|요)*|(화면)?(을|를)?(더)?올려(줘|주세요|봐|요)*"}};
+
+    /** '뒤로 가 줘'·'홈으로'·'알림창 내려 줘'·'아래로 내려 줘'처럼 누를 것 하나뿐인 말이면 그 이름, 아니면 빈 글. PC 에 묻지 않고 바로 한다. */
+    static String quickMove(String text) {
+        if (text == null || text.length() > 24) return "";
+        String t = text.toLowerCase().replaceAll("[\\s,.!?~]+", "").replaceAll("^(자비스|코치)야?", "").replace("좀", "").replace("조금", "");
+        for (String[] m : MOVES) if (t.matches(m[1])) return m[0];
+        return "";
     }
 }

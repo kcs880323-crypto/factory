@@ -7,6 +7,7 @@ package app.jarvis.urlapp;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -211,6 +212,122 @@ public class CoachTests {
     }
 
     /** 1.35 (찰스님 기록 08:52~08:56: 신청서를 스스로 닫음) 실제 신청서 화면 그대로. */
+    static CoachMemo.Act act(String type, String text) {
+        CoachMemo.Act a = new CoachMemo.Act();
+        a.type = type;
+        a.pkg = type.equals("home") ? "" : "com.google.android.youtube";
+        a.text = type.equals("open") ? "" : text;
+        a.label = type.equals("open") ? "유튜브" : "";
+        return a;
+    }
+
+    static CoachMemo.Act flip(String text, int was) {
+        CoachMemo.Act a = act("click", text);
+        a.was = was;
+        return a;
+    }
+
+    static CoachMemo.Route road(String said, CoachMemo.Act... acts) {
+        return CoachMemo.make(said, "com.sec.android.app.launcher", java.util.Arrays.asList(acts), java.util.Arrays.asList(1, 2, 3, 4, 5), 30_000, 1_000_000);
+    }
+
+    static CoachStep.Cell box(String text, String desc, String id, int l, int t, int r, int b) {
+        CoachStep.Cell c = new CoachStep.Cell();
+        c.text = text;
+        c.desc = desc;
+        c.id = id;
+        c.l = l;
+        c.t = t;
+        c.r = r;
+        c.b = b;
+        c.click = true;
+        return c;
+    }
+
+    /** 1.35 한 번 한 일은 기억했다가 바로 (찰스님 "한 번 한 건 기억해서 또 할 때는 엄청 빠른 학습형 비서"). */
+    static void v135memo() {
+        System.out.println("1.35 한 번 한 일 기억하기");
+        check("낱말 차례·부탁하는 끝말이 달라도 같은 말", CoachMemo.words("유튜브에서 뉴스 틀어 줘").equals(CoachMemo.words("뉴스 유튜브에서 좀 틀어줘요")), CoachMemo.words("유튜브에서 뉴스 틀어 줘") + "");
+        check("켜 줘와 꺼 줘는 다른 말", !CoachMemo.words("다크 모드 켜 줘").equals(CoachMemo.words("다크 모드 꺼 줘")), "");
+        for (String x : new String[]{"유튜브 시청 기록 삭제해 줘", "쿠팡에서 휴지 주문해 줘", "이거 눌러 줘", "여기 글 읽어 줘", "이 화면 요약해 줘", "엄마한테 간다고 보내 줘", "응"}) check("기억하지 않는 말: " + x, !CoachMemo.keepable(x), "");
+        for (String x : new String[]{"유튜브에서 뉴스 틀어 줘", "다크 모드 켜 줘", "배터리 몇 퍼센트인지 알려 줘", "아웃룩 새 메일 화면 열어 줘"}) check("기억하는 말: " + x, CoachMemo.keepable(x), "");
+
+        CoachMemo.Route tube = road("유튜브에서 뉴스 틀어 줘", act("open", ""), act("click", "검색"), act("type", "뉴스"), act("click", "뉴스"), act("click", "뉴스 모음 2시간"));
+        check("길 다섯 걸음을 그대로", tube != null && tube.acts.size() == 5 && tube.start.isEmpty() && !tube.ask && tube.acts.get(2).slot == 1, tube == null ? "없음" : tube.line());
+        CoachMemo.Route back = road("유튜브에서 뉴스 틀어 줘", act("click", "잘못 들어간 곳"), act("open", ""), act("click", "구독"), act("scroll", ""), act("back", ""), act("click", "검색"), act("type", "뉴스"), act("click", "뉴스"));
+        check("앱을 다시 연 것·갔다가 되돌아온 것은 뺀다", back != null && back.acts.size() == 4 && back.acts.get(1).text.equals("검색"), back == null ? "없음" : back.line());
+        check("말에 없던 글을 넣은 일은 기억하지 않음", road("유튜브에서 노래 틀어 줘", act("open", ""), act("type", "아이유 신곡")) == null, "");
+        check("이름 없는 단추를 누른 일은 기억하지 않음", road("유튜브에서 뉴스 틀어 줘", act("open", ""), act("click", "")) == null, "");
+        check("지우기·보내기 단추가 든 일은 기억하지 않음", road("유튜브 목록 정리해 줘", act("open", ""), act("click", "모두 삭제")) == null, "");
+        check("화면을 읽어야 하는 일은 마지막에 PC 가 본다", road("배터리 몇 퍼센트인지 알려 줘", act("open", ""), act("click", "배터리")).ask, "");
+        check("켜는 일: 꺼져 있던 단추", road("다크 모드 켜 줘", act("open", ""), flip("다크 모드", -1)) != null, "");
+        check("켜 달랬는데 끈 것은 기억하지 않음", road("다크 모드 켜 줘", act("open", ""), flip("다크 모드", 1)) == null, "");
+        check("끄는 일: 켜져 있던 단추", road("다크 모드 꺼 줘", act("open", ""), flip("다크 모드", 1)) != null, "");
+        check("켜졌는지 모르는 단추는 기억하지 않음 (다음에 거꾸로 될 수 있음)", road("다크 모드 켜 줘", act("open", ""), flip("다크 모드", 0)) == null, "");
+
+        List<CoachMemo.Route> l = new ArrayList<>();
+        CoachMemo.put(l, tube);
+        CoachMemo.Hit h = CoachMemo.match("뉴스 유튜브에서 틀어줘", "app.x", l);
+        check("같은 일: 끝까지 그대로", h != null && h.whole && h.acts.size() == 5, "");
+        h = CoachMemo.match("유튜브에서 재즈 피아노 틀어 줘", "app.x", l);
+        check("찾는 말만 다름: 넣는 데까지만 하고 나머지는 PC 와", h != null && !h.whole && h.acts.size() == 3 && h.acts.get(2).text.equals("재즈 피아노"), h == null ? "없음" : h.acts.size() + "");
+        check("다른 일은 아님", CoachMemo.match("유튜브에서 구독 목록 보여 줘", "app.x", l) == null && CoachMemo.match("다크 모드 켜 줘", "app.x", l) == null, "");
+        check("'유튜브에서 이거 틀어 줘'는 새로 본다", CoachMemo.match("유튜브에서 이거 틀어 줘", "app.x", l) == null, "");
+        CoachMemo.Route in = CoachMemo.make("알림 화면 열어 줘", "com.android.settings", java.util.Arrays.asList(act("click", "알림")), new ArrayList<>(), 9000, 1);
+        CoachMemo.put(l, in);
+        check("앱을 여는 걸음이 없으면 그 앱에 있을 때만", CoachMemo.match("알림 화면 열어 줘", "com.android.settings", l) != null && CoachMemo.match("알림 화면 열어 줘", "com.kakao.talk", l) == null, "");
+        List<CoachMemo.Route> l2 = CoachMemo.routes(CoachMemo.routesJson(l));
+        check("저장했다 읽어도 같음", l2.size() == 2 && l2.get(1).line().equals(tube.line()) && l2.get(1).end.equals(tube.end) && l2.get(1).ms == 30_000, l2.size() + "");
+        tube.bad = 2;
+        check("두 번 처음부터 안 맞은 길은 쓰지 않음", CoachMemo.match("유튜브에서 뉴스 틀어 줘", "app.x", l) == null, "");
+        CoachMemo.Route again = road("유튜브에서 뉴스 틀어 줘", act("open", ""), act("click", "검색"), act("type", "뉴스"), act("click", "뉴스 속보"));
+        CoachMemo.put(l, again);
+        check("새로 배우면 바꿔 넣음", l.size() == 2 && l.get(0) == again && CoachMemo.match("유튜브에서 뉴스 틀어 줘", "app.x", l) != null, l.size() + "");
+        for (int i = 0; i < 60; i++) CoachMemo.put(l, road("유튜브에서 " + "가나다라마바사아자차".charAt(i % 10) + (char) ('가' + i * 28) + " 틀어 줘", act("open", "")));
+        check("마흔 가지까지만", l.size() == CoachMemo.ROUTES, l.size() + "");
+        again.ran = 1_000_000;
+        check("방금 했는데 '다시' → 그 길은 잊는다", CoachMemo.again(again, true, 1_050_000) && CoachMemo.again(again, false, 1_050_000), "");
+        again.sure = true;
+        check("끝 화면까지 맞았던 일을 또 시킴 ('다음 노래') → 그대로 또", !CoachMemo.again(again, false, 1_050_000) && CoachMemo.again(again, true, 1_050_000), "");
+        check("오래 지났으면 다시 쓴다", !CoachMemo.again(again, true, 2_000_000), "");
+        String hint = CoachMemo.hint(tube, 3);
+        check("PC 에 알려 줄 말에 어디까지 했는지", hint.contains("3개까지") && hint.contains("검색") && hint.length() <= 300, hint);
+
+        CoachMemo.Act t = act("click", "다크 모드");
+        t.id = "title";
+        List<CoachStep.Cell> c = new ArrayList<>();
+        c.add(box("밝기", "", "title", 60, 100, 900, 200));
+        c.add(box("다크 모드", "", "title", 60, 300, 900, 400));
+        check("같은 글 하나", CoachMemo.where(t, c).length == 1 && CoachMemo.where(t, c)[0] == 1, "");
+        c.add(box("다크 모드 예약", "", "title", 60, 500, 900, 600));
+        check("비슷한 글은 아님", CoachMemo.where(t, c).length == 1, "");
+        c.add(box("다크 모드", "", "summary", 60, 1500, 900, 1600));
+        check("같은 글이 둘이면 이름표까지 같은 것", CoachMemo.where(t, c).length == 1 && CoachMemo.where(t, c)[0] == 1, "");
+        c.add(box("다크 모드", "", "title", 60, 1700, 900, 1800));
+        check("그래도 둘이면 누르지 않음", CoachMemo.where(t, c).length == 2, "");
+        c.clear();
+        c.add(box("", "다크 모드", "row", 0, 280, 1080, 420));
+        c.add(box("다크 모드", "", "title", 60, 300, 900, 400));
+        check("바깥 칸과 안쪽 글은 하나로", CoachMemo.where(t, c).length == 1, "");
+        CoachStep.Cell e = box("다크 모드", "", "search", 0, 0, 1080, 100);
+        e.edit = true;
+        c.clear();
+        c.add(e);
+        check("글 넣는 칸에 적힌 같은 글은 단추가 아님", CoachMemo.where(t, c).length == 0, "");
+
+        String[][] mv = {{"뒤로 가 줘", "back"}, {"뒤로", "back"}, {"이전 화면으로 돌아가", "back"}, {"홈으로 가 줘", "home"}, {"홈 화면", "home"}, {"최근 앱 보여 줘", "recents"}, {"알림창 내려 줘", "notifications"}, {"빠른 설정 열어 줘", "quick"},
+                {"아래로 좀 내려 줘", "down"}, {"화면 내려 줘", "down"}, {"위로 올려 줘", "up"}, {"홈플러스 열어 줘", ""}, {"알림 다 읽어 줘", ""}, {"내려받기 폴더 열어 줘", ""}, {"뒤로가기 버튼 색 바꿔 줘", ""}, {"가격 내려 줘", ""}, {"홈쇼핑 켜 줘", ""}};
+        for (String[] m : mv) check("바로 하는 동작 '" + m[0] + "' = " + (m[1].isEmpty() ? "아님" : m[1]), CoachMemo.quickMove(m[0]).equals(m[1]), CoachMemo.quickMove(m[0]));
+        List<String[]> ap = java.util.Arrays.asList(new String[]{"com.google.android.youtube", "YouTube"}, new String[]{"com.google.android.apps.youtube.music", "YouTube Music"}, new String[]{"com.kakao.talk", "카카오톡"},
+                new String[]{"com.nhn.android.nmap", "네이버 지도"}, new String[]{"com.nhn.android.search", "네이버"}, new String[]{"com.android.settings", "설정"}, new String[]{"com.a.music", "음악"});
+        String[][] op = {{"유튜브 열어 줘", "com.google.android.youtube"}, {"유튜브 켜", "com.google.android.youtube"}, {"카톡 열어줘", "com.kakao.talk"}, {"네이버 지도 실행시켜 줘", "com.nhn.android.nmap"}, {"네이버 앱 열어 줄래", "com.nhn.android.search"}, {"설정 들어가 줘", "com.android.settings"},
+                {"유튜브에서 뉴스 틀어 줘", ""}, {"음악 틀어 줘", ""}, {"네이버 메일 열어 줘", ""}, {"멜론 열어 줘", ""}, {"유튜브 열어서 뉴스 틀어 줘", ""}};
+        for (String[] m : op) {
+            String[] got = CoachMemo.openOnly(m[0], ap);
+            check("바로 여는 앱 '" + m[0] + "' = " + (m[1].isEmpty() ? "아님" : m[1]), (got == null ? "" : got[0]).equals(m[1]), got == null ? "없음" : got[0]);
+        }
+    }
+
     private static void v135() {
         System.out.println("1.35 실제 예약 신청서 · 가게 주소로 바로 열기 · 시간표 기다리기");
         String mj = "문정송도갈비", d = "2026-12-29", t = "14:00";
@@ -2359,6 +2476,7 @@ public class CoachTests {
         v129();
         v132();
         v135();
+        v135memo();
         v134();
         v133();
         v130();

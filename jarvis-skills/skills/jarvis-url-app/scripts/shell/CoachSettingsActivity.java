@@ -277,8 +277,28 @@ public class CoachSettingsActivity extends Activity {
         learnedTitle = text("📘 배운 것", 14, INK, true);
         java.util.List<CoachPolicy.Recipe> rs = CoachService.recipes(this);
         java.util.List<CoachPolicy.Tip2> ts = CoachService.tips(this);
+        // 1.35 한 번 한 일 (찰스님 "한 번 한 건 기억해서 또 할 때는 엄청 빠른 학습형 비서")
+        java.util.List<CoachMemo.Spot> sp = CoachService.spots(this);
+        java.util.List<CoachMemo.Route> ro = CoachService.routes(this);
+        for (int i = 0; i < sp.size(); i++) {
+            final int k = i;
+            button("🍽 " + sp.get(i).line() + "   ✕", v -> {
+                CoachService.removeSpot(this, k);
+                render();
+            });
+        }
+        for (int i = 0; i < ro.size(); i++) {
+            final int k = i;
+            CoachMemo.Route r = ro.get(i);
+            button("⚡ " + r.line() + (r.used > 0 ? " · " + r.used + "번 바로 함" : "") + "   ✕", v -> {
+                CoachService.removeRoute(this, k);
+                render();
+            });
+        }
+        if (!sp.isEmpty() || !ro.isEmpty())
+            text("🍽 예약한 가게와 ⚡ 한 번 해 본 일은 저절로 기억해요. 다음엔 PC 에 묻지 않고 그대로 바로 해요. 잘못 배웠으면 눌러서 지우면 돼요 (다음에 새로 배워요).", 12.5f, GRAY, false);
         if (rs.isEmpty() && ts.isEmpty())
-            text("아직 없어요. 말로: '기억해, 내 파일에서 삭제는 파일을 길게 누르면 나와'. 보여 주기: '가르쳐 줄게 중복 파일 지우기' → 직접 하고 얼굴 눌러 [✅ 다 했어요]. "
+            text((sp.isEmpty() && ro.isEmpty() ? "아직 없어요. 시킨 일이 되면 저절로 기억해요. " : "") + "말로: '기억해, 내 파일에서 삭제는 파일을 길게 누르면 나와'. 보여 주기: '가르쳐 줄게 중복 파일 지우기' → 직접 하고 얼굴 눌러 [✅ 다 했어요]. "
                     + "코치가 막히면 다음 말로 방법을 알려 주셔도 돼요.", 12.5f, GRAY, false);
         for (int i = 0; i < rs.size(); i++) {
             final int k = i;
