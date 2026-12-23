@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 41,
- "version_name": "1.41",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v41.bin",
- "sha256": "8ea5a4157c704d1698fb86b163af3b0e6d0e20b8d1b5f217d05edf98dc66edd5",
- "size": 837201,
- "notes": "승인 뒤 스스로 멈추던 문제 고침, 멈춘 까닭을 기록에 남김",
- "published_at": "2026-12-23 11:25",
+ "version_code": 42,
+ "version_name": "1.42",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v42.bin",
+ "sha256": "6ce2bb4944581d1d7be25efa0a0c18ac5eeebaed6d6bd1d0bdd44d6fd132de02",
+ "size": 845393,
+ "notes": "예약 신청서의 필수 확인 칸을 화면을 보고 찾아 체크합니다",
+ "published_at": "2026-12-23 11:54",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "a2f7a6765fe03c23a03dc723965e0be62337ecd7934d9a3d41ae88aa7c03475b"
+ "apk_sha256": "be35a9b6de8f887df0b775f21fa806bb5941f88a8938a1a258e5d7b0a2fad7ba"
 }
