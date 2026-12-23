@@ -768,6 +768,58 @@ public class CoachTests {
         java.time.LocalDate day = java.time.LocalDate.of(2026, 12, 23);
         CoachStep.Move p = CoachStep.next(r, s, 932, 672, r.mem, day), q = CoachStep.next(r, s, 932, 672, r.mem, day);
         check("인원은 짧게 한 번, 날짜는 다시 누르지 않고 바로 시간 (영상에서는 여기서 14초를 기다림)", p != null && p.kind.equals("choose") && p.why.equals("인원 4명") && p.max > 0 && p.max <= 300 && q != null && q.why.startsWith("시간 오후 1시"), (p == null ? "" : p.why + p.max) + " > " + (q == null ? "" : q.why));
+        // 확인 창에 2명으로 나온 뒤: 이미 골라진 4명은 눌러도 소용없으니 옆 인원을 눌렀다가 다시
+        for (boolean lit : new boolean[]{false, true}) {
+            r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+            r.kind = "catch";
+            r.mem.shop = r.mem.reserve = r.mem.sheet = true;
+            r.mem.shake = 1;
+            for (CoachStep.Cell x : s) if (x.s().equals("4명")) x.on = lit;
+            p = CoachStep.next(r, s, 932, 672, r.mem, day);
+            String one = p == null ? "모름" : p.kind + ":" + s.get(p.cell).s() + " " + p.max;
+            for (CoachStep.Cell x : s) if (x.s().equals("4명")) x.on = false;
+            q = CoachStep.next(r, s, 932, 672, r.mem, day);
+            check("확인 창에 다른 인원이 나왔으면 옆 인원을 눌렀다가 다시 4명 (골라진 표시가 " + (lit ? "보임" : "안 보임") + ")", one.matches("choose:[35]명 \\d+") && q != null && q.why.equals("인원 4명") && r.mem.shake == 0, one + " > " + (q == null ? "모름" : q.why));
+        }
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.kind = "catch";
+        r.mem.shop = r.mem.reserve = r.mem.sheet = true;
+        r.mem.shake = 2;
+        p = CoachStep.next(r, s, 932, 672, r.mem, day);
+        check("날짜가 다르게 나왔으면 옆 날짜를 눌렀다가 다시", p != null && p.kind.equals("choose") && CoachStep.sameDate(s.get(p.cell).desc.isEmpty() ? s.get(p.cell).s() : s.get(p.cell).desc, java.time.LocalDate.of(2026, 12, 25), day), p == null ? "모름" : p.why);
+
+        // 예약 창이 열린 앱이 있었으면 '전화로만'이라고 하지 않는다 (가짜 폰 race: 방금 예약한 가게를 "전화로만 받아요"라고 함)
+        r = req("송도갈비 문정점", "2026-12-24", "13:00", 4);
+        r.facts.put(CoachBook.fact("송도갈비 문정점", "map"), "온라인 예약은 없고 전화 예약만 받아요.");
+        r.tel = "02-000-0000";
+        check("온라인 예약을 받는 앱이 하나도 없을 때만 '전화로만'", CoachBook.failHead(r).contains("전화로만"), CoachBook.failHead(r));
+        r.open = "캐치테이블";
+        check("캐치테이블 예약 창이 열렸으면 '캐치테이블에서 받는 곳인데 끝까지 못 했어요'", !CoachBook.failHead(r).contains("전화로만") && CoachBook.failHead(r).contains("캐치테이블에서 예약을 받는 곳"), CoachBook.failHead(r));
+
+        r.open = "";
+        r.shut = "캐치테이블";
+        check("가게가 보이는데 못 열었으면 '전화로만'이 아니라 그대로 말함", !CoachBook.failHead(r).contains("전화로만") && CoachBook.failHead(r).contains("눌러도 열리지 않아서"), CoachBook.failHead(r));
+
+        // 눌러도 안 열리는 가게: 검색어마다 되풀이하지 않는다 (가짜 폰에서 2분)
+        java.util.List<CoachStep.Cell> list = real(CoachScreens.CT_PINS);
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.kind = "catch";
+        r.query = "문정 송도갈비";
+        r.searched = true;
+        r.more.add("송도갈비 문정");
+        r.mem.hits = r.mem.hitsAll = 3;
+        q = CoachStep.next(r, list, 475, 750, r.mem, day);
+        check("세 번 눌러도 안 열리면 다시 검색", q != null && q.kind.equals("requery") && q.why.startsWith("가게를 세 번"), q == null ? "모름" : q.kind + " " + q.why);
+        r.mem = new CoachStep.Mem();
+        r.mem.hits = 2;
+        r.mem.hitsAll = 5;
+        r.more.clear();
+        q = CoachStep.next(r, list, 475, 750, r.mem, day);
+        String help = q == null ? "모름" : q.kind + " " + q.why;
+        q = CoachStep.next(r, list, 475, 750, r.mem, day);
+        check("모두 다섯 번이면 한 번 눌러 달라고 하고, 그래도면 그만", help.startsWith("help '문정송도갈비") && q != null && q.kind.equals("end") && q.why.contains("열리지 않음"), help + " > " + (q == null ? "모름" : q.kind + " " + q.why));
+        check("눌러 주셨는지: 같은 목록이면 아직, 가게 화면이면 넘어감", !CoachStep.opened(list, list, 750) && CoachStep.opened(list, real(CoachScreens.CT_SHOP), 750), "");
+
         r = req("문정송도갈비", "2026-12-24", "20:30", 4);
         r.kind = "catch";
         r.mem.shop = r.mem.preset = r.mem.people = true;
@@ -1033,6 +1085,21 @@ public class CoachTests {
         for (int i = 0; i < 40; i++) did.add("'아주 긴 이름의 단추 " + i + "' 누름");
         check("길어도 240자를 넘지 않고 가장 최근 것이 남음 (PC 가 한 줄을 240자에서 자름)", CoachPolicy.didLine(did).length() <= 240 && CoachPolicy.didLine(did).contains("단추 39"), CoachPolicy.didLine(did).length() + "");
         check("숫자만 바뀌는 단추의 되묻기에는 PC 의 되풀이 막기 말이 없음", !java.util.regex.Pattern.compile("\\(코치\\s*:[^)]*(?:다른\\s*방법|화면이\\s*바뀌지|2번\\s*했는데)").matcher(CoachPolicy.manyHint("인원 8명으로", "click '+'", 6)).find(), CoachPolicy.manyHint("인원 8명으로", "click '+'", 6));
+
+        // 학습시키기: 인터넷 페이지로 된 앱 (기록 12:53:59 '취소해줘': 0단계)
+        check("웹 앱이면 처음부터 말로도 된다고 알림", CoachPolicy.teachWebNote("캐치테이블").contains("말로 알려") && CoachPolicy.teachWebNote("").isEmpty(), "");
+        check("알려 준 예시 그대로 말하면 설명으로 알아들음", CoachPolicy.looksLikeHint("예약 내역에서 그 가게를 누르고 취소를 눌러") && CoachPolicy.teachWebEnd("캐치테이블").contains("예약 내역에서 그 가게를 누르고 취소를 눌러"), "");
+
+        // PC 가 답을 못 했다는 표시는 정해진 코드일 때만
+        try {
+            check("no_model·bad_json 은 답 못 함", CoachPolicy.noAnswer(new org.json.JSONObject().put("ok", true).put("reason", "no_model")).equals("no_model") && CoachPolicy.noAnswer(new org.json.JSONObject().put("reason", "bad_json")).equals("bad_json"), "");
+            check("사람 말로 적은 까닭은 모델이 답한 것", CoachPolicy.noAnswer(new org.json.JSONObject().put("reason", "로그인이 필요해요")).isEmpty(), "");
+            org.json.JSONArray l = new org.json.JSONArray().put(new org.json.JSONObject().put("type", "type_text").put("text", "뉴스")).put(new org.json.JSONObject().put("type", "wait").put("ms", 300));
+            java.util.List<CoachPolicy.Action> acts = CoachPolicy.actions(l);
+            check("뒤에 '기다리기'가 붙어도 글 넣기가 마지막 할 일", acts.size() == 2 && acts.get(0).last && acts.get(1).at == 1, "");
+        } catch (org.json.JSONException e) {
+            check("PC 답 읽기", false, e.toString());
+        }
 
         // 배운 길에 '된 방법'이 남는다
         CoachMemo.Act x = new CoachMemo.Act();
@@ -1858,8 +1925,8 @@ public class CoachTests {
             CoachBook.Req r = req("문정송도갈비", d, t, 4);
             go(r, CoachScreens.CT_FORM, 2);
             go(r, CoachScreens.CT_VISIT, 2);
-            return go(r, CoachScreens.CT_FORM, 2);
-        }).get().equals("choose:4 명@552 > choose:오후 1:00@625"), "");
+            return go(r, CoachScreens.CT_FORM, 3);
+        }).get().matches("choose:[35] 명@552 > choose:4 명@552 > choose:오후 1:00@625"), ""); // 1.36 이미 골라진 4명을 또 누르면 아무 일이 없어, 옆 인원을 눌렀다가
         a = go(req("문정송도갈비", d, t, 2), CoachScreens.CT_VISIT, 5);
         check("확인 창이 다 맞으면 확인 — 안 넘어가면 한 번 더, 그래도면 눌러 달라고 부탁, 그다음엔 멈춤 (1.36)", a.startsWith("press:확인@682 > press:확인@682 > help:확인@682 > end:"), a);
         check("시간·날짜가 다르면 확인 안 누름", go(req("문정송도갈비", d, "18:00", 2), CoachScreens.CT_VISIT, 2).equals("wait > tap:취소@682") && go(req("문정송도갈비", "2026-12-24", t, 2), CoachScreens.CT_VISIT, 2).equals("wait > tap:취소@682"), "");

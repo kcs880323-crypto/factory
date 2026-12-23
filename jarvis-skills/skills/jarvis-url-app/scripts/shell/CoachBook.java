@@ -65,6 +65,7 @@ final class CoachBook {
         long okAt;          // 1.35 확인 카드에서 '약관 동의·예약하기·예약 확정'까지 한 번에 승인받은 때
         boolean fast;       // 1.35 기억해 둔 가게로 바로 연 것인지
         boolean listed;     // 1.36 마지막 단추를 누른 뒤 앱의 예약 목록에 그 예약이 들어간 것을 봄
+        String open = "", shut = ""; // 1.36 예약 창까지 열린 앱 · 가게가 보이는데 못 연 앱 (그런 앱이 있으면 '전화로만 받아요'라고 하지 않는다)
         boolean own;        // 1.36 이 앱에서 끝낸 까닭을 폰이 화면에서 직접 봤는지 (PC 의 AI 가 지어낸 '전화 예약만 받아요'를 그대로 전하지 않게)
         boolean held;       // 1.36 지금 누르는 것이 자리만 잡고 신청서를 여는 단추인지 (CoachStep 이 그 창을 읽고 정함)
         CoachMemo.Spot like; // 1.35 지난번에 예약한 그 가게 (모르는 시간·인원을 '지난번처럼'으로 채울 때)
@@ -852,6 +853,15 @@ final class CoachBook {
         r.places.clear();
     }
 
+    /** 1.36 끝내 못 했을 때의 첫 줄: 예약 창이 열린 앱이 있었으면 '전화로만 받아요'가 아니다. */
+    static String failHead(Req r) {
+        if (r.place.isEmpty()) return when(r) + "으로 예약되는 곳을 찾지 못했어요. 예약하지 않았어요.";
+        if (!r.open.isEmpty()) return r.spot() + " " + when(r) + " — " + r.open + "에서 예약을 받는 곳인데 끝까지 하지 못했어요. 예약하지 않았어요.";
+        if (!r.shut.isEmpty()) return r.spot() + " " + when(r) + " — " + r.shut + "에 그 가게가 보이는데 눌러도 열리지 않아서 확인하지 못했어요. 예약하지 않았어요.";
+        if (!r.facts.isEmpty() && !r.tel.isEmpty()) return r.spot() + "은(는) 앱 예약이 안 되고 전화로만 예약을 받아요. 아래 번호를 누르시거나 '전화해 줘'라고 하세요.\n원하신 것: " + when(r);
+        return r.spot() + " " + when(r) + " — 앱에서 예약하지 못했어요.";
+    }
+
     static String askBranch(Req r, String app) {
         List<Branch> l = r.asked;
         String brand = brand(r), w = when(r);
@@ -863,7 +873,7 @@ final class CoachBook {
         }
         StringBuilder t = new StringBuilder();
         if (other) { // 1.29
-            String f = r.facts.isEmpty() || r.place.isEmpty() ? "" : "'" + r.place + "'은(는) 앱으로는 예약을 안 받고 전화로만 받아요" + (r.tel.isEmpty() ? "" : " (📞 " + r.tel + ")") + ".\n";
+            String f = r.facts.isEmpty() || r.place.isEmpty() || !r.open.isEmpty() || !r.shut.isEmpty() ? "" : "'" + r.place + "'은(는) 앱으로는 예약을 안 받고 전화로만 받아요" + (r.tel.isEmpty() ? "" : " (📞 " + r.tel + ")") + ".\n";
             t.append(f).append(app).append("에는 '").append(f.isEmpty() ? brand : r.place).append("'이(가) 안 보이고, ");
             if (l.size() == 1) t.append("이름이 비슷한 '").append(l.get(0).name).append("'이(가) 있어요. 여기로 예약할까요?");
             else t.append("이름이 비슷한 곳이 ").append(l.size()).append("곳 있어요. 어디로 예약할까요?");

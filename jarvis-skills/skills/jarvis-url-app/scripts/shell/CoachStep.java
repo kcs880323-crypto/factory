@@ -88,6 +88,7 @@ final class CoachStep {
         String tel = "", from = "", label = "", seen = "", old = "", title = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
         boolean blind; // 1.32 골라진 날이 표시되지 않는 달력인지
         int hits; // 1.34 가게 줄을 누른 횟수
+        int hitsAll, shopHelps; // 1.36 다시 검색한 것까지 모두 합쳐 누른 횟수 · 가게를 눌러 달라고 부탁한 횟수
         long hitAt; // 1.36 그때
         boolean mid; // 1.35 가게 줄을 가운데로 옮겨 봤는지
         String tapped = ""; // 1.34 가게 줄을 누를 때의 화면
@@ -103,6 +104,7 @@ final class CoachStep {
         long choseAt; // 1.35 날짜·인원을 고른 때 (그 뒤에 뜬 시간표만 믿는다)
         boolean gap; // 1.35 그 뒤에 시간표가 한 번 비었는지 (= 새로 불러왔다)
         final java.util.Map<String, String> secOf = new java.util.HashMap<>(); // 1.35 신청서 글 → 묶음
+        int shake; // 1.36 확인 창에 다르게 나온 것 (1 인원 · 2 날짜) — 화면에는 맞게 골라져 있으므로 옆의 것을 눌렀다가 다시 고른다
         boolean preset; // 1.36 주소로 열어 날짜·인원이 이미 골라진 채인지 (확인 창이 다르다고 하면 끈다)
         long askAt, pressAt; // 1.36 '방문이 맞으신가요' 창을 처음 본 때 · 그 창의 [확인]을 누른 때
         int oks, helps; // 1.36 [확인]을 누른 횟수 · 직접 눌러 달라고 부탁한 횟수
@@ -549,7 +551,7 @@ final class CoachStep {
         return out;
     }
 
-    private static boolean sameDate(String s, LocalDate want, LocalDate today) {
+    static boolean sameDate(String s, LocalDate want, LocalDate today) {
         if (s.matches("^오늘.*") && want.equals(today) || s.matches("^내일.*") && want.equals(today.plusDays(1)) || s.matches("^모레.*") && want.equals(today.plusDays(2))) return true;
         Matcher m = FULL.matcher(s);
         while (m.find()) if ((m.group(1) == null || Integer.parseInt(m.group(1)) == want.getYear()) && Integer.parseInt(m.group(2)) == want.getMonthValue() && Integer.parseInt(m.group(3)) == want.getDayOfMonth()) return true;
@@ -1098,6 +1100,11 @@ final class CoachStep {
         for (int i : cells) {
             boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
             if (!CoachBook.fits(r, c.get(i).s())) continue; // 1.34 말하지 않은 지점은 누르지 않는다 (문정역을 부탁했는데 '송파가락점'을 눌렀다)
+            if (here && m.hitsAll >= 5) { // 1.36 (가짜 폰: 눌러도 안 열리는 목록에서 검색어마다 되풀이해 2분) 다섯 번까지만 누르고, 찰스님께 한 번 부탁한 뒤 다음 앱으로
+                String shop = "'" + CoachPolicy.cut(c.get(i).s(), 24) + "'";
+                return m.shopHelps++ < 1 ? new Move(HELP, i, shop) : new Move(END, i, "가게 " + shop + "을(를) 여러 번 눌러도 열리지 않음");
+            }
+            if (here && m.hits >= 3 && !r.more.isEmpty()) return new Move(REQUERY, -1, "가게를 세 번 눌러도 안 열림 → '" + r.more.get(0) + "'(으)로 다시 검색");
             if (here && !m.mid && (c.get(i).cy() > H * 0.92 || covered(c, i) || barred(c, i))) { // 1.35 맨 아래에 걸쳤거나 다른 단추에 덮임 → 먼저 가운데로
                 m.mid = true;
                 return new Move(MIDDLE, i, "가게 줄이 가려져 있어 화면 가운데로 옮김");
@@ -1106,6 +1113,7 @@ final class CoachStep {
                 m.tapped = key;
                 m.hitAt = now();
                 m.hits++;
+                m.hitsAll++;
                 return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");
             }
         }
@@ -1116,6 +1124,19 @@ final class CoachStep {
             m.sheets = Math.max(m.sheets, 3);
         }
         return null;
+    }
+
+    /** 1.36 찰스님이 가게를 눌러 주신 뒤인지: 가게 화면이 되었거나, 앞 화면의 글이 거의 남아 있지 않다. */
+    static boolean opened(List<Cell> was, List<Cell> c, int H) {
+        if (c.isEmpty()) return false;
+        if (detail(c, H) && !detail(was, H)) return true;
+        Set<String> a = new HashSet<>(), b = new HashSet<>();
+        for (Cell x : was) if (!x.s().isEmpty()) a.add(x.s());
+        for (Cell x : c) if (!x.s().isEmpty()) b.add(x.s());
+        if (a.isEmpty() || b.isEmpty()) return false;
+        int kept = 0;
+        for (String s : a) if (b.contains(s)) kept++;
+        return kept * 10 < a.size() * 4;
     }
 
     private static boolean exact(List<Cell> c, String name, double top, double bottom) {
@@ -1200,10 +1221,33 @@ final class CoachStep {
         String what = !pOk ? "인원이 " + r.people + "명이 아니라 " + ppl + "명" : !tOk ? "시간이 " + CoachBook.clock(r.time) + "가 아니라 " + CoachBook.clock(time) : "날짜가 '" + day + "'";
         if (no < 0 || m.redo++ >= 2) return new Move(END, at, "확인 창에 " + what + "으로 나와서 멈춤 (누르지 않음)");
         m.people = m.date = m.time = m.preset = false;
+        m.shake = !pOk ? 1 : !tOk ? 0 : 2;
         m.askAt = 0;
         m.swipes = 0;
         m.tried.clear();
         return new Move(TAP, no, "확인 창에 " + what + "으로 나옴 → 취소하고 다시 고름");
+    }
+
+    /** 1.36 고를 수 있는 옆 인원 (4명이면 5명, 없으면 3명). 없으면 -1. */
+    private static int beside(List<Cell> c, List<Integer> pc, int people) {
+        int up = -1, down = -1;
+        for (int i : pc) {
+            Matcher x = PEOPLE.matcher(c.get(i).s());
+            if (!x.matches() || covered(c, i) || !live(c, i) || OFF.matcher(c.get(i).s()).find()) continue;
+            int n = Integer.parseInt(x.group(1));
+            if (n == people + 1) up = i;
+            else if (n == people - 1) down = i;
+        }
+        return up >= 0 ? up : down;
+    }
+
+    /** 1.36 고를 수 있는 옆 날짜 (다음 날, 없으면 앞날). 없으면 -1. */
+    private static int besideDay(List<Cell> c, LocalDate want, LocalDate today) {
+        for (LocalDate d : new LocalDate[]{want.plusDays(1), want.minusDays(1)}) {
+            int i = d.isBefore(today) ? -1 : dateCell(c, d, today)[0];
+            if (i >= 0 && live(c, i) && !OFF.matcher(c.get(i).s() + " " + c.get(i).desc).find()) return i;
+        }
+        return -1;
     }
 
     private static final Pattern IN_PEOPLE = Pattern.compile("(?<!\\d)(\\d{1,2}) ?명"), IN_CLOCK = Pattern.compile("(오전|오후) ?\\d{1,2}(:\\d{2}|시( ?\\d{1,2}분)?)|(?<![\\d:])\\d{1,2}:\\d{2}(?![\\d:])"),
@@ -1286,6 +1330,17 @@ final class CoachStep {
             if (on > 0 && on != r.people) {
                 m.people = m.time = false;
                 m.again++;
+            }
+        }
+        if (m.shake > 0) { // 1.36 화면에는 4명인데 확인 창에는 2명 (실제 사이트에서 일곱 번에 한 번): 이미 골라진 단추는 또 눌러도 아무 일이 없다 → 옆의 것을 눌렀다가 다시
+            int near = m.shake == 1 ? beside(c, pc, r.people) : besideDay(c, want, today);
+            if (near >= 0 || m.shake == 1 && pc.size() >= 2 || m.shake == 2 && cal) m.shake = 0;
+            if (near >= 0) {
+                m.people = m.date = m.time = false;
+                m.times.clear();
+                Move y = new Move(CHOOSE, near, "'" + c.get(near).s() + "'(으)로 바꿨다가 다시 고르기 (앱이 앞의 값을 들고 있어서)");
+                y.max = 700;
+                return y;
             }
         }
         // 인원

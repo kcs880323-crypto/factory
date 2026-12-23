@@ -19,7 +19,7 @@ public class CatchApp implements Phone {
     public boolean hid, low; // hid 가게 이름이 위쪽 걸러 보기 줄에 깔림 · low 맨 아래 탭 줄에 깔림 (기록 08:53: 보이는데 눌러도 안 열림)
     public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink, dim; // dim 회색 단추가 꺼진 단추로 읽힘
     // 1.36 영상(2026-12-23 13:22): mute 골라진 날·인원이 표시로 읽히지 않음(찰스님 폰) · race 주소로 연 뒤 시간만 누르면 확인 창에 2명(실제 사이트에서 가끔) · shy [확인]이 코치의 누르기에 안 먹힘(찰스님이 9초 뒤 직접 누름)
-    public boolean mute, race, race2, shy; // race2 인원을 눌러도 첫 확인 창에는 2명 (취소하고 다시 골라야 맞음)
+    public boolean mute, race, race2, race3, shy; // race2 인원을 눌러도 첫 확인 창에는 2명 (취소하고 다시 골라야 맞음) · race3 무엇을 해도 2명. 이미 골라진 인원을 또 누르면 아무 일도 없다
     public String lost = ""; // '방문이 맞으신가요' 창에서 '안 보임'으로 읽히는 글: d 날짜 · t 시간 · p 인원 · k 확인 단추
     public int net = 900;
     final CatchMine mine = new CatchMine(this); // 1.36 예약 목록과 취소
@@ -134,7 +134,7 @@ public class CatchApp implements Phone {
             }
             d = java.util.regex.Pattern.compile("[?&]personCount=(\\d+)").matcher(u);
             if (d.find()) people = Integer.parseInt(d.group(1)); // 실제 사이트에서 확인: 인원도 골라진 채로 열린다
-            stale = race || race2;
+            stale = race || race2 || race3;
             go("shop", 900); // 실제 사이트: 예약 창이 아니라 가게 화면이 뜨고, 요약 칸에 날짜·인원이 이미 골라져 있다
             return;
         }
@@ -420,9 +420,11 @@ public class CatchApp implements Phone {
             final int kk = k;
             int l = 60 + (k - 1) * 145;
             AccessibilityNodeInfo r = btn(back, null, null, l, 960, l + 130, 1060, () -> {
-                if (people != kk) timesAt = System.currentTimeMillis() + net / 2; // 이미 골라진 것을 또 누르면 아무 일도 없다 (영상)
+                if (people != kk) { // 이미 골라진 것을 또 누르면 아무 일도 없다 (영상)
+                    timesAt = System.currentTimeMillis() + net / 2;
+                    if (!race2 && !race3) stale = false;
+                }
                 people = kk;
-                if (!race2) stale = false;
                 ev.add("인원 " + kk + "명");
             });
             r.checkable = !mute;

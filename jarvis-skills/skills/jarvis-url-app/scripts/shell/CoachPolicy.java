@@ -2422,6 +2422,15 @@ final class CoachPolicy {
         return a.type + t + (a.confirmRequired ? " ⚠확인" : "");
     }
 
+    /** 1.36 인터넷 페이지로 된 앱은 누른 곳을 알려 주지 않을 때가 있다 → 처음부터 알린다. */
+    static String teachWebNote(String app) {
+        return app.isEmpty() ? "" : "'" + cut(app, 20) + "'은(는) 화면이 인터넷 페이지라 누르신 곳이 안 보일 수 있어요 — 아래에 '👀 1) …'이 안 뜨면 [✅ 다 했어요]를 누르고 말로 알려 주세요.\n";
+    }
+
+    static String teachWebEnd(String app) {
+        return "'" + cut(app, 20) + "'은(는) 화면이 인터넷 페이지라, 누르신 곳을 폰이 저에게 알려 주지 않았어요.\n🎙 말로 알려 주시면 그대로 해 보고, 되면 기억할게요 — 예: '예약 내역에서 그 가게를 누르고 취소를 눌러'.";
+    }
+
     /** 1.36 한 동작을 PC 에 알려 줄 말로 ("" = 알리지 않음). */
     static String didText(Action a) {
         if (a == null) return "";
