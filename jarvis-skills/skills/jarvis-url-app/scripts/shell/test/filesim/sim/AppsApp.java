@@ -304,6 +304,19 @@ public class AppsApp implements Phone {
             weather(p);
         } else if (app.equals(PIX)) {
             picmap(p);
+            if (pix.contains("byid") && p.equals("main")) { // 이름은 없지만 누를 수 있는 칸이 있음 (PC 가 칸 번호로 짚음)
+                int[] b = pixButton();
+                AccessibilityNodeInfo e = node("", null, "btn_rv", b[0], b[1], b[2], b[3]);
+                e.click = e.focus = true;
+                e.on = x -> {
+                    if (x == 16) {
+                        ev.add("칸으로 누름 btn_rv");
+                        go(PIX, "reviews", 300);
+                    }
+                    return true;
+                };
+                top.add(e);
+            }
         } else if (app.equals(MEMO)) {
             if (p.equals("main")) {
                 button("새 메모", "new_memo", 900, 1040, () -> go(MEMO, "edit", 300));

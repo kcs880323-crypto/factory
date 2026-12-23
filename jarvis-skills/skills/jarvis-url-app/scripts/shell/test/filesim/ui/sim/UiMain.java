@@ -362,6 +362,77 @@ public class UiMain {
         call("finishTeach");
         check("0단계면 까닭과 말로 알려 주는 길", text("bText").contains("인터넷 페이지") && text("bText").contains("예약 내역에서"), text("bText"));
         check("바로 말로 알려 주시면 그 일의 설명으로 받음", "취소해줘".equals(get("stuckGoal")) && (long) get("stuckAt") > 0, get("stuckGoal"));
+
+        System.out.println("화면 사진 (1.38)");
+        List<JSONObject> got = Collections.synchronizedList(new ArrayList<>());
+        com.sun.net.httpserver.HttpServer pc = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        pc.createContext("/", x -> {
+            JSONObject b = new JSONObject(new String(x.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            byte[] out = new JSONObject().put("state", "tip").put("used_vision", !b.optString("screenshot_b64").isEmpty()).put("tip", new JSONObject().put("title", "쿠폰").put("tip", "그림 속 쿠폰은 오늘 밤 12시에 끝나요.").put("action", "쿠폰 받기 누르기")).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, out.length);
+            x.getResponseBody().write(out);
+            x.close();
+            got.add(b);
+        });
+        pc.start();
+        cfg.set(null, new JSONObject().put("_origin", "http://127.0.0.1:" + pc.getAddress().getPort()));
+        float[] seen = {-1, -1};
+        class Drawn extends Screen { // 글은 적고 그림이 있는 화면
+            Drawn(String p, String... t) {
+                super(p, t);
+            }
+
+            public List<AccessibilityWindowInfo> windows() {
+                AccessibilityWindowInfo w = new AccessibilityWindowInfo();
+                w.r = root();
+                w.act = true;
+                return Collections.singletonList(w);
+            }
+
+            public java.awt.image.BufferedImage picture(boolean window, int[] err) {
+                try {
+                    seen[0] = face.getAlpha();
+                    seen[1] = ((View) get("balloon")).getAlpha();
+                } catch (Exception ignored) {
+                }
+                java.awt.image.BufferedImage i = new java.awt.image.BufferedImage(1080, 2340, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                java.awt.Graphics2D g = i.createGraphics();
+                for (int k = 0; k < 10; k++) {
+                    g.setColor(new java.awt.Color(40 + k * 20, 200 - k * 15, 90));
+                    g.fillRect(k * 100, 300 + k * 150, 300, 200);
+                }
+                return i;
+            }
+        }
+        ap.put("com.example.event", "이벤트");
+        Object[][] cases = { // 앱, 글, 자동인지, 카톡 읽기, 설정 켬, 사진이 가야 하는지
+                {"✨ 지금 봐줘 → 사진도 같이", "com.example.event", "이벤트", false, false, true, true},
+                {"자동으로 볼 때는 글자만", "com.example.event", "이벤트", true, false, true, false},
+                {"카톡은 화면 읽기를 켜셨어도 글자만", "com.kakao.talk", "안녕하세요", false, true, true, false},
+                {"설정에서 끄면 글자만", "com.example.event", "이벤트", false, false, false, false},
+                {"전화번호가 보이는 화면은 글자만", "com.example.event", "문의 010-1234-5678", false, false, true, false}};
+        for (Object[] k : cases) {
+            clean();
+            got.clear();
+            seen[0] = seen[1] = -1;
+            face.setAlpha(0.55f);
+            p.edit().putBoolean("eyes", (boolean) k[5]).putBoolean("kakao_read", (boolean) k[4]).apply();
+            Class<?> pol = Class.forName("app.jarvis.urlapp.CoachPolicy");
+            Field kr = pol.getDeclaredField("kakaoRead");
+            kr.setAccessible(true);
+            kr.set(null, k[4]);
+            screen(new Drawn((String) k[1], (String) k[2]), (String) k[1]);
+            if ((boolean) k[3]) call("analyze", call("capture", null, false), false);
+            else call("lookNow");
+            for (int i = 0; i < 100 && (got.isEmpty() || (boolean) get("analyzing")); i++) Thread.sleep(50);
+            JSONObject b = got.isEmpty() ? new JSONObject() : got.get(0);
+            boolean pic = !b.optString("screenshot_b64").isEmpty();
+            check((String) k[0], !got.isEmpty() && b.optBoolean("manual") != (boolean) k[3] && pic == (boolean) k[6] && (pic ? b.optInt("screen_w") > 0 && b.optInt("screen_h") == 2340 : seen[0] < 0), got.size() + " " + pic + " " + b.optInt("screen_w") + "×" + b.optInt("screen_h"));
+            if (pic) check("그림 속의 것을 짚은 팁도 보여 줌", text("bText").contains("쿠폰은 오늘 밤"), text("bTitle") + "/" + text("bText"));
+            if (pic && android.os.Build.VERSION.SDK_INT < 34) check("옛 폰: 찍는 동안 얼굴·말풍선을 감추고, 끝나면 흐리기 그대로", seen[0] == 0 && seen[1] <= 0 && face.getAlpha() == 1f || seen[0] == 0 && face.getAlpha() > 0.5f, seen[0] + "," + seen[1] + " → " + face.getAlpha());
+            if (pic && android.os.Build.VERSION.SDK_INT >= 34) check("새 폰: 창만 찍으니 얼굴을 감추지 않음", seen[0] > 0.5f, seen[0]);
+        }
+        check("찍은 그림은 다 버림", android.graphics.Bitmap.live.isEmpty() && android.hardware.HardwareBuffer.open == 0, android.graphics.Bitmap.live.size() + "," + android.hardware.HardwareBuffer.open);
         System.out.println("화면 부품 시험: " + ok + "개 통과, " + bad + "개 실패");
         System.exit(bad == 0 ? 0 : 1);
     }

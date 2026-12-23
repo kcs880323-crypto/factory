@@ -3219,6 +3219,13 @@ public class CoachService extends AccessibilityService {
 
     private String click(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd, boolean longPress) {
         tapped = null;
+        Integer known = a.vision && pressTarget == null && s != null && !a.targetId.isEmpty() ? s.index.get(a.targetId) : null;
+        if (known != null) try { // PC 가 칸 번호도 줬으면 자리보다 그 칸이 먼저 (요청서 4번)
+            AccessibilityNodeInfo n = s.refs.get(known);
+            if (n.refresh() && shown(n)) pressTarget = n;
+        } catch (RuntimeException ignored) {
+            // 사라짐 → 사진 자리로
+        }
         if (a.vision && pressTarget == null) { // 1.38
             String e = eyeClick(a, s, cmd, longPress);
             if (!EYE_NODE.equals(e)) {
