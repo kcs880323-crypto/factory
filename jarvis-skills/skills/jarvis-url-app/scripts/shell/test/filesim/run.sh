@@ -9,14 +9,18 @@
 #   상황(붙여 쓸 수 있음): plain · slow 가게가 4초 뒤 열림 · dead 눌러도 안 열림 · direct 이름으로 검색하면 바로 가게 · half 반쪽 창 · miss 첫 검색에 그 지점 없음 · none 아예 없음 · book 예약 단추 있음 · sep 이름·업종 따로 · mapo 캐치테이블 없음 · nav 네이버 앱도
 #   ct 를 붙이면 실제 신청서까지 흉내 낸 캐치테이블(예: "ct yes sure"): yes 카드 승인 · agree/sure/ask/pay 신청서 모양 · full 그 시간 자리 없음 · late/lag/dim/nolink/nochk/nostate · mute/race/race2/race3/shy/lostdtpk 1.36 영상의 확인 창 · '+'로 시작하는 말은 새로 시킨 두 번째 예약(기억한 것으로)
 #   row 화면보다 긴 인원·시간 줄(화면 끝에서 밀면 뒤로 가기, 1.43) · frozen 줄이 손가락으로 안 넘어감 · slip 옆 인원이 눌림
+#   추천해서 예약(1.44, 말에 가게 이름이 없을 때): row 와 함께 noslot 그 시간 자리 없음 · nodate 목록에 시간이 안 나옴 · liar 목록엔 있다는데 들어가면 없음 · empty 결과 없음 · applywin 시간을 고르면 '예약 신청' 창이 먼저
+#   네이버 예약 창(1.44, mapo-book-yes- 뒤에): bkok · bkstale 옛 화면이 읽힘 · bkveil '안 보임' 표시 · bknever 끝내 안 읽힘(사진을 보는 가짜 PC, -offby 다른 시간을 고르려 함) · -onestep 시간 다음이 바로 마지막 단추
 #   behind 실제 신청서 모양(이름 없는 체크 칸 위에 뒤 화면의 링크가 겹쳐 읽히고, 빠진 칸이 있으면 말없이 화면만 올라감) · nobox 칸이 글로 안 읽힘 · unsaid '[필수]' 글이 없음 · skip/skip2 체크 누르기가 사라짐
 #   1.39 poster@shop|sheet|form 글이 안 읽히는 그림 광고가 덮음 · seeing 사진을 보는 PC 를 켬 (press 를 붙이면 광고의 X 를 '예약하기'라고 답함 → 확인 카드가 떠야 함)
 # 예약 취소 (1.36, PC 꺼짐): bash run.sh undo <상황> "취소해줘" ["이어서 할 말"…]   예) bash run.sh undo log-cover "취소해줘"
 #   상황: log 코치로 한 예약 · old 어제 것 · app 직접 하신 예약 · gone 기록만 있음 · two/same/both 예약이 둘 · start/detail/ct 그 화면을 보고 있음 · no 카드에 '하지 않기' · nav 네이버 (자세한 것은 sim/UndoMain.java 와 CatchMine·NaverMine 위쪽)
+#   1.44: slide 사유 창이 올라오는 중 · dot 그려진 동그라미만 눌림
 #   앱의 모양: on cover stuck nolist dead far split fee loss fail logout ring noring stale late nodock · nfee nlogin nempty nwhy nfail
 # 아무 일이나: bash run.sh goal <상황> "말" "!말" "@1" …   (! 홈으로 간 뒤 시킴 · @N 사용자가 화면의 N번째 것을 누름 · 가짜 PC 는 한 번 묻는 데 4초)  상황: plain · renamed 메뉴 이름이 바뀜 · video · deaf 손가락이 안 먹음 · dark · off PC 꺼짐
 #   1.36: multi 한 답에 여러 동작 · pc26 답마다 2.6초 · blank/blank2/okfalse 모델이 답을 못 함 · noime · slowopen · 처음 보는 날씨 앱의 안 먹는 단추 xslow/xleft/xouter/xbar/xhand/xcover/xlate/xtiny(-banner) (자세한 것은 sim/GoalMain.java 위쪽)
 #   1.38 그림으로만 된 지도 앱: bash run.sh goal "pix-pc26" "그림지도에서 리뷰 보여 줘"   pix 뒤에 two icon move dead live keys secure black phone red(-pay·-del) · noname · byid 칸 번호도 옴 · wrong 자리 값이 틀림 · blindpc · noeyes 설정에서 끔
+#   1.44 편지함이 든 포털 앱: mail · mailstale 넘어가도 옛 화면 글 · maildead 끝까지 옛 화면 글   예) goal mailstale "편지함 들어가서 최근 편지 요약해줘"
 # 말풍선·중요 카톡 카드·제안: bash run.sh ui   (화면 부품까지 흉내 — 일하는 중에 온 카톡, 잠금 화면, 닫으면 뜸하게)
 # 준비물: URL_APP_TC(android.jar 이 있는 도구 폴더), JSON_JAR(json-20240303.jar)
 set -e
