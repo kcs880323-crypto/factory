@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 42,
- "version_name": "1.42",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v42.bin",
- "sha256": "6ce2bb4944581d1d7be25efa0a0c18ac5eeebaed6d6bd1d0bdd44d6fd132de02",
- "size": 845393,
- "notes": "예약 신청서의 필수 확인 칸을 화면을 보고 찾아 체크합니다",
- "published_at": "2026-12-23 11:54",
+ "version_code": 43,
+ "version_name": "1.43",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v43.bin",
+ "sha256": "e9e12eeffa9bb23646c868459c302af2bc8aee99e929e374f00efc1fb7022988",
+ "size": 849489,
+ "notes": "예약 화면에서 시간·인원 줄을 넘기는 방법 개선, 화면 제안 응답 속도 개선",
+ "published_at": "2026-12-23 13:22",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "be35a9b6de8f887df0b775f21fa806bb5941f88a8938a1a258e5d7b0a2fad7ba"
+ "apk_sha256": "40e874796073b57d5060b9c8922d23e8162b9d7fc90c7b1a489c96e60ef759c7"
 }
