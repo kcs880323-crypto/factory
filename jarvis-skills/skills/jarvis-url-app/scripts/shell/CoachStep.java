@@ -89,6 +89,7 @@ final class CoachStep {
         final Set<String> signedBox = new HashSet<>(); // 1.35 승인받고 체크한 약관
         String sec = "", ask = "", bottom = "", old2 = ""; // 1.35 신청서에서 지금 보는 묶음 · 그 묶음의 질문 · 맨 아래까지 봤는지 보려고 · 날짜·인원을 고르기 전의 시간표
         long choseAt; // 1.35 날짜·인원을 고른 때 (그 뒤에 뜬 시간표만 믿는다)
+        boolean gap; // 1.35 그 뒤에 시간표가 한 번 비었는지 (= 새로 불러왔다)
         final java.util.Map<String, String> secOf = new java.util.HashMap<>(); // 1.35 신청서 글 → 묶음
 
         /** 1.35 기다리기 횟수들. 화면이 바뀌자마자 다시 보므로, 실제로 기다린 시간이 모일 때만 횟수가 늘게 되돌린다. */
@@ -156,6 +157,24 @@ final class CoachStep {
             a.enabled &= u.enabled;
             u.text = "";
             u.click = false;
+        }
+        for (int i = 0; i + 1 < c.size(); i++) { // 1.35 신청서는 '[필수]' + '개인정보 제3자 제공' + ' 동의' 로 쪼개져 읽힌다 (실제 화면) → 한 줄로
+            Cell a = c.get(i);
+            if (a.edit || a.box || a.radio || !a.s().matches("\\[(필수|선택)\\]")) continue;
+            StringBuilder b = new StringBuilder(a.s());
+            for (int k = i + 1; k < c.size() && k <= i + 4; k++) {
+                Cell y = c.get(k);
+                if (y.edit || y.box || y.radio || y.click && !a.click || y.s().isEmpty() || y.t >= a.b || y.b <= a.t || y.l < a.l - 4 || y.s().matches("\\[(필수|선택)\\].*")) break;
+                b.append(' ').append(y.s());
+                a.r = Math.max(a.r, y.r);
+                a.b = Math.max(a.b, y.b);
+                a.on |= y.on;
+                a.enabled &= y.enabled;
+                y.text = y.desc = "";
+                y.click = false;
+            }
+            a.text = b.toString();
+            a.desc = "";
         }
         for (int i = 0; i + 1 < c.size(); i++) { // ③ 네이버 달력 제목 '2026' + '. ' + '12'
             Cell a = c.get(i);
@@ -649,7 +668,7 @@ final class CoachStep {
     }
 
     /** 검색칸 말고 화면 글에 그 가게 이름이 있는지 (방문 확인 창). */
-    private static boolean titled(List<Cell> c, String name) {
+    static boolean titled(List<Cell> c, String name) {
         Pattern p = named(name);
         for (Cell x : c) if (!x.edit && p.matcher(x.s()).find()) return true;
         return false;
@@ -711,7 +730,8 @@ final class CoachStep {
     static List<String> alike(String name, List<Cell> c, int H) {
         List<String> out = new ArrayList<>();
         String base = base(name), b = flat(base), want = flat(name);
-        if (b.length() < 3 || formish(c) || detail(c, H) && !card(c, base, H)) return out;
+        if (b.length() < 3 || formish(c)) return out;
+        boolean shop = detail(c, H), shut = shop && !card(c, base, H);
         Set<String> have = new HashSet<>();
         for (Cell x : c) {
             if (x.edit || x.cy() < H * 0.13) continue;
@@ -719,6 +739,11 @@ final class CoachStep {
             int half = s.length() / 2;
             if (s.length() > 5 && s.length() % 2 == 1 && s.charAt(half) == ' ' && s.substring(0, half).equals(s.substring(half + 1))) s = s.substring(0, half); // 핀은 이름이 두 번 적힌다
             String f = flat(s);
+            if (!f.equals(want) && s.length() <= 24 && s.length() >= 4 && CoachMemo.same(name, s)) { // 1.35 '문정송도갈비' = 이 앱의 '송도갈비 문정역점'
+                if (!(shop && !card(c, base(s), H)) && have.add(f)) out.add(s);
+                continue;
+            }
+            if (shut) continue;
             if (!f.contains(b) || f.startsWith(want) || !want.equals(b) && f.contains(want) || s.length() > 24 || !s.matches("[가-힣A-Za-z0-9 ()&·]+") || SHOPLESS.matcher(s).find()) continue;
             String rest = f.substring(f.indexOf(b) + b.length());
             if (!rest.isEmpty() && !rest.matches(".*(점|본관|신관|별관|직영)\\)?")) continue;
@@ -910,6 +935,7 @@ final class CoachStep {
             List<String> hm = new ArrayList<>();
             times(c, hm);
             m.old2 = hm.toString();
+            m.gap = hm.isEmpty();
         }
         return mv;
     }
@@ -1081,6 +1107,7 @@ final class CoachStep {
         if (pc.size() < 2 && ts.isEmpty() && !cal) return null;
         m.reserve = m.sheet = true;
         m.opening = 0;
+        m.gap |= m.choseAt > 0 && ts.isEmpty(); // 1.35 고르자마자 시간표가 비었다 = 새로 불러오는 중 (실제 사이트에서 재 보니 0.5초쯤 뒤에 새로 뜬다)
         if (!cal && ts.isEmpty() && pc.size() >= 2 && !m.date && m.settle++ < 2) return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림"); // 1.32 달력이 뜨기 전에 인원을 누르면 처음 값으로 되돌아간다
         if (cal && ts.isEmpty() && !m.date && m.first3 < 3 && !asks(c)) { // 1.32 캐치테이블은 처음 날짜의 시간표가 뜨기 전에 누른 것이 사라진다
             m.first3++;
@@ -1159,9 +1186,9 @@ final class CoachStep {
                 return new Move(CHOOSE, d[0], "날짜 " + want.getMonthValue() + "월 " + want.getDayOfMonth() + "일 (시간표가 그대로라 다시)");
             }
         }
-        if (m.choseAt > 0 && !m.time) { // 1.35 빨리 누르게 되어, 날짜·인원을 고른 뒤 시간표가 새로 뜬 것을 보고 시간을 고른다 (그대로면 1.5초까지만 기다림)
-            if (!ts.isEmpty() && hm.toString().equals(m.old2) && System.currentTimeMillis() - m.choseAt < 1500) return new Move(WAIT, -1, "고른 것에 맞는 시간표로 바뀌기를 기다림");
-            m.choseAt = 0;
+        if (m.choseAt > 0 && !m.time) { // 1.35 빨리 누르게 되어, 날짜·인원을 고른 뒤 시간표가 새로 뜬 것을 보고 시간을 고른다 (그대로면 1.2초까지만 기다림)
+            if (!m.gap && hm.toString().equals(m.old2) && System.currentTimeMillis() - m.choseAt < 1200) return new Move(WAIT, -1, "고른 것에 맞는 시간표로 바뀌기를 기다림");
+            if (!ts.isEmpty()) m.choseAt = 0;
         }
         // 시간 — 날짜와 인원이 맞는 화면에서만 (다른 날의 시간을 고르지 않게)
         if (!m.time && !ts.isEmpty()) {
@@ -1371,6 +1398,8 @@ final class CoachStep {
         return n >= 1 && applyGo(c) >= 0;
     }
 
+    private static final Pattern GUEST = Pattern.compile("로그인하고 ?예약하기|회원 ?가입하며 ?예약하기|비회원(으로)? ?예약하기");
+
     /** 동의하는 글인지 ('[필수] 개인정보 제3자 제공 동의'·'모두 동의합니다.'). */
     private static final Pattern CONSENT = Pattern.compile("동의|약관");
 
@@ -1388,6 +1417,7 @@ final class CoachStep {
         if (r.date.isEmpty() || r.time.isEmpty() || r.people <= 0) return null;
         m.form = m.time = m.sheet = true;
         m.opening = m.after = 0;
+        for (Cell x : c) if (GUEST.matcher(x.s()).matches()) return new Move(END, -1, "로그인이 안 되어 있어서 신청서에서 멈춤"); // 실제 화면: 로그인 전이면 이름·휴대폰·비밀번호를 적는 칸이 뜬다 (적지 않는다)
         for (Cell x : c) if (x.s().length() > 1 && !x.edit && r.sheet.length() < 6000 && !(" | " + r.sheet + " | ").contains(" | " + x.s() + " | ")) r.sheet += (r.sheet.isEmpty() ? "" : " | ") + x.s();
         String off = wrongWhen(r, c, m, today);
         if (off.isEmpty()) off = otherDay(r, c);
@@ -1541,7 +1571,7 @@ final class CoachStep {
         return null;
     }
 
-    private static final Pattern NO_TIME = Pattern.compile("예약.{0,8}전화로|전화로 ?(만 ?)?(확인|문의|예약)해|(가능한|예약 ?가능) ?(시간|자리|좌석)(이|가)? ?없|예약(이|은|을)? ?(모두 ?)?(마감되|마감됐|불가능|불가합|받지 ?않)|만석(입니다|이에요)|(이 ?날|선택한 ?날|해당 ?(날짜|일)).{0,8}휴무|빈자리 ?알림 ?(신청|받기)");
+    private static final Pattern NO_TIME = Pattern.compile("예약 ?가능한 ?기간이 ?아니|예약.{0,8}전화로|전화로 ?(만 ?)?(확인|문의|예약)해|(가능한|예약 ?가능) ?(시간|자리|좌석)(이|가)? ?없|예약(이|은|을)? ?(모두 ?)?(마감되|마감됐|불가능|불가합|받지 ?않)|만석(입니다|이에요)|(이 ?날|선택한 ?날|해당 ?(날짜|일)).{0,8}휴무|빈자리 ?알림 ?(신청|받기)");
 
     /** 그 줄에 보이는 칸들 안에서만 need 칸쯤 민다. back = 앞쪽(오른쪽으로 밀기). */
     private static Move swipe(List<Cell> c, List<Integer> row, int cell, boolean back, int need, String why) {

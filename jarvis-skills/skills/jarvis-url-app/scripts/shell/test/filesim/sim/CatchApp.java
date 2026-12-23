@@ -16,7 +16,7 @@ public class CatchApp implements Phone {
     final List<String> ev;
     public Runnable event = () -> { }; // 접근성 이벤트
     // 상황: sure 최종 확정 창 · pay 결제 단추 · ask 글로 답할 질문 · full 그 시간이 마감 · nochk 꼭 확인할 것 없음 · nostate 네모 칸의 켜짐을 못 읽음 · agree 약관 동의 · late 약관을 안 해도 단추가 켜져 있고 누르면 알려 줌 · nolink 주소로 가게를 못 엶 · popup 신청서 위 안내
-    public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink;
+    public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink, dim; // dim 회색 단추가 꺼진 단추로 읽힘
     public int net = 900;
 
     String page = "home", q = "", next, picked = "";
@@ -98,9 +98,11 @@ public class CatchApp implements Phone {
             java.util.regex.Matcher d = java.util.regex.Pattern.compile("[?&]date=(\\d{2})(\\d{2})(\\d{2})").matcher(u);
             if (d.find()) {
                 day = LocalDate.of(2000 + Integer.parseInt(d.group(1)), Integer.parseInt(d.group(2)), Integer.parseInt(d.group(3)));
-                timesAt = System.currentTimeMillis() + 900 + net;
-                go("sheet", 900);
-            } else go("shop", 900);
+                chip = true;
+            }
+            d = java.util.regex.Pattern.compile("[?&]personCount=(\\d+)").matcher(u);
+            if (d.find()) people = Integer.parseInt(d.group(1)); // 실제 사이트에서 확인: 인원도 골라진 채로 열린다
+            go("shop", 900); // 실제 사이트: 예약 창이 아니라 가게 화면이 뜨고, 요약 칸에 날짜·인원이 이미 골라져 있다
             return;
         }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]keyword=([^&]*)").matcher(u);
@@ -116,7 +118,10 @@ public class CatchApp implements Phone {
         }
     }
 
+    boolean chip; // 주소의 날짜가 요약 칸에 골라져 있음
+
     void reset() {
+        chip = false;
         people = 2;
         day = LocalDate.now();
         picked = "";
@@ -168,7 +173,10 @@ public class CatchApp implements Phone {
         x.checkable = !nostate;
         x.checked = on.contains(t);
         x.cls = nostate ? "android.view.View" : "android.widget.CheckBox";
-        root.add(n(t, null, 130, y, 1100, y + 50));
+        if (t.startsWith("[")) { // 실제 화면: '[필수] ' 와 나머지가 따로 떨어진 칸
+            root.add(n(t.substring(0, 5) + "\u00a0", null, 130, y, 240, y + 50));
+            root.add(n(t.substring(5), null, 240, y, 1100, y + 50));
+        } else root.add(n(t, null, 130, y, 1100, y + 50));
     }
 
     // ---------- 화면들 ----------
@@ -324,6 +332,11 @@ public class CatchApp implements Phone {
             btn(root, w, null, x, 980, x + 180, 1060, () -> { });
             x += 200;
         }
+        if (chip) btn(root, day.getMonthValue() + "." + day.getDayOfMonth() + " (" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ") · " + people + "명", null, 40, 1200, 420, 1280, () -> {
+            ev.add("요약 칸 누름");
+            timesAt = System.currentTimeMillis() + 500 + net;
+            go("sheet", 500);
+        });
         btn(root, "전화", null, 40, 1830, 200, 1930, () -> ev.add("전화 단추 누름"));
         btn(root, "예약하기", null, 240, 1830, 1200, 1930, () -> {
             ev.add("예약하기 누름");
@@ -373,7 +386,7 @@ public class CatchApp implements Phone {
                 btn(back, t, null, l, 1160, l + 180, 1240, () -> {
                     picked = t;
                     ev.add("시간 " + t);
-                    go("visit", 300 + net);
+                    go(rel().matches("오늘|내일") ? "visit" : "formload", 300 + net); // 실제 사이트: 며칠 뒤 예약은 확인 창 없이 바로 신청서
                 });
                 l += 195;
             }
@@ -433,6 +446,7 @@ public class CatchApp implements Phone {
                 go("my", 500);
             });
             root.add(n("문정송도갈비", null, 420, 60, 820, 120));
+            root.add(n("7분간 예약 찜! 시간 내 예약을 완료해주세요.", null, 700, 150, 1130, 200));
             root.add(n(String.format("%02d", left / 60), null, 560, 150, 600, 200));
             root.add(n(String.format("%02d", left % 60), null, 620, 150, 660, 200));
             int y = 240 - off;
@@ -480,6 +494,15 @@ public class CatchApp implements Phone {
             }
             y = line(root, "예약 규정", y);
             max = Math.max(0, y + off - (H - 300));
+            root.scroll = max > 0; // 실제 웹 화면처럼: 맨 아래면 '앞으로 밀기'가 없다
+            if (off < max) root.acts.add(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+            if (off > 0) root.acts.add(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            root.on = a -> {
+                if (a != 4096 && a != 8192) return false;
+                off = Math.max(0, Math.min(max, off + (a == 4096 ? 1 : -1) * (int) (H * 0.8)));
+                event.run();
+                return true;
+            };
             boolean ok = (nochk || on.containsAll(Arrays.asList(MUST))) && (!agree || late || on.contains("모두 동의합니다.")) && (!ask || !answer.isEmpty());
             if (toast > System.currentTimeMillis()) root.add(n("필수 약관에 동의해 주세요.", null, 300, 1500, 900, 1560));
             AccessibilityNodeInfo go = btn(root, pay ? "40,000원 결제하기" : "예약하기", null, 60, 1820, 1180, 1930, () -> {
@@ -498,7 +521,10 @@ public class CatchApp implements Phone {
                     event.run();
                 } else go("saving", 300);
             });
-            go.off = !ok;
+            root.add(n("예약 정보", null, 60, 1740, 230, 1790));
+            root.add(n(day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ") · " + picked.replaceAll(" (\\d):", " 0$1:") + " ·", null, 700, 1740, 1080, 1790));
+            root.add(n(people + "명", null, 1090, 1740, 1180, 1790));
+            go.off = dim && !ok; // 실제 사이트: 회색인데도 꺼진 단추로 읽히지 않는다
             return root;
         }
         AccessibilityNodeInfo b = btn(root, null, null, 0, 0, W, H, () -> { });

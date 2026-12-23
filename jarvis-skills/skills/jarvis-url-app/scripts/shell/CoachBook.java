@@ -64,6 +64,7 @@ final class CoachBook {
         boolean redo;       // 1.35 신청 단추를 눌렀는데 앱이 더 할 것이 있다고 해서 신청서를 끝까지 다시 보는 중
         long okAt;          // 1.35 확인 카드에서 '약관 동의·예약하기·예약 확정'까지 한 번에 승인받은 때
         boolean fast;       // 1.35 기억해 둔 가게로 바로 연 것인지
+        CoachMemo.Spot like; // 1.35 지난번에 예약한 그 가게 (모르는 시간·인원을 '지난번처럼'으로 채울 때)
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
@@ -341,6 +342,20 @@ final class CoachBook {
         if (r.people == 0) l.add("인원");
         if (r.area.isEmpty() && r.place.isEmpty() && r.places.isEmpty()) l.add("지역(또는 가게 이름)");
         return String.join("·", l);
+    }
+
+    /** 1.35 '지난번 거기'·전에 예약한 가게면, 모르는 것을 물을 때 지난번 값을 같이 보인다 (없으면 빈 글). */
+    static String lastTime(Req r) {
+        CoachMemo.Spot s = r.like;
+        if (s == null || !r.time.isEmpty() && r.people > 0 || s.time.isEmpty() || s.people <= 0) return "";
+        return "지난번엔 " + clock(s.time) + " " + s.people + "명이었어요 — 같으면 '지난번처럼'" + (r.date.isEmpty() ? "에 날짜만 붙여" : "이라고") + " 말씀해 주세요.";
+    }
+
+    /** 지난번처럼: 말하지 않은 시간·인원을 지난번 것으로. */
+    static void fillLast(Req r) {
+        if (r.like == null) return;
+        if (r.time.isEmpty()) r.time = r.like.time;
+        if (r.people == 0) r.people = r.like.people;
     }
 
     /** '13:00' → '오후 1시', '19:30' → '오후 7시 30분'. */
@@ -748,10 +763,17 @@ final class CoachBook {
      * '송도갈비 문정역점' ↔ '문정송도갈비'처럼 가게 이름에 동네 말만 더 붙었을 때만. 둘 이상이거나 애매하면 null (묻는다). 고른 이름은 확인 카드에 보인다.
      */
     static Branch sure(Req r, List<Branch> l) {
+        Branch hit = null;
+        int twins = 0;
+        for (Branch x : l) if (CoachMemo.same(brand(r), x.name)) { // '문정송도갈비'라고 하셨는데 이 앱에는 '송도갈비 문정역점'
+            hit = x;
+            twins++;
+        }
+        if (twins == 1) return hit;
+        hit = null;
         String b = base(r).replace(" ", "");
         List<String> k = keys(r);
         if (b.length() < 3 || k.isEmpty()) return null;
-        Branch hit = null;
         for (Branch x : l) {
             String n = x.name.replaceAll("[\\s·()\\[\\]]", ""), rest = n.replace(b, "");
             if (!n.contains(b)) continue;
@@ -1009,6 +1031,9 @@ final class CoachBook {
             for (int i = 0; i < r.ticks.size() && i < 8; i++) b.append("\n· ").append(CoachPolicy.cut(r.ticks.get(i), 70));
             if (r.ticks.size() > 8) b.append("\n· … 그 밖에 ").append(r.ticks.size() - 8).append("개");
         }
+        StringBuilder w = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : r.answers.entrySet()) if (r.mem.tried.contains("적음" + e.getKey())) w.append("\n· ").append(CoachPolicy.cut(e.getKey(), 40)).append(" → ").append(CoachPolicy.cut(e.getValue(), 60));
+        if (w.length() > 0) b.append("\n신청서에 적은 답:").append(w);
         if (!r.mem.agree.isEmpty()) {
             b.append("\n승인하시면 동의하고 신청해요:");
             for (String x : r.mem.agree) b.append("\n· ").append(CoachPolicy.cut(x, 70));

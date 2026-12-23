@@ -83,6 +83,13 @@ final class CoachPc {
         return null;
     }
 
+    /** 1.35 인원이나 음식 말이 없어도 식당 예약을 부탁하는 말인지 (전에 예약한 가게 이름과 같이 쓸 때만). */
+    static boolean bookTalk(String text) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        return t.contains("예약") && RESERVE_W.matcher(t).find() && !SEND.matcher(t).find() && !NOT_FOOD.matcher(t).find() && !CANCEL_W.matcher(t).find()
+                && !Pattern.compile("(앱|네이버|캐치\\s?테이블|테이블링)\\S*\\s?(열어|켜|들어가)|예약 ?(확인|내역|목록|했|한 ?거|돼 ?있)").matcher(t).find();
+    }
+
     private static final Pattern BOOK_WORD = Pattern.compile("예약|식당|맛집|가게|자리|룸|캐치\\s?테이블|네이버\\s?예약|테이블링|메뉴|인원|\\d{1,2}\\s?(명|인)(?!치)");
     private static final Pattern FOLLOW = Pattern.compile("\\d{1,2}\\s?(번|시|분|명|인|월|일)|[일이삼]\\s?번|오전|오후|저녁|점심|오늘|내일|모레|글피|주말|평일|요일|이번\\s?주|다음\\s?주|"
             + "(첫|두|세)\\s?번째|다른|말고|대신|근처|[가-힣]{1,6}역|가격|평점|주차|분위기|가까운|네이버|캐치\\s?테이블");

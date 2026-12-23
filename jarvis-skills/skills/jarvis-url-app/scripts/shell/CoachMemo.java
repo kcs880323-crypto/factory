@@ -142,6 +142,24 @@ final class CoachMemo {
         return text != null && AGAIN.matcher(text).find();
     }
 
+    /** 예약 말에서 '지난번에 갔던 거기'를 뗀 것 (가게 이름으로 읽히지 않게). */
+    static String plain(String text) {
+        return text == null ? "" : text.replaceAll("(지난 ?번|저번|전번|요전|전|예전|그때|늘|항상|맨날|자주|단골)(에|처럼|이랑|하고|과|와|의)?\\s?((갔|갔었|예약했|예약한|갔던|가던|가는|먹었|먹은|했)\\S*\\s?)*(거기|그곳|곳|데|집|가게|식당)?(로|으로|에|처럼|이랑|랑|하고|과|와|를|을)?(?=\\s|$)", " ")
+                .replaceAll("(?<![가-힣])또 ?거기(로|에)?|(?<![가-힣])(똑같이|그대로|같이|같은 ?데|같은 ?곳)(로|으로)?(?![가-힣])", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    /** 전에 예약한 가게를 부르는 예약 말인지 ('지난번 거기 예약해 줘', '몽탄 예약해 줘'). */
+    static boolean calls(String text, List<Spot> l) {
+        if (l == null || l.isEmpty() || text == null || !CoachPc.bookTalk(text)) return false;
+        if (recalls(text)) return true;
+        String t = flat(text);
+        for (Spot s : l) {
+            if (t.contains(flat(s.name))) return true;
+            for (String x : s.says) if (flat(x).length() >= 2 && t.contains(flat(x))) return true;
+        }
+        return false;
+    }
+
     /** '지난번처럼'이라 시간·인원까지 같은 것으로 해도 되는지. */
     static boolean likeLast(String text) {
         return text != null && LIKE.matcher(text).find();
@@ -219,10 +237,11 @@ final class CoachMemo {
     }
 
     /** 가게의 예약 창을 그날·그 시간으로 여는 캐치테이블 주소 (가게 번호를 알 때). */
-    static String shopUrl(String ref, String date, String time) {
+    static String shopUrl(String ref, String date, String time, int people) {
         if (!ref.matches("[A-Za-z0-9_-]{22}")) return "";
         String d = date.replaceAll("\\D", ""), t = time.replaceAll("\\D", "");
-        return "https://app.catchtable.co.kr/ct/shop/" + ref + "?type=DINING" + (d.length() == 8 ? "&date=" + d.substring(2) : "") + (t.length() == 4 ? "&time=" + t : "");
+        return "https://app.catchtable.co.kr/ct/shop/" + ref + "?type=DINING" + (d.length() == 8 ? "&date=" + d.substring(2) : "") + (t.length() == 4 ? "&time=" + t : "")
+                + (people > 0 ? "&personCount=" + people + "&isInitialDate=0" : ""); // 사이트의 '공유' 주소와 같은 모양: 날짜·시간·인원이 골라진 채로 열린다 (실제 사이트에서 확인)
     }
 
     private static final Pattern REF = Pattern.compile("/(?:shopinfo|rv)/s([A-Za-z0-9_-]{22})/");

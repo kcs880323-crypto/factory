@@ -38,7 +38,8 @@ public class CoachTests {
             c.edit = p.contains("~");
             c.on = p.contains("+");
             c.enabled = !p.contains("!");
-            String[] n = p.replaceAll("[*~+!]", "").split(",");
+            c.box = p.contains("#"); // 네모 칸
+            String[] n = p.replaceAll("[*~+!#]", "").split(",");
             c.l = Integer.parseInt(n[0]);
             c.t = Integer.parseInt(n[1]);
             c.r = Integer.parseInt(n[2]);
@@ -180,6 +181,86 @@ public class CoachTests {
         java.util.List<CoachPolicy.FileRow> l = new java.util.ArrayList<>();
         for (String x : names) l.add(new CoachPolicy.FileRow(x, "650 KB"));
         return l;
+    }
+
+    /** 1.35 신청서 한 화면에서 n 번 (누를 것이 없을 때까지 같은 화면에서 체크만 바꿔 가며). */
+    static String form(CoachBook.Req r, int n, String... screens) {
+        StringBuilder b = new StringBuilder();
+        int at = 0;
+        java.util.List<CoachStep.Cell> c = real(screens[0]);
+        CoachStep.tidy(c);
+        for (int i = 0; i < n; i++) {
+            CoachStep.Move m = CoachStep.next(r, c, 411, 850, r.mem, java.time.LocalDate.of(2026, 12, 23));
+            b.append(i == 0 ? "" : " > ").append(m == null ? "모름" : m.kind + (m.kind.equals("wait") || m.kind.equals("down") || m.kind.equals("up") ? "" : ":" + m.why));
+            if (m == null || m.kind.equals("end") || m.kind.equals("ask")) break;
+            if (m.kind.equals("tick")) {
+                c.get(m.cell).on = true;
+                if (r.mem.agree.contains(m.why)) r.mem.signedBox.add(m.why);
+                else r.ticks.add(m.why);
+            } else if (m.kind.equals("sign")) r.okAt = System.currentTimeMillis();
+            else if (m.kind.equals("down") || m.kind.equals("up")) {
+                at = Math.max(0, Math.min(screens.length - 1, at + (m.kind.equals("down") ? 1 : -1)));
+                java.util.Set<String> on = new java.util.HashSet<>(r.ticks);
+                on.addAll(r.mem.signedBox);
+                c = real(screens[at]);
+                CoachStep.tidy(c);
+                for (int k = 0; k < c.size(); k++) if (c.get(k).box) c.get(k).on = on.contains(CoachStep.boxText(c, k));
+            } else if (m.kind.equals("press")) break;
+        }
+        return b.toString();
+    }
+
+    /** 1.35 (찰스님 기록 08:52~08:56: 신청서를 스스로 닫음) 실제 신청서 화면 그대로. */
+    private static void v135() {
+        System.out.println("1.35 실제 예약 신청서 · 가게 주소로 바로 열기 · 시간표 기다리기");
+        String mj = "문정송도갈비", d = "2026-12-29", t = "14:00";
+        java.util.List<CoachStep.Cell> c = real(CoachScreens.CTR_NOTE);
+        int size = c.size();
+        CoachStep.tidy(c);
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < c.size(); i++) if (c.get(i).box) b.append(CoachStep.boxText(c, i)).append(" / ");
+        check("쪼개진 '[필수]'와 글을 한 줄로 읽음", b.toString().contains("[필수] 베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다. /") && b.toString().contains("[필수] 개인정보 수집 및 이용 동의 /") && b.toString().contains("[선택] 미식 성향 정보 제3자 제공 동의 /") && c.size() == size, b);
+        CoachBook.Req r = req(mj, d, t, 4);
+        r.mem.shop = r.mem.sheet = r.mem.date = r.mem.people = r.mem.time = true;
+        String a = form(r, 12, CoachScreens.CTR_IN, CoachScreens.CTR_IN2);
+        check("로그인한 신청서: 유의사항 체크 → 아래로 → 확인 카드 한 장 → 필수 약관만 → 예약하기", a.equals("tick:[필수] 베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다. > down > down > sign:예약하기 > tick:[필수] 캐치테이블 이용 약관 동의 > tick:[필수] 개인정보 수집 및 이용 약관 동의 > tick:[필수] 취소 및 환불 정책 동의 > tick:[필수] 개인정보 제3자 제공 동의 > press:'예약하기' (신청서의 마지막 단추)"), a);
+        check("선택 약관(마케팅)은 건드리지 않음", !r.mem.agree.toString().contains("마케팅") && !r.mem.signedBox.toString().contains("마케팅"), r.mem.agree);
+        r = req(mj, d, t, 4);
+        r.mem.shop = r.mem.sheet = r.mem.date = r.mem.people = r.mem.time = true;
+        a = form(r, 4, CoachScreens.CTR_FORM);
+        check("로그인 전 신청서: 이름·휴대폰·비밀번호를 적지 않고 바로 멈춤", a.startsWith("end:로그인이 안 되어 있어서") && CoachBook.outcome("❓ 예약불가: " + a.substring(4), 0, false).equals(CoachBook.LOGIN), a);
+        r = req(mj, "2026-12-30", t, 4);
+        r.mem.shop = r.mem.sheet = r.mem.date = r.mem.people = r.mem.time = true;
+        a = form(r, 4, CoachScreens.CTR_IN);
+        check("신청서의 날짜가 부탁한 날과 다르면 아무것도 누르지 않고 멈춤", a.startsWith("end:신청서에 '12월 29일"), a);
+        // 가게 주소로 바로 연 화면
+        r = req(mj, d, t, 4);
+        c = real(CoachScreens.CTR_SHOP);
+        CoachStep.tidy(c);
+        CoachStep.Move m = CoachStep.next(r, c, 411, 850, r.mem, java.time.LocalDate.of(2026, 12, 23));
+        check("가게 주소로 열린 화면에서 바로 '예약하기'", m != null && m.kind.equals("press") && c.get(m.cell).s().equals("예약하기"), m == null ? "모름" : m.kind + m.why);
+        // 인원을 고르면 시간표가 비었다가 0.5초쯤 뒤에 새로 뜬다 (실제 사이트에서 잼)
+        r = req(mj, "2026-12-24", "13:00", 4);
+        r.mem.shop = r.mem.date = true;
+        c = real(CoachScreens.CTW_TIME);
+        CoachStep.tidy(c);
+        java.time.LocalDate day = java.time.LocalDate.of(2026, 12, 23);
+        r.mem.people = true;
+        java.util.List<String> hm = new java.util.ArrayList<>();
+        CoachStep.times(c, hm);
+        r.mem.old2 = hm.toString();
+        r.mem.choseAt = System.currentTimeMillis();
+        m = CoachStep.next(r, c, 932, 672, r.mem, day);
+        String one = m == null ? "모름" : m.kind + ":" + m.why;
+        check("고른 바로 뒤에는 앞의 시간표를 누르지 않음", !hm.isEmpty() && one.startsWith("wait:고른 것에 맞는"), hm + " " + one);
+        java.util.List<CoachStep.Cell> none = new java.util.ArrayList<>();
+        for (CoachStep.Cell x : c) if (!x.s().matches("오[전후] .*")) none.add(x);
+        for (CoachStep.Cell x : none) x.up = -1;
+        CoachStep.next(r, none, 932, 672, r.mem, day);
+        check("시간표가 비는 것을 봄", r.mem.gap && r.mem.choseAt > 0, r.mem.gap + " " + r.mem.choseAt);
+        m = CoachStep.next(r, c, 932, 672, r.mem, day);
+        one = m == null ? "모름" : m.kind + ":" + m.why;
+        check("새로 뜨면 (글이 같아도) 기다리지 않고 바로 시간을 고름", one.startsWith("choose:시간 ") || one.startsWith("end:오후 1시"), one);
     }
 
     private static void v134() {
@@ -2277,6 +2358,7 @@ public class CoachTests {
         v128();
         v129();
         v132();
+        v135();
         v134();
         v133();
         v130();
