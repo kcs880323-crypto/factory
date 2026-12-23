@@ -3423,13 +3423,13 @@ public class CoachService extends AccessibilityService {
         }
         if (r.mem.time && !r.redo && r.okAt == 0 && !look.equals(r.mem.bottom) && CoachStep.inForm(c, z[1], r.mem) && atBottom()) r.mem.bottom = look; // 1.35 신청서의 맨 아래 → 한 번 더 밀어 보지 않는다
         if (!r.searched && !r.query.isEmpty() && !r.mem.entered && CoachStep.shows(c, r.query, z[1]) && CoachStep.listed(c, z[1])) r.searched = true; // 1.30 검색 주소로 열려 이미 결과가 보임
-        if (!r.searched && !r.query.isEmpty() && r.mem.sheets > 0 && CoachStep.resultPage(c) && CoachStep.shows(c, r.query, z[1]) && !r.now.isEmpty() && !CoachStep.alike(r.now, c, z[1]).isEmpty()) r.searched = true; // 1.31 목록은 안 펴졌어도 지도 위에 가게 이름이 보임
+        if (!r.searched && !r.query.isEmpty() && r.mem.sheets > 0 && CoachStep.resultPage(c) && CoachStep.shows(c, r.query, z[1]) && !r.now.isEmpty() && !CoachStep.alike(r.now, c, r.query, z[1]).isEmpty()) r.searched = true; // 1.31 목록은 안 펴졌어도 지도 위에 가게 이름이 보임
         int[] n0 = r.mem.counts();
         java.util.Set<String> t0 = new java.util.HashSet<>(r.mem.tried);
         CoachStep.Move mv = CoachStep.next(r, c, z[0], z[1], r.mem, java.time.LocalDate.now());
         if (mv == null && (r.searched || CoachStep.resultPage(c) && CoachStep.shows(c, r.query, z[1])) && !r.reco && r.pressed == 0 && !r.mem.shop && !r.now.isEmpty()) { // 1.29 그 가게는 없고 이름이 비슷한 가게만 → 고르지 않고 묻는다
-            List<String> al = CoachStep.alike(r.now, c, z[1]);
-            if (!al.isEmpty() && CoachStep.shopCell(c, r.now, z[1]) < 0) {
+            List<String> al = CoachStep.alike(r.now, c, r.query, z[1]);
+            if (!al.isEmpty() && CoachStep.shopCells(c, r.now, r.query, z[1]).isEmpty()) {
                 List<CoachBook.Branch> got = new ArrayList<>(); // 1.31 첫 곳만 보고 묻지 않는다 (기록 23:41:58: 바로 아래에 '문정송도갈비'가 있었는데 '송파가락점'만 물음)
                 for (String x : al) CoachBook.add(got, CoachBook.Branch.alike(x, CoachStep.regionOf(x, c)));
                 if (settleOn(cmd, r, got)) return ""; // 1.35 '송도갈비 문정역점' = 이 앱의 '문정송도갈비' (틀림없는 하나면 바로)
@@ -3439,8 +3439,8 @@ public class CoachService extends AccessibilityService {
                 java.util.Set<String> last = null;
                 for (int k = 0; k < 5; k++) {
                     c = cells(appRoot(), new ArrayList<>());
-                    if (CoachStep.shopCell(c, r.now, z[1]) >= 0) return ""; // 찾던 그 가게가 나옴
-                    for (String x : CoachStep.alike(r.now, c, z[1])) CoachBook.add(got, CoachBook.Branch.alike(x, CoachStep.regionOf(x, c)));
+                    if (!CoachStep.shopCells(c, r.now, r.query, z[1]).isEmpty()) return ""; // 찾던 그 가게가 나옴
+                    for (String x : CoachStep.alike(r.now, c, r.query, z[1])) CoachBook.add(got, CoachBook.Branch.alike(x, CoachStep.regionOf(x, c)));
                     if (settleOn(cmd, r, got)) return "";
                     java.util.Set<String> now = new java.util.HashSet<>();
                     for (CoachStep.Cell x : c) now.add(x.s());
@@ -3508,6 +3508,7 @@ public class CoachService extends AccessibilityService {
         phoneMoves++;
         if (CoachStep.END.equals(mv.kind)) {
             log("화면", CoachStep.digest(c));
+            r.own = true;
             return "❓ 예약불가: " + mv.why;
         }
         if (CoachStep.HELP.equals(mv.kind)) { // 1.36 두 가지로 눌러도 안 넘어가는 단추: 찰스님이 한 번 눌러 주시면 이어서 한다
@@ -3939,12 +3940,22 @@ public class CoachService extends AccessibilityService {
     /** 1.35 마지막 단추를 누른 뒤: 완료 화면이 뜰 때까지 본다. 같은 승인 안의 '예약 확정' 창은 이어서 누른다. 끝나지 않으면 null. */
     private String afterPress(CoachPolicy.Command cmd, Screen s) {
         CoachBook.Req r = cmd.book;
+        int[] z = screenSize();
         long t0 = System.currentTimeMillis();
-        while (System.currentTimeMillis() - t0 < 9000) {
+        boolean busy = false, stay = false;
+        while (System.currentTimeMillis() - t0 < (busy ? 15_000 : 9000)) {
             Screen e = capture("", true, cmd);
-            if (e != null && CoachBook.doneScreen(r, CoachBook.screenText(e.nodes))) return "✅ 예약 완료 화면을 확인했어요.";
+            String text = e == null ? "" : CoachBook.screenText(e.nodes);
+            if (e != null && CoachBook.doneScreen(r, text)) return "✅ 예약 완료 화면을 확인했어요.";
             List<AccessibilityNodeInfo> refs = new ArrayList<>();
             List<CoachStep.Cell> c = cells(appRoot(), refs);
+            if (CoachCancel.booked(r, c, z[0], z[1], java.time.LocalDate.now()) == 1) { // 1.36 (기록 12:52:49) 완료 창 없이 바로 예약 목록이 뜨기도 한다
+                r.listed = true;
+                return "✅ 예약 목록에 들어간 것을 확인했어요.";
+            }
+            busy = CoachBook.busy(text);
+            stay = false;
+            for (CoachStep.Cell x : c) stay |= x.click && x.enabled && CoachBook.pay(x.s()) && !r.sheet.contains(x.s()); // 결제 화면이 떴으면 나가지 않는다
             CoachStep.Move mv = CoachStep.after(r, c, r.mem);
             if (mv != null && !CoachBook.pay(c.get(mv.cell).s())) {
                 log("길", "폰이 직접 — " + mv.why);
@@ -3973,7 +3984,32 @@ public class CoachService extends AccessibilityService {
             }
             if (!sleep(200)) return "■ 멈췄어요.";
         }
-        return null;
+        if (stay) return CoachBook.PAY_END + " — 여기는 직접 해 주세요.";
+        return inList(cmd);
+    }
+
+    /** 1.36 완료 화면을 못 봤을 때: 앱의 예약 목록을 열어 정말 들어갔는지 본다 (신청은 이미 눌렀으니 다시 누르지 않는다). 알 수 없으면 null. */
+    private String inList(CoachPolicy.Command cmd) {
+        CoachBook.Req r = cmd.book;
+        if (bookApp == null || !"catch".equals(bookApp[2]) && !"naver".equals(bookApp[2]) || r.date.isEmpty() || !r.mem.first("목록확인")) return null;
+        progress("🍽 예약이 들어갔는지 예약 목록에서 보는 중…");
+        log("길", "완료 화면을 못 봄 → 예약 목록을 열어 확인");
+        if (!openUndo(bookApp, "", false)) return null;
+        int[] z = screenSize();
+        long t0 = System.currentTimeMillis(), no = 0;
+        while (System.currentTimeMillis() - t0 < 8000) {
+            int in = CoachCancel.booked(r, cells(appRoot(), new ArrayList<>()), z[0], z[1], java.time.LocalDate.now());
+            if (in == 1) {
+                r.listed = true;
+                return "✅ 예약 목록에 들어간 것을 확인했어요.";
+            }
+            if (in == 0) no = 0;
+            else if (no == 0) no = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - no > 2500) return CoachBook.LIST_NO;
+            if (!sleep(200)) return "■ 멈췄어요.";
+        }
+        log("화면", "예약 목록을 못 읽음 — " + CoachStep.digest(cells(appRoot(), new ArrayList<>())));
+        return "❓ 완료 화면도 예약 목록도 읽지 못했어요";
     }
 
     /** 1.35 앱을 연 뒤 기다리기: 그 앱이 떠서 멈출 때까지. 검색 주소로 열었으면 찾은 말이 보이는 화면이면 더 빨리. */
@@ -5457,16 +5493,16 @@ public class CoachService extends AccessibilityService {
                     log("길", "말을 바꿔 검색 '" + q + "'");
                 }
                 if (mine) q = memo.name; // 앱에 적힌 그 이름 그대로 찾으면 바로 나온다
-                r.query = q;
                 if ("catch".equals(app[2])) {
-                    r.more.addAll(CoachBook.queries(place));
-                    if (r.wide && !r.more.isEmpty()) { // 1.31 '있다니까' → '문정 송도갈비'처럼 말을 바꿔서
-                        q = r.more.remove(0);
-                        r.query = q;
-                        log("길", "말을 바꿔 검색 '" + q + "'");
+                    r.more.addAll(CoachBook.catchWords(r, place)); // 1.36 이 앱에서 잘 나오는 말부터 ('문정 송도갈비' → '송도갈비 문정' → 말씀하신 그대로 → '송도갈비')
+                    if (!mine && !r.more.isEmpty()) {
+                        if (!r.more.get(0).equals(q)) log("길", "캐치테이블에서 잘 찾아지는 말로 '" + r.more.get(0) + "'");
+                        q = r.more.get(0);
                     }
+                    r.more.remove(q);
                     r.wide = false;
                 }
+                r.query = q;
                 String what = r.date + " " + r.time + " " + r.people;
                 int open = !place.equals(r.openAt) || !app[0].equals(r.openPkg) ? 0 : stillOpen(app[0]); // 1.32 그 가게의 예약 창이 아직 열려 있으면 거기서 이어서
                 if (open == 2 && !(r.mem.time && what.equals(r.openWhat))) open = 0; // 예약자 화면은 같은 날짜·시간·인원으로 코치가 데려온 것일 때만
@@ -5520,6 +5556,7 @@ public class CoachService extends AccessibilityService {
                 c.book = r;
                 r.pressed = 0;
                 r.before = "";
+                r.listed = r.own = false;
                 String end = loop(c);
                 r.nowAt = r.here ? r.now : "";
                 if (end.startsWith(CoachBook.FORM_END)) remember(r, place, app[2], false);
@@ -5527,9 +5564,12 @@ public class CoachService extends AccessibilityService {
                         + end.substring(CoachBook.FORM_END.length())};
                 if (end.startsWith(CoachBook.CHOOSE_END)) return new String[]{"talk", title, CoachBook.label(r) + " (" + app[1] + ")\n예약 창까지 왔는데 " + end.substring(CoachBook.CHOOSE_END.length())
                         + "예요. 아직 예약하지 않았어요.\n창은 그대로 열어 뒀어요 — 직접 눌러 주신 뒤 '이어서 해 줘'라고 하시거나, 고를 것을 말씀해 주시면 거기서부터 계속할게요."};
-                boolean done = false;
+                boolean done = r.listed;
                 String screen = "";
-                if (r.pressed > 0 || end.startsWith("✅")) {
+                if (done) {
+                    Screen s = capture("", true, c);
+                    screen = s == null ? "" : CoachBook.screenText(s.nodes);
+                } else if ((r.pressed > 0 || end.startsWith("✅")) && !end.startsWith(CoachBook.LIST_NO)) {
                     for (int k = 0; k < 14 && !done; k++) { // 완료 글이 늦게 뜰 수 있다
                         Screen s = capture("", true, c);
                         screen = s == null ? "" : CoachBook.screenText(s.nodes);
@@ -5545,7 +5585,7 @@ public class CoachService extends AccessibilityService {
                 if (!CoachBook.DECLINED.equals(oc) && (booked || r.mem.form)) remember(r, place, app[2], booked);
                 switch (oc) {
                     case CoachBook.OK:
-                        String okText = "예약 완료(신청) 화면을 확인했어요. " + CoachBook.seen(r, screen);
+                        String okText = (r.listed ? app[1] + " 예약 목록에 들어간 것을 확인했어요. " : "예약 완료(신청) 화면을 확인했어요. ") + CoachBook.seen(r, screen);
                         saveBooking(r, label, okText);
                         bookReq = null;
                         return new String[]{"done", "✅ 예약했어요", label + "\n" + okText + "\n확정인지 대기인지는 앱의 예약 내역에서 확인해 주세요."
@@ -5554,6 +5594,7 @@ public class CoachService extends AccessibilityService {
                         if (r.pressed == 0) return new String[]{"talk", title, label + "\n화면은 열어 뒀는데 예약됐는지 확인하지 못했어요 — 뒤 화면을 봐 주세요.\n(" + CoachPolicy.cut(end, 120) + ")"};
                         saveBooking(r, label, "단추는 눌렀지만 완료 화면을 확인하지 못함");
                         bookReq = null;
+                        if (end.startsWith(CoachBook.LIST_NO)) return new String[]{"done", title, label + "\n신청 단추까지 눌렀는데 " + app[1] + " 예약 목록에는 아직 없어요 — 뒤 화면이 그 목록이에요. 잠시 뒤에도 없으면 예약이 안 된 것이니 다시 시켜 주세요."};
                         return new String[]{"done", title, label + "\n단추까지 눌렀는데 완료 화면은 확인하지 못했어요 — " + app[1] + " 앱의 예약 내역에서 확인해 주세요.\n(" + CoachPolicy.cut(end, 120) + ")"};
                     case CoachBook.BRANCH: // 1.27 어느 지점인지 묻는다 (고르면 이어서)
                         if (r.asked.isEmpty()) r.asked.addAll(CoachBook.branchesIn(CoachBook.brand(r), end));
@@ -5582,10 +5623,10 @@ public class CoachService extends AccessibilityService {
                         }
                         if ("map".equals(app[2])) mapLost = !r.mem.shop && !end.contains("예약불가") && !end.contains("예약 불가");
                         tried.append("\n· ").append(place.isEmpty() ? q + " / " : place + " / ").append(app[1]).append(": ")
-                                .append(end.contains("예약불가") || end.contains("예약 불가") ? CoachBook.reason(end) : r.mem.where(app[1])); // 1.28 어디까지 갔는지 그대로
+                                .append((end.contains("예약불가") || end.contains("예약 불가")) && (r.own || r.mem.shop || !end.contains("전화")) ? CoachBook.reason(end) : r.mem.where(app[1])); // 1.28 어디까지 갔는지 그대로 (1.36 가게 화면을 못 열었는데 AI 가 '전화 예약만'이라고 한 것은 전하지 않는다)
                         if (!r.mem.tel.isEmpty() && tried.indexOf(r.mem.tel) < 0) tried.append("\n  📞 ").append(r.mem.tel);
                         if (!r.mem.tel.isEmpty()) r.tel = r.mem.tel;
-                        if (!place.isEmpty() && end.contains("전화 예약")) r.facts.put(CoachBook.fact(place, app[2]), "온라인 예약은 없고 전화 예약만 받아요.");
+                        if (!place.isEmpty() && end.contains("전화 예약") && r.own && r.mem.shop) r.facts.put(CoachBook.fact(place, app[2]), "온라인 예약은 없고 전화 예약만 받아요.");
                 }
             }
         }

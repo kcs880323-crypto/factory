@@ -87,8 +87,10 @@ final class CoachStep {
         String tel = "", from = "", label = "", seen = "", old = "", title = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
         boolean blind; // 1.32 골라진 날이 표시되지 않는 달력인지
         int hits; // 1.34 가게 줄을 누른 횟수
+        long hitAt; // 1.36 그때
         boolean mid; // 1.35 가게 줄을 가운데로 옮겨 봤는지
         String tapped = ""; // 1.34 가게 줄을 누를 때의 화면
+        int left, right; // 1.36 신청서의 너비 (신청 단추가 보일 때 본 것)
         boolean tabbed; // 1.34 가게 화면의 탭을 봤는지
         int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
         boolean repress; // 1.32 그 단추를 한 번 다시 눌렀는지
@@ -728,7 +730,24 @@ final class CoachStep {
 
     /** 그 가게로 보이는 칸들, 그럴듯한 순서로. 이름이 똑같은 글 먼저, 그중 바로 아래에 별점·영업시간·'예약 가능'이 붙은 것 먼저 (지도 핀의 이름은 눌러도 안 열린다). */
     static List<Integer> shopCells(List<Cell> c, String name, int H) {
-        String want = flat(name);
+        return shopCells(c, name, "", H);
+    }
+
+    /** 그 글에 딸린 별점·영업시간·업종 같은 것들 (가게 줄이라는 표시). */
+    private static Set<String> about(List<Cell> c, Cell x, int H) {
+        Set<String> info = new HashSet<>();
+        for (Cell y : c) if (y != x && y.t >= x.t && y.t < x.t + H * 0.18 && y.l < x.r + H * 0.1 && y.r > x.l) {
+            Matcher m = INFO.matcher(y.s());
+            if (m.find()) info.add(m.group());
+            if (!y.kind.isEmpty()) info.add(y.kind); // 1.36 '문정 · 육류,고기요리'는 읽을 때 '문정 ·' + 업종으로 나뉘어 있다
+        }
+        if (!x.kind.isEmpty()) info.add(x.kind); // 1.34 이름에 붙어 있던 업종
+        return info;
+    }
+
+    /** q = 찾은 말: 검색 막대에 남은 그 글은 가게가 아니다 (1.36, 기록 12:51:49: 넓은 화면에서 막대의 '문정역 송도갈비'를 가게로 알고 눌렀다). */
+    static List<Integer> shopCells(List<Cell> c, String name, String q, int H) {
+        String want = flat(name), bar = flat(q);
         List<Integer> out = new ArrayList<>();
         if (want.length() < 2) return out;
         int[] score = new int[c.size()];
@@ -739,12 +758,8 @@ final class CoachStep {
             boolean same = s.equals(want);
             if (!same && !(s.startsWith(want) && s.length() <= want.length() + 60 && !(s.length() > want.length() && HANGUL_NEXT.matcher(s.substring(want.length())).find()))) continue;
             score[i] = same ? 10 : 0;
-            Set<String> info = new HashSet<>();
-            for (Cell y : c) if (y != x && y.t >= x.t && y.t < x.t + H * 0.18 && y.l < x.r + H * 0.1 && y.r > x.l) {
-                Matcher m = INFO.matcher(y.s());
-                if (m.find()) info.add(m.group());
-            }
-            if (!x.kind.isEmpty()) info.add(x.kind); // 1.34 이름에 붙어 있던 업종
+            Set<String> info = about(c, x, H);
+            if (info.isEmpty() && s.equals(bar) && x.cy() < H * 0.35) continue;
             if (!same && Pattern.compile("비슷한|어때요|추천|이런 ?맛집|함께 ?본").matcher(x.s()).find()) continue; // 1.32 '○○와 비슷한 이런 맛집은 어때요?' 는 제목
             if (!same && x.s().matches(".*(사진|이미지|프로필|지도|검색).*") && s.length() < want.length() + 12) continue;
             score[i] += Math.min(4, info.size()) + (x.click ? 1 : 0) - (covered(c, i) ? 3 : 0);
@@ -758,6 +773,10 @@ final class CoachStep {
 
     /** 1.29 그 이름의 가게는 없는데 이름이 비슷한 가게들 ('송도갈비 문정역점'을 찾는데 '문정송도갈비'·'송도갈비 송파가락점') — 마음대로 고르지 않고 묻는다. */
     static List<String> alike(String name, List<Cell> c, int H) {
+        return alike(name, c, "", H);
+    }
+
+    static List<String> alike(String name, List<Cell> c, String q, int H) {
         List<String> out = new ArrayList<>();
         String base = base(name), b = flat(base), want = flat(name);
         if (b.length() < 3 || formish(c)) return out;
@@ -769,6 +788,7 @@ final class CoachStep {
             int half = s.length() / 2;
             if (s.length() > 5 && s.length() % 2 == 1 && s.charAt(half) == ' ' && s.substring(0, half).equals(s.substring(half + 1))) s = s.substring(0, half); // 핀은 이름이 두 번 적힌다
             String f = flat(s);
+            if (!q.isEmpty() && f.equals(flat(q)) && x.cy() < H * 0.35 && about(c, x, H).isEmpty()) continue; // 1.36 검색 막대에 남은 찾은 말
             if (!f.equals(want) && s.length() <= 24 && s.length() >= 4 && CoachMemo.same(name, s)) { // 1.35 '문정송도갈비' = 이 앱의 '송도갈비 문정역점'
                 if (!(shop && !card(c, base(s), H)) && have.add(f)) out.add(s);
                 continue;
@@ -787,7 +807,7 @@ final class CoachStep {
         for (int i = 0; i < c.size(); i++) {
             if (!flat(c.get(i).s()).startsWith(flat(name))) continue;
             for (int j = i; j < c.size() && j <= i + 10; j++) {
-                Matcher m = Pattern.compile("(?:^|\\s)([가-힣]{2,6}(?:/[가-힣]{2,6}){0,2}) · [가-힣]").matcher(c.get(j).s());
+                Matcher m = Pattern.compile("(?:^|\\s)([가-힣]{2,6}(?:/[가-힣]{2,6}){0,2}) · [가-힣]").matcher(c.get(j).s() + (c.get(j).kind.isEmpty() ? "" : " " + c.get(j).kind)); // 1.36 업종이 따로 떨어진 것까지
                 if (m.find()) return m.group(1);
             }
         }
@@ -946,6 +966,15 @@ final class CoachStep {
             return up;
         }
         if (!listed(c, H) && !r.more.isEmpty() && (sh || r.searched)) return new Move(REQUERY, -1, "결과가 안 보임 → '" + r.more.get(0) + "'(으)로 다시 검색");
+        if (m.hits > 0 && listed(c, H) && !CoachBook.brand(r).isEmpty()) { // 1.36 (기록 12:51:46) 눌렀는데 안 열리고 목록이 바뀌어 버림 → 더 내려가며 찾지 않고 다시 검색
+            if (!r.more.isEmpty()) return new Move(REQUERY, -1, "누른 가게가 안 열림 → '" + r.more.get(0) + "'(으)로 다시 검색");
+            if (m.reopens++ < 1) {
+                m.tried.removeIf(x -> x.startsWith("가게"));
+                m.mid = false;
+                m.tapped = "";
+                return new Move(REOPEN, -1, "누른 가게가 안 열림 → 검색을 새로 열어 다시");
+            }
+        }
         if (listed(c, H) && !CoachBook.brand(r).isEmpty()) {
             for (int i = 0; i < c.size() && !m.mid; i++) { // 1.35 이름이 위쪽 막대 밑에 깔린 첫 가게 (넘길 때 하필 거기 멈춤) → 조금 내려서 본다
                 Cell x = c.get(i);
@@ -1050,7 +1079,7 @@ final class CoachStep {
         }
         if (m.coming > 0 && !m.shop && key.equals(m.tapped)) { // 1.34 (기록 08:22:17 → 08:22:19) 눌렀는데 아직 그대로 → 다른 가게를 누르지 않고 기다린다
             m.coming--;
-            if (m.coming <= 0 && !m.mid && word(r, c, H) < 0) for (int i : shopCells(c, name, H)) if (CoachBook.fits(r, c.get(i).s()) && Math.abs(c.get(i).cy() - H / 2) > H * 0.12) { // 1.35 (기록 08:53:03~13: 보이는 가게를 눌러도 안 열림) 막대에 반쯤 깔렸을 수 있다 → 가운데로 옮겨 한 번 더
+            if (m.coming <= 0 && !m.mid && word(r, c, H) < 0) for (int i : shopCells(c, name, r.query, H)) if (CoachBook.fits(r, c.get(i).s()) && Math.abs(c.get(i).cy() - H / 2) > H * 0.12) { // 1.35 (기록 08:53:03~13: 보이는 가게를 눌러도 안 열림) 막대에 반쯤 깔렸을 수 있다 → 가운데로 옮겨 한 번 더
                 m.mid = true;
                 m.tapped = "";
                 m.coming = 0;
@@ -1058,8 +1087,13 @@ final class CoachStep {
             }
             return new Move(WAIT, -1, "누른 가게가 열리기를 기다림");
         }
+        if (m.hits > 0 && !m.shop && now() - m.hitAt < 1300 && listed(c, H)) { // 1.36 (기록 12:52:29~30: 목록에 글이 더 붙어 화면이 달라지자 열리는 중인 가게를 세 번 눌렀다)
+            Move w = new Move(WAIT, -1, "누른 가게가 열리기를 기다림");
+            w.max = 300;
+            return w;
+        }
         if (asking(c) >= 0 || m.shop && m.time) return null; // 1.36 (영상 13:22) 확인 창에 적힌 가게 이름을 목록의 가게로 알고 눌렀다
-        List<Integer> cells = word(r, c, H) >= 0 ? new ArrayList<>() : shopCells(c, name, H); // 1.35 최근 검색어는 가게가 아니다
+        List<Integer> cells = word(r, c, H) >= 0 ? new ArrayList<>() : shopCells(c, name, r.query, H); // 1.35 최근 검색어는 가게가 아니다
         for (int i : cells) {
             boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
             if (!CoachBook.fits(r, c.get(i).s())) continue; // 1.34 말하지 않은 지점은 누르지 않는다 (문정역을 부탁했는데 '송파가락점'을 눌렀다)
@@ -1069,6 +1103,7 @@ final class CoachStep {
             }
             if (here && m.first("가게" + key + i + m.mid) && (m.coming = m.hits == 0 ? 3 : 1) > 0) { // 1.35 처음 누른 것이 안 열렸으면 같은 가게의 다른 칸은 짧게만 본다
                 m.tapped = key;
+                m.hitAt = now();
                 m.hits++;
                 return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");
             }
@@ -1478,6 +1513,9 @@ final class CoachStep {
     }
 
     /** 네모 칸의 글: 제 이름, 없으면 같은 줄 바로 오른쪽 글, 그것도 없으면 바로 다음 글. */
+    /** 이름 없는 링크가 주소의 끝으로 읽힌 것 ('catchtable_official'·'id1485193566'·'details?id=…') — 신청서의 칸이 아니다. */
+    static final Pattern SNS = Pattern.compile("^@?[A-Za-z0-9.]*_[A-Za-z0-9_.]*$|^@[A-Za-z0-9.]{3,}$|^id\\d{6,}$|\\w\\?id=|^(https?:|www\\.)|^[^가-힣]*(?i:instagram|facebook|youtube|app ?store|google ?play)[^가-힣]*$");
+
     static String boxText(List<Cell> c, int i) {
         Cell x = c.get(i);
         if (!x.s().isEmpty()) return x.s();
@@ -1560,18 +1598,32 @@ final class CoachStep {
         int go = applyGo(c);
         boolean lit = go >= 0 && live(c, go);
         if (go >= 0 && !lit) m.wasOff = true;
+        // 1.36 넓은 화면에서는 신청서 옆 칸의 SNS 아이콘이 먼저 읽힌다 (기록 12:52:36: 인스타그램 아이콘을 꼭 확인할 칸으로 알고 눌렀다) → 신청서 너비 밖은 보지 않는다
+        if (W > H * 0.7 && go >= 0 && c.get(go).w() > W * 0.2) { // 보통 폰에서는 옆 칸이 없으므로 가리지 않는다
+            m.left = c.get(go).l;
+            m.right = c.get(go).r;
+            for (Cell x : c) if (!x.s().isEmpty() && Math.abs(x.cy() - c.get(go).cy()) < c.get(go).h() && !SNS.matcher(x.s()).find()) { // '이전 | 예약하기'처럼 단추가 나란한 신청서
+                m.left = Math.min(m.left, x.l);
+                m.right = Math.max(m.right, x.r);
+            }
+        }
+        boolean[] out = new boolean[c.size()];
+        for (int i = 0; i < out.length; i++) out[i] = SNS.matcher(boxText(c, i)).find() || m.right > 0 && (c.get(i).cx() < m.left - W * 0.04 || c.get(i).cx() > m.right + W * 0.04);
         // 묶음 나누기: 밀어 올려 제목이 안 보여도 앞에서 본 글로 어느 묶음인지 안다
         String sec = m.sec, ask = m.ask;
-        boolean need = sec.endsWith("!"), first = true;
+        for (int i = 0; i < c.size(); i++) if (!out[i] && m.secOf.containsKey(c.get(i).s())) { // 1.36 그 글보다 앞에 읽힌 이름 없는 칸도 같은 묶음 (전에는 앞 화면의 맨 아래 묶음으로 알았다)
+            String[] was = m.secOf.get(c.get(i).s()).split("\\|", 2);
+            sec = was[0];
+            ask = was[1];
+            break;
+        }
+        boolean need = sec.endsWith("!");
         String[] secs = new String[c.size()], asks = new String[c.size()];
         for (int i = 0; i < c.size(); i++) {
             String t = c.get(i).s();
-            if (first && m.secOf.containsKey(t)) {
-                String[] was = m.secOf.get(t).split("\\|", 2);
-                sec = was[0];
-                ask = was[1];
-                need = sec.endsWith("!");
-                first = false;
+            if (out[i]) {
+                secs[i] = asks[i] = "";
+                continue;
             }
             String now = c.get(i).box ? "" : section(t);
             if (!now.isEmpty()) {
@@ -1600,6 +1652,7 @@ final class CoachStep {
             boolean square = x.click && x.s().isEmpty() && x.w() <= W * 0.12 && x.h() <= W * 0.12;
             if (!x.box && !x.radio && !square) continue;
             String t = boxText(c, i), g = asks[i];
+            if (out[i]) continue;
             if (t.isEmpty() || t.startsWith("[선택]") || t.matches("다른 ?사람이 ?방문.*") || t.equals("[필수]")) continue;
             boolean must = secs[i].endsWith("!") || t.startsWith("[필수]");
             if (AGREE.matcher(t).matches()) {

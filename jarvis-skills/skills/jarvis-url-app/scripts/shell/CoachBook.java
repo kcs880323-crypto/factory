@@ -64,6 +64,8 @@ final class CoachBook {
         boolean redo;       // 1.35 신청 단추를 눌렀는데 앱이 더 할 것이 있다고 해서 신청서를 끝까지 다시 보는 중
         long okAt;          // 1.35 확인 카드에서 '약관 동의·예약하기·예약 확정'까지 한 번에 승인받은 때
         boolean fast;       // 1.35 기억해 둔 가게로 바로 연 것인지
+        boolean listed;     // 1.36 마지막 단추를 누른 뒤 앱의 예약 목록에 그 예약이 들어간 것을 봄
+        boolean own;        // 1.36 이 앱에서 끝낸 까닭을 폰이 화면에서 직접 봤는지 (PC 의 AI 가 지어낸 '전화 예약만 받아요'를 그대로 전하지 않게)
         boolean held;       // 1.36 지금 누르는 것이 자리만 잡고 신청서를 여는 단추인지 (CoachStep 이 그 창을 읽고 정함)
         CoachMemo.Spot like; // 1.35 지난번에 예약한 그 가게 (모르는 시간·인원을 '지난번처럼'으로 채울 때)
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
@@ -181,6 +183,14 @@ final class CoachBook {
     /** 1.35 가게 이름보다 먼저 말한 지점 (기록 08:52: '문정역점 송도갈비'를 그대로 검색해 못 찾음). '백화점·음식점'은 아님. */
     private static final Pattern LEAD = Pattern.compile("본점|직영점|[가-힣0-9]{2,8}(역|동|구|사거리|입구|타운|타워|몰|시장)점|(" + KNOWN_AREA.pattern() + ")[가-힣0-9]{0,5}점");
 
+    private static final Pattern STUCK = Pattern.compile("^(\\S{2,})((?:" + KNOWN_AREA.pattern() + ")[가-힣0-9]{0,5}점)$");
+
+    /** 1.36 (영상 13:22 '송도갈비문정점') 붙여 말한 이름을 가게와 지점으로: '송도갈비 문정점'. 아는 동네 이름으로 끝날 때만. */
+    static String apart(String name) {
+        Matcher m = STUCK.matcher(name);
+        return m.matches() ? m.group(1) + " " + m.group(2) : name;
+    }
+
     /** 앞 글자의 받침: 0 없음, 1 ㄹ, 2 그 밖. */
     private static int batchim(char c) {
         if (c < '가' || c > '힣') return 0;
@@ -293,7 +303,7 @@ final class CoachBook {
             if (r.area.isEmpty() && r.place.isEmpty() && r.places.isEmpty()) r.area = nm;
             nm = "";
         }
-        if (!nm.isEmpty()) r.place = nm;
+        if (!nm.isEmpty()) r.place = apart(nm);
         else if (follow && !food.isEmpty()) r.place = ""; // '파스타로 바꿔 줘'
         if (!food.isEmpty() || r.food.isEmpty()) r.food = food.isEmpty() ? foodIn : food;
         if (follow && (!r.area.equals(area0) || !food.isEmpty() && !r.food.equals(food0))) r.places.clear();
@@ -737,6 +747,31 @@ final class CoachBook {
         return out;
     }
 
+    /**
+     * 1.36 캐치테이블에서 찾을 말들, 잘 나오는 것부터. 사이트에서 잰 것(2026-12-23): '문정역 송도갈비'는 14초가 걸리고 다른 가게가 먼저 나오는데
+     * '문정 송도갈비'·'송도갈비 문정'은 6~7초에 그 가게가 맨 위. (기록 12:51:38: 첫 말로만 찾다가 못 열고 "전화로만 받아요"라고 잘못 알려 드림)
+     */
+    static List<String> catchWords(Req r, String place) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        String p = place == null ? "" : place.trim(), name = p, spot = "";
+        if (p.isEmpty()) return new ArrayList<>();
+        Matcher m = Pattern.compile("^(.+?)\\s+(\\S*(?:점|본관|신관|별관|직영))$").matcher(p);
+        if (m.matches()) {
+            name = m.group(1);
+            spot = stem(m.group(2));
+        } else if (!r.area.isEmpty()) {
+            String[] a = r.area.trim().split("\\s+");
+            spot = stem(a[a.length - 1]);
+        }
+        if (spot.length() >= 2 && !spot.matches("본|직영|본관|신관|별관") && !name.replace(" ", "").contains(spot)) {
+            out.add(spot + " " + name);
+            out.add(name + " " + spot);
+        }
+        out.add((r.area.isEmpty() || p.contains(r.area) || r.places.size() > 1 ? "" : r.area + " ") + p);
+        out.add(name);
+        return new ArrayList<>(out);
+    }
+
     /** 찾던 지점·지역과 가까운 이름이 먼저 오게 ('문정역점'을 찾는데 '문정송도갈비'가 '송도갈비 송파가락점'보다 먼저). */
     static void rank(Req r, List<Branch> l) {
         List<String> k = new ArrayList<>();
@@ -1071,7 +1106,9 @@ final class CoachBook {
             CANCELLED = Pattern.compile("취소\\s?(가\\s?)?(완료|처리)?\\s?(되었습니다|됐습니다|됐어요|되었어요)|취소\\s?완료(?!\\s?(후|시|되면))|예약\\s?취소됨");
 
     /** 아직 묻는 중이거나 처리 중인 창 (끝난 화면이 아님). */
-    private static final Pattern STILL_ASKING = Pattern.compile("(예약|취소|신청|확정)\\s?(을|를)?\\s?(최종\\s?)?(확정|신청|취소|진행|접수)?\\s?(하시겠|할까요|하실래요)|계속\\s?진행하시겠|진행\\s?중입니다.{0,4}잠시만");
+    private static final Pattern STILL_ASKING = Pattern.compile("(예약|취소|신청|확정)\\s?(을|를)?\\s?(최종\\s?)?(확정|신청|취소|진행|접수)?\\s?(하시겠|할까요|하실래요)|계속\\s?진행하시겠"),
+            BUSY = Pattern.compile("(예약|신청|취소)?[을를은]?\\s?(진행|처리|접수|신청)\\s?(중입니다|중이에요|하고\\s?있)|잠시만\\s?기다려"), // 처리 중인 표시
+            DONE_LINE = Pattern.compile("예약\\s?[이을]\\s?(완료|확정|신청|접수)\\s?(되었습니다|됐습니다|됐어요|되었어요|했습니다|했어요)|예약했(습니다|어요)"); // 끝났다는 온전한 문장
 
     private static int count(Pattern p, String s) {
         Matcher m = p.matcher(s == null ? "" : s);
@@ -1081,9 +1118,14 @@ final class CoachBook {
     }
 
     /** 마지막 누르기 뒤 화면에 완료 글이 새로 생겼는지 (예약 내역에 있던 옛 '취소 완료'는 세지 않는다). */
+    /** 1.36 신청을 처리하는 중이라는 표시가 떠 있는지 (그동안은 더 기다린다). */
+    static boolean busy(String screen) {
+        return BUSY.matcher(screen == null ? "" : screen).find();
+    }
+
     static boolean doneScreen(Req r, String screen) {
         if (STILL_ASKING.matcher(screen).find()) return false; // 1.35 '예약을 최종 확정하시겠어요?' 창의 '예약 확정' 단추를 보고 끝난 줄 알았다
-        Pattern p = r.cancel ? CANCELLED : DONE;
+        Pattern p = r.cancel ? CANCELLED : BUSY.matcher(screen).find() ? DONE_LINE : DONE; // 1.36 (기록 12:52:49) 목록이 뜬 뒤에도 '예약을 진행 중입니다'가 남아 있었다 → 온전한 문장만 믿는다
         return count(p, screen) > count(p, r.before);
     }
 
@@ -1146,6 +1188,7 @@ final class CoachBook {
     // ---------- 결과 가르기 ----------
 
     static final String OK = "ok", UNSURE = "unsure", NEXT = "next", DECLINED = "declined", STOP = "stop", LOGIN = "login", PAYMENT = "pay", OFFLINE = "offline";
+    static final String LIST_NO = "❓ 예약 목록에는 아직 없어요"; // 1.36
     static final String PAY_END = "💳 결제(예약금) 화면이에요", NO_END = "취소했어요 — 누르지 않았어요.";
     static final String FORM_END = "❓ 신청서: "; // 1.35 신청서까지 왔는데 찰스님이 정하거나 적을 것이 있음
     static final String CHOOSE_END = "❓ 고르는 중: "; // 1.32 예약 창은 열렸는데 다 고르지 못함 (다른 가게로 넘어가지 않는다)

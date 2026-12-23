@@ -404,6 +404,14 @@ final class CoachCancel {
         return fit(r, items(c, W, H, today), new Mem(), today).size() == 1;
     }
 
+    /** 예약한 뒤: 앱의 예약 목록(방문예정)에 그 예약이 있는지. 1 있음 · -1 목록인데 없음 · 0 목록이 아니거나 아직 비어 있음. */
+    static int booked(CoachBook.Req r, List<Cell> c, int W, int H, LocalDate today) {
+        if (r.date.isEmpty() || !listPage(c)) return 0;
+        List<Item> its = items(c, W, H, today);
+        for (Item x : its) if (fits(r, x, today) >= 2 && (r.time.isEmpty() || x.time.isEmpty() || x.time.equals(r.time))) return 1;
+        return its.isEmpty() ? 0 : -1;
+    }
+
     static boolean listPage(List<Cell> c) {
         return has(c, PLANNED) && (has(c, VISITED) || has(c, DROPPED)) || has(c, MINE);
     }

@@ -131,7 +131,7 @@ final class CoachMemo {
             if (s.length() < 2 || !rest.contains(s)) return false;
             rest = rest.replaceFirst(Pattern.quote(s), "|");
         }
-        return rest.replace("|", "").isEmpty();
+        return rest.replace("|", "").matches("(역|동)?점?"); // 1.36 '송도갈비문정점' = '송도갈비 문정역점'
     }
 
     private static final Pattern AGAIN = Pattern.compile("(지난 ?번|저번|전번|요전|전에|예전에|그때|늘|항상|맨날|자주|단골).{0,10}?(거기|그곳|곳|데|집|가게|식당|처럼|대로|그대로|똑같이|같이)|지난 ?번 ?(예약|식당|가게)|또 ?거기");
