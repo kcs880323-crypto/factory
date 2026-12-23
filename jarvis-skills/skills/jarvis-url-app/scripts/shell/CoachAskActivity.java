@@ -6,6 +6,8 @@ package app.jarvis.urlapp;
 //   말하는 동안 글자가 막대에 보이고, 말이 끝나면 바로 시킨다. 뒤의 화면은 어둡게 하지 않는다.
 //   마이크 권한을 거절했거나 음성 인식 서비스가 없으면 예전처럼 폰의 음성 입력 창(구글)으로 듣는다.
 //   막대의 ⌨ 는 글로 쓰는 창(예전 창), ✕ 나 바깥을 누르면 닫힌다.
+// 1.40 (찰스님 "말하고있으면 중간에 말을 끊어버려"): 폰 인식기가 잠깐 조용하다고 끝내도 바로 시키지 않고, 말끝을 보고 더 기다리며 이어 듣는다 (CoachTurn).
+//   다 말했으면 ▶(또는 🎙)로 바로 시킬 수 있다.
 // [시키기]·말이 끝나면 창이 닫히고, 원래 보던 앱이 앞에 오면 코치가 그 화면에서 일을 시작한다 (CoachService.goal).
 // 따로 작업 묶음(taskAffinity)이라 닫으면 자비스 코치 화면이 아니라 보던 앱으로 돌아간다.
 
@@ -19,6 +21,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -55,6 +58,8 @@ public class CoachAskActivity extends Activity {
     private FrameLayout root;
     private EditText input;
     private SpeechRecognizer sr;
+    private CoachTurn.Session turn; // 1.40 말이 끝날 때까지 이어 듣기
+    private View barGo;
     private boolean listening, submitted, micAsked, follow, teach;
     private TextView barText, barMic;
     private GradientDrawable glow;
@@ -115,7 +120,10 @@ public class CoachAskActivity extends Activity {
         barMic.setText("🎙");
         barMic.setTextSize(20);
         barMic.setGravity(Gravity.CENTER);
-        barMic.setOnClickListener(v -> startListening()); // 못 알아들었을 때 다시
+        barMic.setOnClickListener(v -> { // 듣는 중이면 '다 말했어요', 못 알아들었을 때는 다시
+            if (turn != null && !turn.text().isEmpty()) turn.stop(SystemClock.elapsedRealtime());
+            else startListening();
+        });
         pill.addView(barMic, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         barText = new TextView(this);
@@ -127,6 +135,12 @@ public class CoachAskActivity extends Activity {
         barText.setPadding(dp(8), 0, dp(8), 0);
         pill.addView(barText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        barGo = small("▶", v -> { // 1.40 다 말했으면 기다리지 않고 바로
+            if (turn != null) turn.stop(SystemClock.elapsedRealtime());
+        });
+        barGo.setContentDescription("바로 시키기");
+        barGo.setVisibility(View.GONE);
+        pill.addView(barGo);
         pill.addView(small("⌨", v -> { // 글로 쓰기
             stopListening();
             showText();
@@ -187,33 +201,75 @@ public class CoachAskActivity extends Activity {
             return;
         }
         stopListening();
-        try {
-            sr = SpeechRecognizer.createSpeechRecognizer(this);
-        } catch (RuntimeException e) {
-            sr = null;
-            googleDialog();
-            return;
-        }
-        sr.setRecognitionListener(new Listener());
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-        listening = true;
+        if (barGo != null) barGo.setVisibility(View.GONE);
         bar(hearing(), false);
         if (glow != null) glow.setStroke(dp(2), BLUE);
+        long now = SystemClock.elapsedRealtime();
+        turn = new CoachTurn.Session(follow || CoachService.waitingAnswer(), CoachService.turnPace(this), new CoachTurn.Mic() {
+            @Override
+            public void start(boolean fresh) {
+                openMic(fresh);
+            }
+
+            @Override
+            public void finish() {
+                if (sr != null) sr.stopListening();
+            }
+        }, new Heard(), now);
+        turn.begin(now);
+        if (turn != null) root.postDelayed(tick, 100);
+    }
+
+    /** 1.40 인식기를 켠다. 숨 쉬는 틈에 닫히지 않게 조용한 시간을 길게 부탁하고(안 들어주는 폰도 있다), 그래도 닫히면 CoachTurn 이 다시 켠다. */
+    private void openMic(boolean fresh) {
+        if (fresh && sr != null) {
+            try {
+                sr.cancel();
+                sr.destroy();
+            } catch (RuntimeException ignored) {
+                // 이미 닫힘
+            }
+            sr = null;
+        }
         try {
+            if (sr == null) {
+                sr = SpeechRecognizer.createSpeechRecognizer(this);
+                sr.setRecognitionListener(new Listener(turn));
+            }
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, Voice.SILENCE_MS)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, Voice.POSSIBLY_SILENCE_MS)
+                    .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, Voice.MIN_LENGTH_MS)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+            listening = true;
             sr.startListening(i);
         } catch (RuntimeException e) {
             listening = false;
-            googleDialog();
+            String had = turn == null ? "" : turn.text();
+            if (had.isEmpty()) root.post(this::googleDialog);
+            else root.post(() -> new Heard().done(had, ""));
         }
     }
 
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            CoachTurn.Session s = turn;
+            if (s == null || root == null) return;
+            s.tick(SystemClock.elapsedRealtime());
+            if (turn == s) root.postDelayed(this, 100);
+        }
+    };
+
     private void stopListening() {
         listening = false;
+        if (turn != null) turn.close();
+        turn = null;
+        if (root != null) root.removeCallbacks(tick);
         if (sr != null) {
             try {
                 sr.cancel();
@@ -225,10 +281,21 @@ public class CoachAskActivity extends Activity {
         }
     }
 
+    /** 인식기의 알림을 그때의 듣기로 넘긴다 (끝난 듣기의 늦은 알림은 버려진다). */
     private final class Listener implements RecognitionListener {
+        private final CoachTurn.Session s;
+
+        Listener(CoachTurn.Session s) {
+            this.s = s;
+        }
+
+        private CoachTurn.Session s() {
+            return s != null ? s : turn; // 첫 듣기는 turn 이 정해지기 전에 만들어진다
+        }
+
         @Override
         public void onReadyForSpeech(Bundle params) {
-            bar(hearing(), false);
+            if (s() != null && s().text().isEmpty()) bar(hearing(), false);
         }
 
         @Override
@@ -238,10 +305,11 @@ public class CoachAskActivity extends Activity {
 
         @Override
         public void onRmsChanged(float rms) {
+            if (s() != null) s().level(rms, SystemClock.elapsedRealtime());
             if (barMic == null) return;
-            float s = 1f + Math.max(0f, Math.min(10f, rms)) / 25f; // 말소리 크기에 맞춰 마이크가 조금 커진다
-            barMic.setScaleX(s);
-            barMic.setScaleY(s);
+            float k = 1f + Math.max(0f, Math.min(10f, rms)) / 25f; // 말소리 크기에 맞춰 마이크가 조금 커진다
+            barMic.setScaleX(k);
+            barMic.setScaleY(k);
         }
 
         @Override
@@ -251,54 +319,50 @@ public class CoachAskActivity extends Activity {
 
         @Override
         public void onEndOfSpeech() {
-            bar(barText == null ? "" : barText.getText().toString(), true);
+            // 1.40 끝인지는 CoachTurn 이 정한다
         }
 
         @Override
         public void onError(int error) {
-            listening = false;
             if (submitted) return;
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 googleDialog();
                 return;
             }
-            String why;
-            if (follow && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                CoachService.endTalk(); // 이어서 대화에서 말이 없으면 조용히 끝
-                close();
-                return;
-            }
-            switch (error) {
-                case SpeechRecognizer.ERROR_NO_MATCH:
-                case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                    why = "못 알아들었어요 — 🎙 를 눌러 다시 말해 주세요";
-                    break;
-                case SpeechRecognizer.ERROR_NETWORK:
-                case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                    why = "인터넷이 불안정해요 — 🎙 를 눌러 다시";
-                    break;
-                case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                    why = "음성 인식이 바빠요 — 잠시 뒤 🎙";
-                    break;
-                default:
-                    why = "듣지 못했어요 (" + error + ") — 🎙 를 눌러 다시, 또는 ⌨ 로 써 주세요";
-            }
-            bar(why, false);
-            if (barMic != null) {
-                barMic.setScaleX(1f);
-                barMic.setScaleY(1f);
-            }
-            if (glow != null) glow.setStroke(dp(2), Color.rgb(203, 213, 225));
+            int kind = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ? CoachTurn.QUIET
+                    : error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT || error == 11 ? CoachTurn.BUSY : CoachTurn.FATAL;
+            if (s() != null) s().error(kind, error, SystemClock.elapsedRealtime());
         }
 
         @Override
         public void onResults(Bundle results) {
-            listening = false;
-            String t = first(results);
-            if (t.isEmpty()) {
-                onError(SpeechRecognizer.ERROR_NO_MATCH);
-                return;
-            }
+            if (s() != null) s().result(first(results), SystemClock.elapsedRealtime());
+        }
+
+        @Override
+        public void onPartialResults(Bundle partial) {
+            if (s() != null) s().partial(first(partial), SystemClock.elapsedRealtime());
+        }
+
+        @Override
+        public void onEvent(int eventType, Bundle params) {
+            // 쓰지 않음
+        }
+    }
+
+    /** 1.40 듣기의 결과: 보이기 · 다 들음 · 못 들음. */
+    private final class Heard implements CoachTurn.Out {
+        @Override
+        public void show(String text, boolean more) {
+            bar(more ? text + " …  (계속 말씀하세요)" : text, true);
+            if (barGo != null) barGo.setVisibility(View.VISIBLE);
+        }
+
+        @Override
+        public void done(String t, String note) {
+            stopListening();
+            if (submitted) return;
+            if (barGo != null) barGo.setVisibility(View.GONE);
             if (CoachPolicy.stopTalk(t) && !(CoachService.pcWaitingAnswer() && CoachPc.no(t))) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
                 submitted = true;
                 CoachService.endTalk();
@@ -308,18 +372,31 @@ public class CoachAskActivity extends Activity {
                 return;
             }
             bar("▶ " + t, true);
-            if (root != null) root.postDelayed(() -> submit(t), 350); // 들은 글을 잠깐 보여 주고 시킨다
+            CoachService.heardNote = note;
+            if (root != null) root.postDelayed(() -> submit(t), 250); // 들은 글을 잠깐 보여 주고 시킨다
         }
 
         @Override
-        public void onPartialResults(Bundle partial) {
-            String t = first(partial);
-            if (!t.isEmpty()) bar(t, true);
-        }
-
-        @Override
-        public void onEvent(int eventType, Bundle params) {
-            // 쓰지 않음
+        public void fail(int error) {
+            stopListening();
+            if (submitted) return;
+            boolean quiet = error == 0 || error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+            if (follow && quiet) {
+                CoachService.endTalk(); // 이어서 대화에서 말이 없으면 조용히 끝
+                close();
+                return;
+            }
+            String why;
+            if (quiet) why = "못 알아들었어요 — 🎙 를 눌러 다시 말해 주세요";
+            else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) why = "인터넷이 불안정해요 — 🎙 를 눌러 다시";
+            else if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) why = "음성 인식이 바빠요 — 잠시 뒤 🎙";
+            else why = "듣지 못했어요 (" + error + ") — 🎙 를 눌러 다시, 또는 ⌨ 로 써 주세요";
+            bar(why, false);
+            if (barMic != null) {
+                barMic.setScaleX(1f);
+                barMic.setScaleY(1f);
+            }
+            if (glow != null) glow.setStroke(dp(2), Color.rgb(203, 213, 225));
         }
     }
 

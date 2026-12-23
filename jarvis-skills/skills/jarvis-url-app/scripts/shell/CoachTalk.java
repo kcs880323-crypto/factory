@@ -66,6 +66,10 @@ final class CoachTalk {
         List<String> out = new ArrayList<>();
         String[] ws = t.isEmpty() ? new String[0] : t.split(" ");
         for (int i = 0; i < ws.length; i++) {
+            if (ws[i].matches("네|내") && i + 1 < ws.length && ws[i + 1].matches("(명|시|분|번째|번|곳|개|군데)([^가-힣].*|으로|이서|이요|이야|에|요|만)?")) { // 1.40 '네 명'의 '네'는 맞장구가 아니다
+                out.add(ws[i]);
+                continue;
+            }
             if (FILLER.matcher(ws[i]).matches()) continue;
             if (i + 1 < ws.length && FILLER.matcher(ws[i] + ws[i + 1]).matches() && ws[i].length() <= 2) { // '한 번 더'·'할 거'처럼 띄어 쓴 것
                 i++;

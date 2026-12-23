@@ -202,6 +202,13 @@ public class CoachSettingsActivity extends Activity {
         follow.setOnCheckedChangeListener((v, checked) -> CoachService.setFollow(this, checked));
         panel.addView(follow);
 
+        final String[] paces = {"보통", "길게 (천천히 말할 때)", "짧게 (바로바로)"}; // 1.40 찰스님 "말하고있으면 중간에 말을 끊어버려"
+        int pace = Math.max(0, Math.min(2, CoachService.turnPace(this)));
+        button("👂 말 끝 기다리기: " + paces[pace] + "  (눌러서 바꾸기)", v -> {
+            CoachService.setTurnPace(this, (pace + 1) % 3);
+            render();
+        });
+
         CheckBox eyes = new CheckBox(this); // 1.38
         eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자랄 때(지도·그림, 이름 없는 그림 단추, '빨간 버튼'처럼 눈으로 봐야 아는 말, 예약하다 막힌 화면) 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
                 + "PC가 바깥 AI(제미나이)에게 보여 줄 수 있어요 (대화 앱 사진은 빼고). 금융·결제·비밀번호·사진·파일·메일·연락처 앱은 찍지 않고(대화 앱은 아래 💬 를 켰을 때만), 사진은 폰에 저장하지 않아요" + (android.os.Build.VERSION.SDK_INT < 30 ? " (안드로이드 11부터 돼요)" : ""));

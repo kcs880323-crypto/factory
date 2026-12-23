@@ -107,6 +107,212 @@ public class CoachTests {
     }
 
     /** 1.39 찰스님 "카톡이나 문자 등은 엔비디아·오픈라우터 AI 외부로 나가지 않게 관리". */
+    /** 1.40 기록 17:22 '안 넘어감 6 (위로 · 668~674/678 · 찾는 것 466번째) → 고름 0/4'. */
+    static void v140files() {
+        java.util.List<String> all = new java.util.ArrayList<>();
+        for (int i = 0; i < 678; i++) all.add("파일_" + i + ".pdf");
+        java.util.List<String> del = java.util.Arrays.asList(all.get(466), all.get(467), all.get(300), all.get(12));
+        FakeFiles f = new FakeFiles(all);
+        f.upDead = f.reopens = true;
+        CoachPick.Result r = CoachPick.run(all, del, f);
+        check("위로 안 넘어가면 폴더를 다시 열어 맨 위부터 고른다", r.picked.size() == 4 && f.on.equals(new java.util.HashSet<>(del)) && f.tops == 1, r.picked + " " + r.missed + " " + f.tops);
+        f = new FakeFiles(all);
+        f.upDead = true;
+        r = CoachPick.run(all, del, f);
+        check("다시 열기도 안 되면 한 번만 해 보고 못 고른 것으로 (지우지 않음)", r.picked.isEmpty() && r.missed.size() == 4 && f.on.isEmpty() && f.tops == 1, r.picked + " " + f.tops);
+        f = new FakeFiles(all);
+        f.upDead = f.reopens = true;
+        r = CoachPick.run(all, java.util.Arrays.asList(all.get(675), all.get(20)), f);
+        check("이미 고른 것이 있으면 폴더를 나가지 않는다 (고른 것이 풀리므로)", r.picked.contains(all.get(675)) && f.tops == 0, r.picked + " " + f.tops);
+    }
+
+    /** 1.40 기록 19:31 '내일 1시에 내 명 운정갈비' — '예약' 말이 없어 배달앱을 열었다. */
+    static void v140book() {
+        java.time.LocalDate d = java.time.LocalDate.of(2026, 12, 23);
+        for (String x : new String[]{"내일 1시에 네 명 문정갈비", "내일 1시에 내 명 운정갈비", "내일 1시에네 명 문정갈비", "내일 1시에 문정갈비", "저녁 7시 두 명 송도갈비 문정점", "토요일 6시 4명 한결식당", "내일 1시에 내일 1시에네 명 문정갈비"}) {
+            CoachBook.Req q = CoachBook.parse(x, null, d);
+            check("'예약' 없이도 예약으로: " + x, CoachPc.RESERVE.equals(CoachPc.pcTask(x)), q.date + " " + q.time + " " + q.people + "명 '" + q.place + "'");
+        }
+        CoachBook.Req q = CoachBook.parse("내일 1시에 내 명 문정갈비", null, d);
+        check("'내 명'은 네 명", q.people == 4 && q.time.equals("13:00") && q.date.equals("2026-12-24") && q.place.equals("문정갈비"), q.people + " " + q.time + " " + q.date + " " + q.place);
+        q = CoachBook.parse("내일 1시에 내일 1시에네 명 문정갈비", null, d);
+        check("끊겨서 두 번 말한 것도 한 예약으로", q.people == 4 && q.time.equals("13:00") && q.place.equals("문정갈비"), q.people + " " + q.time + " '" + q.place + "'");
+        q = CoachBook.parse("내일 1시에 문정갈비", CoachBook.parse("내일 1시에 내 명 운정갈비", null, d), d);
+        check("가게 이름만 고쳐 말하면 그 이름으로 (인원은 그대로)", q.place.equals("문정갈비") && q.people == 4, q.place + " " + q.people);
+        for (String x : new String[]{"내일 1시에 엄마랑 갈비 먹는다고 적어 줘", "내일 1시에 문정갈비 가는 길", "내일 1시에 회의", "내일 1시 알람", "내일 1시에 네 명", "오늘 저녁 뭐 먹지", "유튜브에서 갈비 만드는 법 틀어 줘", "7시에 치킨 시켜 줘", "내일 1시 병원", "문정갈비", "내일 1시에 문정갈비 어때", "내일 7시 가족 회의 우리집"})
+            check("예약으로 잘못 읽지 않음: " + x, !CoachPc.RESERVE.equals(CoachPc.pcTask(x)), CoachPc.pcTask(x));
+        for (String x : new String[]{"내일 1시에", "내일 1시에네 명", "내일 1시에 내 명", "오후 3시", "12월 25일 저녁 7시 두 명"})
+            check("무엇을 할지가 없는 말: " + x, CoachBook.onlyWhen(x, d), "");
+        q = CoachBook.parse("내일 1시에 송도갈비 문정점", null, d);
+        check("'인원을 알려 주세요'에 '네 명'·'내 명으로' (앞의 '네'를 맞장구로 지우던 것)", CoachBook.CHANGED.equals(CoachBook.follow("네 명", q, d)) && q.people == 4 && q.place.equals("송도갈비 문정점")
+                && CoachBook.CHANGED.equals(CoachBook.follow("아니 세 명", q, d)) && q.people == 3 && CoachBook.CHANGED.equals(CoachBook.follow("내 명으로", q, d)) && q.people == 4, q.people + " " + q.place);
+        check("맞장구 '네'는 그대로 뗀다", CoachTalk.core("네 그렇게 해 줘").equals(CoachTalk.core("그렇게 해 줘")) && CoachTalk.core("네 문정점이요").equals(CoachTalk.core("문정점이요")), CoachTalk.core("네 그렇게 해 줘"));
+        check("'내일 1시에' 뒤의 새 부탁은 붙이지 않음", !CoachBook.joins("내일 1시에", "유튜브 열어 줘", d) && !CoachBook.joins("내일 1시에", "카톡 보내 줘", d), "");
+        for (String x : new String[]{"네 명 문정갈비", "문정갈비", "알람 맞춰 줘", "문정갈비 예약해 줘", "네 명", "치과 일정 추가해 줘"}) check("'내일 1시에'에 이어 붙임: " + x, CoachBook.joins("내일 1시에", x, d), "");
+        check("'갤러리 열어 가지고'에는 전처럼 무엇이든", CoachBook.joins("갤러리 열어 가지고", "캡처한 사진 지워 줘", d), "");
+        for (String x : new String[]{"내일 1시에 문정갈비", "내일 1시에 알람 맞춰 줘", "내일 날씨", "오늘 일정 알려 줘", "유튜브 열어 줘", "내일 1시에 네 명 예약", "내일 문정동"})
+            check("할 일이 있는 말: " + x, !CoachBook.onlyWhen(x, d), "");
+    }
+
+    /** 1.40 가짜 인식기: 낱말마다 말한 때가 있고, cut 만큼 조용하면 스스로 끝낸다 (폰마다 다른 여러 모양). */
+    static final class FakeEar implements CoachTurn.Mic, CoachTurn.Out {
+        final String[] words;
+        final long[] at; // 낱말을 다 말한 때
+        long now, from, heardTill, endAt = -1;
+        int cut = 700, lag = 250, next, starts, busyAt = -1;
+        boolean on, partials = true, rewrite, deafFinish, noise;
+        String got = "", done, note = "", shown = "";
+        int fail = -1;
+        long doneAt;
+        CoachTurn.Session s;
+
+        FakeEar(Object... wa) {
+            words = new String[wa.length / 2];
+            at = new long[wa.length / 2];
+            for (int i = 0; i < words.length; i++) {
+                words[i] = (String) wa[i * 2];
+                at[i] = (Integer) wa[i * 2 + 1];
+            }
+        }
+
+        public void start(boolean fresh) {
+            starts++;
+            if (starts == busyAt) {
+                on = false;
+                pend = () -> s.error(CoachTurn.BUSY, 8, now);
+                return;
+            }
+            on = true;
+            from = now;
+            heardTill = now;
+            got = "";
+        }
+
+        Runnable pend;
+
+        public void finish() {
+            if (deafFinish) return;
+            final String g = got;
+            on = false;
+            endAt = now + 300;
+            pend2 = () -> s.result(g, now);
+        }
+
+        Runnable pend2;
+
+        public void show(String t, boolean more) {
+            shown = t;
+        }
+
+        public void done(String t, String n) {
+            done = t;
+            note = n;
+            doneAt = now;
+        }
+
+        public void fail(int code) {
+            fail = code;
+            doneAt = now;
+        }
+
+        FakeEar run(boolean follow, int pace) {
+            s = new CoachTurn.Session(follow, pace, this, this, 0);
+            s.begin(0);
+            for (now = 0; now < 90_000 && done == null && fail < 0; now += 50) {
+                if (pend != null) {
+                    Runnable p = pend;
+                    pend = null;
+                    p.run();
+                    continue;
+                }
+                if (endAt >= 0 && now >= endAt) {
+                    endAt = -1;
+                    pend2.run();
+                    continue;
+                }
+                boolean talking = false;
+                for (long x : at) talking |= now > x - 350 && now <= x;
+                s.level(talking || noise ? 7f : -1f, now);
+                if (talking) heardTill = now;
+                if (on && next < words.length && now >= at[next] + lag) {
+                    if (at[next] - 350 >= from - 200) { // 켜져 있을 때 한 말만 듣는다
+                        if (rewrite && next > 0 && at[next] - at[next - 1] > 900) got = "";
+                        got = (got + " " + words[next]).trim();
+                        if (partials) s.partial(got, now);
+                    }
+                    next++;
+                }
+                if (on && !noise && now - heardTill >= cut) {
+                    on = false;
+                    if (got.isEmpty()) s.error(CoachTurn.QUIET, 7, now);
+                    else s.result(got, now);
+                }
+                if (now % 100 == 0) s.tick(now);
+            }
+            return this;
+        }
+
+        long after() {
+            return doneAt - at[at.length - 1];
+        }
+    }
+
+    /** 1.40 찰스님 "말하고있으면 중간에 말을 끊어버려" — 기록 19:31 의 말을 여러 인식기로. */
+    static void v140turn() {
+        String full = "내일 1시에 네 명 문정갈비 예약해 줘";
+        for (String kind : new String[]{"잠깐 조용하면 끝내는 폰", "길게 기다려 주는 폰", "숨 쉬면 앞말을 지우는 폰", "듣는 중 글을 안 주는 폰", "다시 켤 때 바쁜 폰", "멈추라고 해도 답이 없는 폰", "둘레가 시끄러움"}) {
+            FakeEar e = new FakeEar("내일", 500, "1시에", 1000, "네 명", 2700, "문정갈비", 4600, "예약해 줘", 5500);
+            if (kind.startsWith("길게") || kind.startsWith("숨") || kind.startsWith("멈") || kind.startsWith("둘")) e.cut = 60_000;
+            e.rewrite = kind.startsWith("숨");
+            e.partials = !kind.startsWith("듣는 중");
+            if (kind.startsWith("다시")) e.busyAt = 2;
+            e.deafFinish = kind.startsWith("멈");
+            e.noise = kind.startsWith("둘");
+            e.run(false, CoachTurn.NORMAL);
+            check("말을 쉬어 가며 해도 끊지 않고 하나로 — " + kind, full.equals(e.done) || kind.startsWith("다시") && e.done != null && e.done.startsWith("내일 1시에") && e.done.endsWith("예약해 줘"), e.done + " · 다시 켬 " + e.starts);
+            check("다 말한 뒤 오래 기다리지 않음 — " + kind, e.after() <= (kind.startsWith("둘") ? 4300 : 2000), e.after() + "ms");
+        }
+        FakeEar q = new FakeEar("유튜브", 400, "열어", 800, "줘", 1000).run(false, CoachTurn.NORMAL);
+        check("'…해 줘'로 끝나면 전처럼 바로 (0.7초에 끝내는 폰)", "유튜브 열어 줘".equals(q.done) && q.after() <= 1000 && q.starts == 1, q.after() + "ms · " + q.starts);
+        q = new FakeEar("내일", 500, "1시에", 1000).run(false, CoachTurn.NORMAL);
+        check("'내일 1시에'에서는 3초쯤 더 듣는다", "내일 1시에".equals(q.done) && q.after() >= 3000 && q.after() < 4500 && !q.note.isEmpty(), q.after() + "ms · " + q.note);
+        q = new FakeEar("네 명", 600).run(true, CoachTurn.NORMAL);
+        check("코치가 물은 뒤의 '네 명'은 대답이라 길게 끌지 않음", "네 명".equals(q.done) && q.after() <= 2600, q.after() + "ms");
+        q = new FakeEar("응", 400).run(true, CoachTurn.NORMAL);
+        check("'응'은 바로", "응".equals(q.done) && q.after() <= 1100, q.after() + "ms");
+        q = new FakeEar("송도갈비", 600, "문정점", 3500).run(false, CoachTurn.SLOW);
+        check("'길게'로 두면 3초 가까이 쉬어도 이어 듣는다", "송도갈비 문정점".equals(q.done), q.done);
+        q = new FakeEar();
+        q = new FakeEar("x", 80_000);
+        q.cut = 5000;
+        q.run(true, CoachTurn.NORMAL);
+        check("아무 말이 없으면 전처럼 그만 듣는다", q.done == null && q.fail == 7 && q.doneAt <= 5200, q.fail + " " + q.doneAt);
+        q = new FakeEar("x", 80_000);
+        q.cut = 100_000;
+        q.run(true, CoachTurn.NORMAL);
+        check("인식기가 스스로 안 끝나도 말이 없으면 닫는다", q.done == null && q.fail == 0 && q.doneAt <= 7200, q.fail + " " + q.doneAt);
+        q = new FakeEar("유튜브", 400, "열어", 800);
+        q.cut = 60_000;
+        q.s = new CoachTurn.Session(false, 0, q, q, 0);
+        q.s.begin(0);
+        q.s.partial("내일 1시에", 1000);
+        q.now = 1100;
+        q.s.stop(1100);
+        q.s.result("내일 1시에 네", 1300);
+        check("▶ 를 누르면 기다리지 않고 마지막 결과로", "내일 1시에 네".equals(q.done), q.done);
+        q.done = null;
+        q.s.result("늦은 결과", 1500);
+        q.s.tick(9000);
+        check("끝난 뒤의 늦은 알림은 버림", q.done == null, q.done);
+        for (String x : new String[]{"유튜브 열어 줘", "카톡 와이프 채팅방 요약해 줘", "취소해줘", "내파일 중복 apk삭제", "이거 뭐야?", "내일 날씨 어때", "그만", "응", "2번", "예약해", "다크 모드 켜", "문정역에 있어", "예약할까"})
+            check("다 한 말: " + x, CoachTurn.ending(x, false) == 0, "" + CoachTurn.ending(x, false));
+        for (String x : new String[]{"내일 1시에", "내일 1시에네 명", "갤러리 열어 가지고", "카톡으로", "엄마한테", "유튜브 열고", "그 다음에", "내일", "문정동에서", "오후 3시", "사진을"})
+            check("뒤가 남은 말: " + x, CoachTurn.ending(x, false) == 2, "" + CoachTurn.ending(x, false));
+        for (String x : new String[]{"송도갈비 문정점", "문정갈비", "을지로", "물냉면", "내일 회의"})
+            check("이름·낱말로 끝: " + x, CoachTurn.ending(x, false) == 1, "" + CoachTurn.ending(x, false));
+        check("물은 뒤의 '문정점으로'·'1시'", CoachTurn.ending("문정점으로", true) == 1 && CoachTurn.ending("1시", true) == 1 && CoachTurn.ending("내일 1시에", true) == 2, "");
+    }
+
     static void v139private() throws Exception {
         boolean all = true;
         for (String s : new String[]{"{'package':'com.kakao.talk','nodes':[]}", "{'package':'com.samsung.android.messaging'}", "{'package':'org.telegram.messenger'}", "{'package':'jp.naver.line.android','app_name':'LINE'}",
@@ -275,6 +481,15 @@ public class CoachTests {
         int top, page = 8, opened, moves, refuse, refuseAfterStart, loseAt = -1, blank, stopAt = -1, startGives = 2;
         boolean sel, upDead, menu, menuCloses; // 1.33 menu = 파일 메뉴가 목록을 덮음
         int menuEvery, taps, menus, starts;
+
+        boolean reopens; // 1.40 폴더를 다시 열면 맨 위부터
+        int tops;
+
+        public boolean top() {
+            tops++;
+            if (reopens) top = 0;
+            return reopens;
+        }
 
         FakeFiles(java.util.List<String> all) {
             this.all = all;
@@ -3493,6 +3708,9 @@ public class CoachTests {
         v138eye();
         v139private();
         v139eye();
+        v140turn();
+        v140book();
+        v140files();
         v128();
         v129();
         v132();

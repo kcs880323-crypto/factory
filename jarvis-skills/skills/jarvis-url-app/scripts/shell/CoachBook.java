@@ -117,9 +117,51 @@ final class CoachBook {
 
     private static final String[] KNUM = {"두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"};
 
+    /** 1.40 받아쓰기가 자주 틀리는 인원 ('네 명' → '내 명', '세 명' → '새 명', '1시에네 명' → '1시에 네 명'). */
+    static String hear(String text) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        return t.replaceAll("(시|분|반|날|일|에)(내|네|세|새|두|다섯|여섯|일곱|여덟)\\s?명", "$1 $2 명").replaceAll("(?<![가-힣])내\\s?명(?![가-힣]*[의함])", "네 명").replaceAll("(?<![가-힣])새\\s?명", "세 명");
+    }
+
+    private static final Pattern OTHER_TALK = Pattern.compile("(줘|주세요|해|하자|할까|할게|뭐|어때|적어|알려|열어|켜|꺼|가자|갈게|왔|봐|있|없|냐|니|까|요|다)$|알람|알림|일정|캘린더|달력|메모|배달|주문|배민|쿠팡|시켜|택시|버스|지하철|가는\\s?길|길\\s?찾|내비|전화|사진|약속|회의|미팅|병원|진료|미용실|호텔|기차|영화|유튜브|노래|뉴스");
+
+    /**
+     * 1.40 '예약' 말이 없어도 식당 예약인 말 (기록 19:31 '내일 1시에 네 명 문정갈비' → 배달앱을 열었음): 시간 + 인원(또는 날짜) + 가게 이름처럼 생긴 말뿐일 때만.
+     * 가게를 찾은 뒤 확인 카드에서 승인하셔야 예약되는 것은 그대로다.
+     */
+    static boolean implied(String text, LocalDate today) {
+        String t = hear(text).replaceAll("[.,!?~…]+$", "").trim();
+        if (t.length() < 6 || t.length() > 60 || OTHER_TALK.matcher(t).find()) return false;
+        Req q = parse(t, null, today);
+        if (q.time.isEmpty() || q.date.isEmpty() && q.people == 0 || q.place.isEmpty() || q.reco) return false;
+        String[] w = q.place.split(" ");
+        boolean like = false;
+        for (String x : w) like |= shaped(x);
+        return like && w.length <= 3;
+    }
+
+    private static final Pattern WITH_TIME = Pattern.compile("예약|알람|알림|일정|캘린더|달력|메모|약속|타이머|깨워|기억|등록|추가|적어|저장|날씨|가는|출발|도착|회의|미팅|병원|기차|영화|버스|열차|비행기|명(?![가-힣])|\\d\\s?시");
+
+    /** 1.40 앞에서 끊긴 말(head)에 이 말을 이어 붙일지: '내일 1시에' 뒤의 '유튜브 열어 줘'는 새 부탁이라 붙이지 않는다. */
+    static boolean joins(String head, String next, LocalDate today) {
+        if (!onlyWhen(head, today)) return true; // '갤러리 열어 가지고 …' (전과 같음)
+        return onlyWhen(next, today) || implied(head + " " + next, today) || WITH_TIME.matcher(next).find() || !CoachTalk.order(next);
+    }
+
+    /** 1.40 날짜·시간·인원만 있고 무엇을 할지는 없는 말 ('내일 1시에 네 명') — 아직 말하는 중이라 시킬 수 없다. */
+    static boolean onlyWhen(String text, LocalDate today) {
+        String t = hear(text);
+        if (t.isEmpty() || t.length() > 60) return false;
+        Req q = parse(t, null, today);
+        if (q.date.isEmpty() && q.time.isEmpty() && q.people == 0 || !q.place.isEmpty() || !q.area.isEmpty() || !q.food.isEmpty() || !q.app.isEmpty() || q.reco || q.room) return false;
+        String rest = MD.matcher(t).replaceAll(" ").replaceAll("다다음\\s?날|글피|모레|내일|오늘|(오전|아침|오후|점심|낮|저녁|밤)", " ");
+        rest = PEOPLE_K.matcher(PEOPLE.matcher(CLOCK.matcher(TIME.matcher(WEEK.matcher(rest).replaceAll(" ")).replaceAll(" ")).replaceAll(" ")).replaceAll(" ")).replaceAll(" ");
+        return rest.replaceAll("(?<![가-힣])(에|으로|로|이|은|는|좀|음|어|그|저기)(?![가-힣])", " ").replaceAll("[\\s.,!?~…]+", "").isEmpty();
+    }
+
     static Req parse(String text, Req prev, LocalDate today) {
         Req r = prev == null ? new Req() : prev;
-        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        String t = hear(text);
         String rest = t;
         // 날짜
         LocalDate d = null;

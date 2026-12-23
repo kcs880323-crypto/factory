@@ -65,6 +65,7 @@ final class CoachPc {
     static String pcTask(String text) {
         String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
         if (t.length() < 3) return null;
+        t = CoachBook.hear(t); // 1.40 '내 명' → '네 명'
         boolean food = FOOD.matcher(t).find(), people = PEOPLE.matcher(t).find();
         if (t.contains("예약") && !SEND.matcher(t).find() && (food || !NOT_FOOD.matcher(t).find())) {
             if (CANCEL_W.matcher(t).find()) return CANCEL;
@@ -76,6 +77,7 @@ final class CoachPc {
             return RESERVE;
         }
         if (SEND.matcher(t).find()) return null;
+        if (!PHONE_VERB.matcher(t).find() && !NOT_FOOD.matcher(t).find() && CoachBook.implied(t, java.time.LocalDate.now())) return RESERVE; // 1.40
         Matcher m = ASK_PC.matcher(t);
         if (m.matches() && m.group(4).trim().length() >= 2 && !Pattern.compile("^(접속|연결|로그인|들어가)").matcher(m.group(4).trim()).find()) return ASK;
         if (!PHONE_VERB.matcher(t).find() && !APP_WORD.matcher(t).find() && INFO.matcher(t).find()

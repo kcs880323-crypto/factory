@@ -587,6 +587,23 @@ public class CoachService extends AccessibilityService {
     }
 
     /** 듣는 막대에 보일 '무슨 일에 이어서' (없으면 빈 글). */
+    static volatile String heardNote = ""; // 1.40 어떻게 들었는지 (기록에 한 줄)
+
+    /** 1.40 말 끝 기다리기 설정 (CoachTurn.NORMAL·SLOW·FAST). */
+    static int turnPace(Context c) {
+        return prefs(c).getInt("turn_pace", CoachTurn.NORMAL);
+    }
+
+    static void setTurnPace(Context c, int pace) {
+        prefs(c).edit().putInt("turn_pace", pace).apply();
+    }
+
+    /** 1.40 코치가 물어본 것이 있어 '네 명'·'1시'만으로도 답이 되는 때인지. */
+    static boolean waitingAnswer() {
+        CoachService s = instance;
+        return s != null && (s.pcAsk != null || s.bookReq != null && System.currentTimeMillis() - s.bookAt < 120_000);
+    }
+
     static String talkLabel() {
         CoachService s = instance;
         return s == null ? "" : CoachTalk.label(s.task, System.currentTimeMillis());
@@ -1390,7 +1407,7 @@ public class CoachService extends AccessibilityService {
     private long headAt;
 
     private void runGoal(String heard, boolean fromTip) {
-        final String text = !fromTip && !headText.isEmpty() && System.currentTimeMillis() - headAt < 45_000 ? headText + " " + heard : heard;
+        final String text = !fromTip && !headText.isEmpty() && System.currentTimeMillis() - headAt < 45_000 && CoachBook.joins(headText, heard, java.time.LocalDate.now()) ? headText + " " + heard : heard;
         headText = "";
         if (planRunning) {
             ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
@@ -1398,11 +1415,15 @@ public class CoachService extends AccessibilityService {
         }
         CoachLog.start(this, text);
         log("화면", "지금 앱: " + currentPkg() + " · 코치 " + myVersion());
-        if (!fromTip && !teaching && text.equals(heard) && CoachPolicy.unfinished(text)) { // 1.30 말이 덜 끝났으면 실행하지 않고 이어서 듣는다
+        String how = heardNote;
+        heardNote = "";
+        if (!fromTip && !how.isEmpty()) log("듣기", how);
+        final boolean bare = !fromTip && !teaching && !waitingAnswer() && (task == null || !CoachTalk.asked(task)) && CoachBook.onlyWhen(text, java.time.LocalDate.now()); // 1.40 '내일 1시에 네 명' — 무엇을 할지가 없다
+        if (bare || !fromTip && !teaching && text.equals(heard) && CoachPolicy.unfinished(text)) { // 1.30 말이 덜 끝났으면 실행하지 않고 이어서 듣는다
             headText = text;
             headAt = System.currentTimeMillis();
-            log("길", "말이 덜 끝남 → 이어서 듣기");
-            ui(() -> showMessage("👂 이어서 말씀해 주세요", "“" + CoachPolicy.cut(text, 60) + " …”", false));
+            log("길", bare ? "날짜·시간·인원만 들음 → 무엇을 할지 이어서 듣기" : "말이 덜 끝남 → 이어서 듣기");
+            ui(() -> showMessage("👂 이어서 말씀해 주세요", "“" + CoachPolicy.cut(text, 60) + " …”" + (bare ? "\n무엇을 할까요? (예: 식당 이름)" : ""), false));
             CoachTalk.Task keep = task; // 하던 일은 그대로 둔다
             afterTask(text, "이어서 말씀해 주세요.");
             task = keep;
@@ -8722,12 +8743,10 @@ public class CoachService extends AccessibilityService {
     }
 
     private String namesSig() {
-        StringBuilder b = new StringBuilder();
-        for (CoachPolicy.FileRow r : fileRows()) b.append(r.name).append('|');
-        return b.toString();
+        return sig(rowNames());
     }
 
-    static final int SCAN_PAGES = 150; // 1.18 찰스님 다운로드 목록은 60쪽(413개)으로도 끝에 닿지 않았다
+    static final int SCAN_PAGES = 260; // 1.40 건너뛰지 않게 겹쳐 넘기므로 150 → 260. 1.18 찰스님 다운로드 목록은 60쪽(413개)으로도 끝에 닿지 않았다
     private String lastScroll = "";
 
     /** 맨 위까지 올린다 (움직이지 않을 때까지, 최대 60쪽). 올린 쪽 수. */
@@ -8765,24 +8784,85 @@ public class CoachService extends AccessibilityService {
         return scrollList(down, false);
     }
 
+    /**
+     * 1.40 (기록 17:18~17:22, 파일 678개: 훑는 데 3분, 고르기는 '위로 안 넘어감' 6번에 0개): 위쪽 큰 제목 줄이 접히고 펴지는 폴더에서는 '목록 넘기기'가 제목 줄만 움직이고,
+     * 화면의 1/4 자리에서 밀면 펴진 제목 줄을 미는 셈이었다 → 파일 줄이 보이는 자리에서만 밀고, 끝에서 잠깐 멈춰 미끄러지지 않게 한다(빠뜨리는 파일이 없게).
+     * 잘 안 듣는 방법은 두 번 겪으면 뒤로 미룬다. far = 아직 멀어서 미끄러져도 됨.
+     */
     private boolean scrollList(boolean down, boolean far) {
-        String before = namesSig();
-        AccessibilityNodeInfo list = fileListNode();
-        if (list != null) {
-            try {
-                list.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
-            } catch (RuntimeException ignored) {
-                // 손가락으로
-            }
-            if (rowsMoved(before, 900, far)) {
+        List<String> was = rowNames();
+        String before = sig(was);
+        final boolean fingerFirst = listWay <= -2;
+        for (int k = 0; k < 2 && !planStop; k++) {
+            boolean finger = k == 0 == fingerFirst;
+            if (finger) {
+                dragList(down, hardUp % 2 == 0 ? 0.92f : 0.6f, 320, !far, hardUp);
+                if (!rowsMoved(before, 700, far)) continue;
+                lastScroll = "손가락 밀기";
+            } else {
+                AccessibilityNodeInfo list = fileListNode();
+                if (list == null) continue;
+                try {
+                    list.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                } catch (RuntimeException ignored) {
+                    // 손가락으로
+                }
+                boolean ok = rowsMoved(before, listWay < 0 ? 450 : 900, far);
+                int fresh = 0;
+                if (ok) for (String n : rowNames()) if (!was.contains(n)) fresh++;
+                listWay = fresh >= 3 ? 1 : Math.max(-2, Math.min(0, listWay) - 1); // 조금만 움직이면 못 믿을 방법
+                if (!ok) continue;
                 lastScroll = "목록 넘기기";
-                return true;
             }
+            hardUp = 0;
+            return true;
         }
-        dragList(down, 0.60f, 450);
-        boolean moved = rowsMoved(before, 900, false);
-        lastScroll = moved ? "손가락 밀기" : "안 움직임(끝)";
+        freshen(); // 1.37 화면 읽기의 보관분이 옛것일 수 있다
+        boolean moved = !planStop && !before.equals(sig(rowNames()));
+        if (!moved && hardUp >= 2 && !planStop) moved = scrollAny(down, before);
+        hardUp = moved ? 0 : hardUp + 1;
+        lastScroll = moved ? "늦게 보임" : "안 움직임(끝)";
         return moved;
+    }
+
+    private int listWay; // 1.40 '목록 넘기기'가 이 폴더에서 듣는지: 1 잘 됨, 0 모름, -1 한 번 안 됨, -2 안 됨(손가락 먼저)
+    private int hardUp;  // 1.40 이어서 안 넘어간 횟수 (미는 자리를 바꿔 본다)
+
+    /** 1.40 화면의 넘길 수 있는 것 모두에 넘기기를 부탁해 본다. */
+    private boolean scrollAny(boolean down, String before) {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return false;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0, tried = 0;
+        while (!q.isEmpty() && seen++ < 1500 && tried < 4 && !planStop) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            String c = str(n.getClassName());
+            if (n.isScrollable() || c.contains("RecyclerView") || c.contains("ListView") || c.contains("GridView")) {
+                tried++;
+                try {
+                    n.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                } catch (RuntimeException ignored) {
+                    // 다음 것
+                }
+                if (rowsMoved(before, 450, false)) return true;
+            }
+            kids(q, n);
+        }
+        return false;
+    }
+
+    private List<String> rowNames() {
+        List<String> l = new ArrayList<>();
+        for (CoachPolicy.FileRow r : fileRows()) l.add(r.name);
+        return l;
+    }
+
+    private static String sig(List<String> names) {
+        StringBuilder b = new StringBuilder();
+        for (String n : names) b.append(n).append('|');
+        return b.toString();
     }
 
     /** 보이는 파일이 바뀌었는지 (바뀌면 바로, quick 이 아니면 멈출 때까지 기다린다). */
@@ -8803,18 +8883,96 @@ public class CoachService extends AccessibilityService {
         return false;
     }
 
-    /** 목록 안을 손가락으로 민다 (part = 목록 높이의 몇 배만큼). */
+    /** 1.40 파일 이름이 보이는 자리: 맨 위 이름 가운데 ~ 맨 아래 이름 가운데 (제목 줄·아래 단추줄이 아니라 목록 위라는 것이 확실한 곳). 없으면 빈 칸. */
+    private Rect rowsBox() {
+        Rect box = new Rect(), r = new Rect();
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null) return box;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0, rows = 0, top = Integer.MAX_VALUE, bottom = 0, left = Integer.MAX_VALUE, right = 0;
+        while (!q.isEmpty() && seen++ < 1500) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t != null && !n.isEditable() && CoachPolicy.fileName(t.toString())) {
+                n.getBoundsInScreen(r);
+                if (r.height() > 0) {
+                    rows++;
+                    top = Math.min(top, r.centerY());
+                    bottom = Math.max(bottom, r.centerY());
+                    left = Math.min(left, r.left);
+                    right = Math.max(right, r.right);
+                }
+            }
+            kids(q, n);
+        }
+        if (rows > 1) box.set(left, top, right, bottom);
+        return box;
+    }
+
+    /** 목록 안을 손가락으로 조금 민다 (part = 보이는 줄들 높이의 몇 배만큼). */
     private void dragList(boolean down, float part, int ms) {
+        dragList(down, part, ms, true, 0);
+    }
+
+    /** hold = 끝에서 잠깐 멈춰(옆으로만 꼼지락) 미끄러지지 않게. way = 안 넘어갈 때 바꿔 보는 자리·빠르기. */
+    private void dragList(boolean down, float part, int ms, boolean hold, int way) {
         DisplayMetrics m = getResources().getDisplayMetrics();
-        Rect r = new Rect();
-        AccessibilityNodeInfo list = fileListNode();
-        if (list != null) list.getBoundsInScreen(r);
-        if (r.height() < dp(160) || r.width() < dp(120)) r.set(0, (int) (m.heightPixels * 0.30f), m.widthPixels, (int) (m.heightPixels * 0.92f));
-        float x = r.left + r.width() * 0.5f, a = r.top + r.height() * (0.55f + part / 2), b = r.top + r.height() * (0.55f - part / 2);
+        Rect r = rowsBox();
+        if (r.height() < dp(120) || r.width() < dp(60)) { // 줄이 거의 안 보임 → 넘길 목록의 자리
+            AccessibilityNodeInfo list = fileListNode();
+            if (list != null) list.getBoundsInScreen(r);
+            if (r.height() < dp(160) || r.width() < dp(120)) r.set(0, (int) (m.heightPixels * 0.30f), m.widthPixels, (int) (m.heightPixels * 0.92f));
+            r.inset(0, (int) (r.height() * 0.12f));
+        }
+        float at = way % 3 == 1 ? 0.2f : way % 3 == 2 ? 0.85f : 0.5f;
+        float x = r.left + r.width() * at, a = r.top + r.height() * (0.5f + part / 2), b = r.top + r.height() * (0.5f - part / 2);
+        if (way >= 2) ms *= 2; // 천천히도
         Path p = new Path();
         p.moveTo(x, down ? a : b);
         p.lineTo(x, down ? b : a);
+        float len = Math.abs(a - b);
+        if (hold && len > 0) {
+            float side = dp(24), rest = len / ms * 150; // 손가락 빠르기는 늘 같으므로, 옆으로 이만큼 오가면 0.15초
+            int n = Math.max(3, Math.min(60, (int) Math.ceil(rest / side)));
+            for (int i = 1; i <= n; i++) p.lineTo(i % 2 == 1 ? x + side : x, down ? b : a);
+            ms = (int) (ms * (len + n * side) / len);
+        }
         gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build());
+    }
+
+    /**
+     * 1.40 위로 도저히 안 넘어갈 때 마지막 방법: 폴더를 나갔다 다시 열면 맨 위부터 보인다. 고른 것이 없을 때만.
+     * 뒤로 간 화면에 아까 그 폴더 이름(제목 줄에 있던 글)과 꼭 같은 칸이 있을 때만 누른다.
+     */
+    private boolean reopenFolder() {
+        if (planStop || selectMode()) return false;
+        List<String> was = rowNames();
+        Rect box = rowsBox(), r = new Rect();
+        if (was.isEmpty() || box.isEmpty()) return false;
+        java.util.LinkedHashSet<String> heads = new java.util.LinkedHashSet<>();
+        List<AccessibilityNodeInfo> refs = new ArrayList<>();
+        for (CoachStep.Cell c : cells(appRoot(), refs)) {
+            String h = CoachPolicy.normName(c.text);
+            if (c.b < box.top && h.length() >= 2 && h.length() <= 40 && !CoachPolicy.fileName(h) && !h.matches("내 ?파일|내장 ?(저장 ?공간|메모리)|SD ?카드|홈|전체|이름|날짜|크기|종류|검색|필수 항목|뒤로.*|상위 메뉴.*|옵션 더보기|목록|그리드.*")) heads.add(h);
+        }
+        if (heads.isEmpty()) return false;
+        performGlobalAction(GLOBAL_ACTION_BACK);
+        rowsMoved(sig(was), 1200, false);
+        if (planStop || sig(was).equals(namesSig())) return false;
+        for (String h : heads) {
+            AccessibilityNodeInfo b = findButton(h);
+            if (b == null || !h.equals(CoachPolicy.normName(texts(b).trim())) && !texts(b).startsWith(h)) continue;
+            b.getBoundsInScreen(r);
+            if (!press(b, r.centerX(), r.centerY(), false)) continue;
+            for (int w = 0; w < 12 && rowNames().isEmpty(); w++) if (!sleep(250)) return false;
+            boolean ok = !rowNames().isEmpty();
+            log("파일", "위로 안 넘어가서 폴더 '" + CoachPolicy.cut(h, 20) + "'를 다시 열어 맨 위부터 " + (ok ? "찾음" : "보려 했는데 목록이 안 보임"));
+            return ok;
+        }
+        log("파일", "폴더를 다시 열려다 그 이름을 못 찾음");
+        return false;
     }
 
     /** 목록이 그쪽으로 더 넘어갈 수 있다고 하는지. */
@@ -8856,16 +9014,35 @@ public class CoachService extends AccessibilityService {
         }
         if (cmd.fileHere) return cleanHere(cmd);
         progress("🔎 파일 목록을 맨 위부터 훑는 중… (이름·크기만, 폰 안에서)");
+        listWay = hardUp = 0;
         log("파일", "목록 시작: 고르는 화면 " + wasSelect + " · 넘길 목록 " + (fileListNode() != null ? "찾음" : "못 찾음(손가락으로 밂)"));
         int up = scrollTop();
         log("파일", "맨 위로 " + up + "쪽 올림");
         Map<String, CoachPolicy.FileRow> all = new java.util.LinkedHashMap<>();
         java.util.LinkedHashSet<String> stale = new java.util.LinkedHashSet<>(); // 1.27 전에 골라 둔 채 남은 것 — 카드에 없는 파일이 같이 지워지지 않게 푼다
         boolean moved = false;
-        int pages = 0;
+        int pages = 0, exact = 0;
         for (int page = 0; page < SCAN_PAGES; page++) {
             int before = all.size();
             List<CoachPolicy.FileRow> vis = fileRows();
+            if (page > 0 && !vis.isEmpty() && !anyIn(vis, all) && !(exact >= 2 && "목록 넘기기".equals(lastScroll))) { // 1.40 앞 화면과 겹치는 줄이 없으면 건너뛴 파일이 있을 수 있다 → 조금 되돌아가 확인
+                List<CoachPolicy.FileRow> far = vis;
+                java.util.Set<String> ahead = new java.util.HashSet<>(), gap = new java.util.HashSet<>();
+                for (CoachPolicy.FileRow r : far) ahead.add(r.name);
+                for (int b = 0; b < 5 && !vis.isEmpty() && !planStop && !anyIn(vis, all); b++) {
+                    String at = namesSig();
+                    dragList(false, 0.5f, 260);
+                    if (!rowsMoved(at, 600, false)) break;
+                    vis = fileRows();
+                    for (CoachPolicy.FileRow r : vis) if (!ahead.contains(r.name) && !all.containsKey(r.name)) gap.add(r.name);
+                }
+                if (gap.isEmpty()) { // 꼭 한 화면씩 넘어간 것 — 두 번 확인하면 그 방법은 믿는다
+                    if ("목록 넘기기".equals(lastScroll)) exact++;
+                } else {
+                    if ("목록 넘기기".equals(lastScroll)) listWay = -2;
+                    log("파일", "쪽 " + (page + 1) + ": 겹치는 줄 없이 넘어가 " + gap.size() + "개를 건너뛸 뻔함 → 되돌아가 읽음");
+                }
+            }
             for (CoachPolicy.FileRow r : vis) all.putIfAbsent(r.name, r);
             if (wasSelect) stale.addAll(checkedNames());
             pages = page + 1;
@@ -8941,6 +9118,11 @@ public class CoachService extends AccessibilityService {
      * 1.30 (찰스님 "버전 숫자만 다르면 그런 것도 찾아서 삭제하냐고 물어봐야지") 찾은 것을 먼저 보여 주고 묻는다 → 허락받은 것만 고르기 → 삭제 → 휴지통 확인.
      * 전에는 다 고른 뒤에야 물어서, 고르다 막히면 찾은 것을 보여 주지도 못했다.
      */
+    private static boolean anyIn(List<CoachPolicy.FileRow> vis, Map<String, CoachPolicy.FileRow> all) {
+        for (CoachPolicy.FileRow r : vis) if (all.containsKey(r.name)) return true;
+        return false;
+    }
+
     private String askAndTrash(CoachPolicy.Command cmd, List<String> order, List<String> del, List<String> keep, java.util.Set<String> stale, boolean here) {
         boolean yes;
         confirmLook = new String[]{"🗑 이 파일들을 지울까요?", "휴지통으로 옮기기"};
@@ -9159,6 +9341,11 @@ public class CoachService extends AccessibilityService {
             @Override
             public boolean scroll(boolean down, boolean far) {
                 return scrollList(down, far);
+            }
+
+            @Override
+            public boolean top() {
+                return reopenFolder();
             }
 
             @Override

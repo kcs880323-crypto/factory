@@ -28,6 +28,11 @@ final class CoachPick {
         /** 한 쪽 넘기기. far = 아직 멀어서 멈추길 기다리지 않아도 됨. 움직였으면 true. */
         boolean scroll(boolean down, boolean far);
 
+        /** 1.40 폴더를 나갔다 다시 열어 맨 위부터 (고른 것이 없을 때만). 되면 true. */
+        default boolean top() {
+            return false;
+        }
+
         /** 손가락으로 조금만 밀기 (가려진 줄이 드러나게). */
         void nudge(boolean down);
 
@@ -65,7 +70,7 @@ final class CoachPick {
         LinkedHashSet<String> left = new LinkedHashSet<>(del);
         Map<String, Integer> bad = new HashMap<>();
         int stuck = 0, lost = 0, hunt = 0, blank = 0, flips = 0, hidden = 0;
-        boolean ever = false; // 한 번이라도 골라 봤음
+        boolean ever = false, topped = false; // 한 번이라도 골라 봤음 · 폴더를 다시 열어 봤음
         String hunted = "", aim = "";
         boolean lastDown = false;
         for (int moves = 0; !left.isEmpty() && moves < MOVES; moves++) {
@@ -183,6 +188,13 @@ final class CoachPick {
             stuck++;
             h.log("안 넘어감 " + stuck + " (" + (down ? "아래" : "위") + "로 · 보이는 곳 " + (hi < 0 ? "?" : (lo + 1) + "~" + (hi + 1)) + "/" + at.size()
                     + (next.isEmpty() || at.get(next) == null ? "" : " · 찾는 것 " + (at.get(next) + 1) + "번째") + ") → 다른 방법으로 다시");
+            if (stuck >= 4 && !down && !topped && r.picked.isEmpty() && !h.selecting()) { // 1.40 위로 못 가면 다시 열어 맨 위부터 내려온다
+                topped = true;
+                if (h.top()) {
+                    stuck = 0;
+                    continue;
+                }
+            }
             if (stuck >= STUCK) { // 그쪽은 포기, 반대쪽 것은 계속
                 List<String> gone = new ArrayList<>();
                 for (String n : left) {

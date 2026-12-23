@@ -12,7 +12,7 @@ public abstract void onAccessibilityEvent(AccessibilityEvent e); public abstract
 public AccessibilityNodeInfo getRootInActiveWindow(){ return sim.Phone.now.root(); }
 public List<AccessibilityWindowInfo> getWindows(){ return sim.Phone.now.windows(); }
 public final boolean performGlobalAction(int a){ return sim.Phone.now.global(a); }
-public final boolean dispatchGesture(GestureDescription g, GestureResultCallback cb, android.os.Handler h){ try{Thread.sleep(Math.min(g.s.ms,2500));}catch(InterruptedException e){} sim.Phone.now.finger(g.s.p.x0,g.s.p.y0,g.s.p.x1,g.s.p.y1,g.s.ms); cb.onCompleted(g); return true; }
+public final boolean dispatchGesture(GestureDescription g, GestureResultCallback cb, android.os.Handler h){ try{Thread.sleep(Math.min(g.s.ms,2500));}catch(InterruptedException e){} sim.Phone.TURNS[0]=g.s.p.turns; sim.Phone.now.finger(g.s.p.x0,g.s.p.y0,g.s.p.x1,g.s.p.y1,g.s.ms); cb.onCompleted(g); return true; }
 public android.content.res.Resources getResources(){ return RES; } static final android.content.res.Resources RES=new android.content.res.Resources();
 public void startActivity(android.content.Intent i){ sim.Phone.now.open(i); } public android.content.pm.PackageManager getPackageManager(){ return new android.content.pm.PackageManager(); }
 public final AccessibilityServiceInfo getServiceInfo(){ return null; } public final void setServiceInfo(AccessibilityServiceInfo i){} public boolean clearCache(){ sim.Phone.now.fresh(); return true; }
