@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /**
  * 시키기(🎙)를 CoachService 코드 그대로: GoalMain <상황> "<시킬 말>" ["다음 말"…]  (1.35 한 번 한 일 기억하기)
- * 상황: plain · nolink 유튜브가 검색 주소를 안 받음 · untold 영상 줄에 설명이 없음 · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
+ * 상황: plain · nolink 유튜브가 검색 주소를 안 받음 · untold 영상 줄에 설명이 없음 · busy 결과 화면의 글이 계속 바뀜 · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
@@ -81,6 +81,7 @@ public class GoalMain {
         f.deaf = mode.contains("deaf");
         f.dark = mode.contains("dark");
         f.link = !mode.contains("nolink");
+        f.busy = mode.contains("busy");
         f.told = !mode.contains("untold");
         Map<String, String> ap = android.content.pm.PackageManager.APPS;
         ap.put(AppsApp.TUBE, "유튜브");

@@ -490,7 +490,8 @@ public class CoachTests {
             check("바로 감: " + x[0], g != null && g.pkg.equals(x[1]) && g.query.equals(x[2]) && (g.play ? "play" : g.more ? "more" : "-").equals(x[3]), g == null ? "null" : g.pkg + " '" + g.query + "' " + g.play + g.more);
         }
         for (String x : new String[]{"유튜브 열어 줘", "유튜브에서 이거 틀어 줘", "유튜브에서 구독 목록 찾아 줘", "유튜브에서 내 영상 찾아 줘", "유튜브에서 다음 영상 틀어 줘", "유튜브에서 시청 기록 찾아 줘", "네이버에서 내 메일 접속해 줘", "네이버 메일 열어줘",
-                "네이버 메일 찾아 줘", "쿠팡에서 휴지 찾아 줘", "유튜브 꺼 줘", "내일 1시에 문정역 송도갈비 예약", "인스타에서 여행 사진 찾아 줘", "유튜브에서 아무거나 틀어 줘", "뉴스 틀어 줘", "유튜브에서 추천 영상 틀어 줘", "유튜브에서 노래 끄고 뉴스 틀어 줘"})
+                "네이버 메일 찾아 줘", "쿠팡에서 휴지 찾아 줘", "유튜브 꺼 줘", "내일 1시에 문정역 송도갈비 예약", "인스타에서 여행 사진 찾아 줘", "유튜브에서 아무거나 틀어 줘", "뉴스 틀어 줘", "유튜브에서 추천 영상 틀어 줘", "유튜브에서 노래 끄고 뉴스 틀어 줘",
+                "네이버 지도에서 집까지 길 찾아 줘", "네이버지도에서 강남역 가는 길 찾아 줘", "유튜브에서 내가 어제 본 영상 찾아 줘", "유튜브에서 아까 보던 영상 틀어 줘", "플레이스토어에서 카카오톡 업데이트 찾아 줘", "네이버 지도에서 강남역 맛집 추천해 줘", "네이버에서 문정역 송도갈비 예약해 줘"})
             check("이 길로 안 감: " + x, CoachMemo.go(x, apps) == null, CoachMemo.go(x, apps) == null ? "" : CoachMemo.go(x, apps).query);
         check("주소: 유튜브", CoachMemo.go("유튜브에서 재즈 피아노 틀어 줘", apps).url.equals("https://www.youtube.com/results?search_query=%EC%9E%AC%EC%A6%88%20%ED%94%BC%EC%95%84%EB%85%B8"), CoachMemo.go("유튜브에서 재즈 피아노 틀어 줘", apps).url);
         check("주소: 네이버 앱 안에서", CoachMemo.go("네이버에서 환율 검색", apps).url.equals("naversearchapp://inappbrowser?url=https%3A%2F%2Fm.search.naver.com%2Fsearch.naver%3Fquery%3D%25ED%2599%2598%25EC%259C%25A8&target=new&version=6"), CoachMemo.go("네이버에서 환율 검색", apps).url);

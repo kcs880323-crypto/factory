@@ -1481,6 +1481,19 @@ public class CoachService extends AccessibilityService {
         return true;
     }
 
+    /** 누른 줄이 그 자리에서 사라졌는지 = 정말 다음 화면으로 넘어갔는지 (움직이는 글이 있는 화면은 '바뀜'만으로 알 수 없다). */
+    private boolean gone(CoachStep.Cell x, long max) {
+        long t0 = System.currentTimeMillis();
+        while (!planStop && System.currentTimeMillis() - t0 < max) {
+            if (!sleep(POLL_MS)) return false;
+            List<CoachStep.Cell> c = cells(appRoot(), new ArrayList<>());
+            boolean still = c.isEmpty();
+            for (CoachStep.Cell y : c) still |= y.s().equals(x.s()) && Math.abs(y.t - x.t) < 24;
+            if (!still) return true;
+        }
+        return false;
+    }
+
     private String goLast = "";
     private long goAt;
 
@@ -1498,7 +1511,9 @@ public class CoachService extends AccessibilityService {
         if (CoachPolicy.blockedForControl(g.pkg, g.label, cmd)) return null;
         long t0 = System.currentTimeMillis();
         progress("⚡ " + g.label + "에서 '" + CoachPolicy.cut(g.query, 24) + "' 바로 찾기");
-        String was = lookNowText(), prev = null;
+        String was = lookNowText(), prev = null, at0 = "";
+        int same = 0;
+        boolean opened = false;
         stillAt = 0;
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(g.url.replace("{me}", getPackageName()))).setPackage(g.pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -1514,9 +1529,16 @@ public class CoachService extends AccessibilityService {
             List<AccessibilityNodeInfo> refs = new ArrayList<>();
             List<CoachStep.Cell> c = root != null && g.pkg.contentEquals(str(root.getPackageName())) ? cells(root, refs) : new ArrayList<>();
             String look = CoachStep.look(c);
-            boolean calm = look.equals(prev) && !look.equals(was) && c.size() >= 4 && !CoachStep.loading(c) && CoachMemo.asked(c, g.query);
+            boolean open = !look.equals(was) && c.size() >= 4 && !CoachStep.loading(c) && CoachMemo.asked(c, g.query);
+            int v = open && g.play ? CoachMemo.video(c) : -1;
+            String at = !open ? "" : v >= 0 ? c.get(v).s() + "@" + c.get(v).t : "결과";
+            same = !at.isEmpty() && at.equals(at0) ? same + 1 : 0;
+            boolean calm = open && (look.equals(prev) || same >= 4); // 미리 보기·광고가 계속 움직여도 누를 것이 제자리면 됨
             prev = look;
-            int v = calm && g.play ? CoachMemo.video(c) : -1;
+            at0 = at;
+            opened |= open;
+            if (g.play && v < 0 && same >= 15) break; // 결과는 다 떴는데 영상 줄을 못 알아봄 → 더 기다리지 않는다
+            if (!calm) v = -1;
             if (calm && (!g.play || v >= 0)) goWorks(g, true);
             if (calm && !g.play) {
                 String took = (System.currentTimeMillis() - t0) / 100 / 10.0 + "초";
@@ -1533,19 +1555,24 @@ public class CoachService extends AccessibilityService {
                 pressTarget = refs.get(v);
                 String r = click(a, null, cmd, false);
                 if (r != null) return r;
-                if (!until(look, 80, 1500) && !planStop) { // 접근성 누르기를 안 받는 화면 → 손가락으로 한 번
+                if (!gone(c.get(v), 1500) && !planStop) { // 접근성 누르기를 안 받는 화면 → 손가락으로 한 번
                     tap(c.get(v).cx(), c.get(v).cy());
-                    if (!until(look, 80, 2000)) return planStop ? "■ 멈췄어요." : null;
+                    if (!gone(c.get(v), 2500) && !planStop) {
+                        log("길", "첫 영상을 눌러도 결과 화면 그대로 → PC 와");
+                        extraHint = "이미 " + g.label + "에서 '" + g.query + "' 검색 결과를 열어 둔 화면이다. 다시 검색하지 말고 이 화면에서 맞는 영상을 누른다.";
+                        return null;
+                    }
                 }
+                if (planStop) return "■ 멈췄어요.";
                 String took = (System.currentTimeMillis() - t0) / 100 / 10.0 + "초";
                 log("길", "첫 영상을 누름 (" + took + ")");
                 return "✅ '" + title + "'을(를) 틀었어요 (" + took + ").";
             }
             if (!sleep(POLL_MS)) return "■ 멈췄어요.";
         }
-        log("길", "검색 결과를 못 알아봄 → 여기서부터 PC 와");
-        goWorks(g, false);
-        extraHint = "'" + g.query + "' 검색 주소로 " + g.label + "을(를) 열어 둔 화면이다.";
+        log("길", (opened ? "검색 결과는 열렸는데 영상 줄을 못 알아봄" : "검색 결과를 못 알아봄") + " → 여기서부터 PC 와");
+        if (!opened) goWorks(g, false);
+        extraHint = opened ? "이미 " + g.label + "에서 '" + g.query + "' 검색 결과를 열어 둔 화면이다. 다시 검색하지 말고 이 화면에서 맞는 영상을 누른다." : "'" + g.query + "' 검색 주소로 " + g.label + "을(를) 열어 둔 화면이다.";
         return null;
     }
 

@@ -669,7 +669,7 @@ final class CoachMemo {
     private static final Pattern GO_READ = Pattern.compile("^(.+?)\\s*(좀|을|를)?\\s*(알려|읽어|말해|정리해|요약해|찾아서 ?(알려|읽어|말해|요약해|정리해))\\s*(줘|주세요|줄래|봐|요|달라)*[.!?~ ]*$");
     private static final Pattern GO_THEN = Pattern.compile("^(.+?)\\s*(좀|을|를)?\\s*(검색|찾)(해서|하고|아서|은 ?(다음|뒤)(에)?|한 ?(다음|뒤)(에)?)\\s+(.+)$");
     private static final Pattern GO_COUNT = Pattern.compile("\\s*(\\d+|한|두|세|네|다섯|몇) ?(개|가지|건|편|곳)(만|씩|정도)?$");
-    private static final Pattern GO_NOT = Pattern.compile("^(이거|저거|그거|이것|저것|그것|여기|저기|거기|이 |그 |저 |방금|아까|지금|현재|아무|다음|이전|처음|첫|맨 ?위|다시|어제 ?본|보던|듣던)|(^|\\s)(내|나의|제|우리)\\s"
+    private static final Pattern GO_NOT = Pattern.compile("^(이거|저거|그거|이것|저것|그것|여기|저기|거기|이 |그 |저 |방금|아까|지금|현재|아무|다음|이전|처음|첫|맨 ?위|다시|어제 ?본|보던|듣던)|(^|\\s)(내|나의|제|우리|내가|제가)\\s|(봤|들었|듣|보|찾)던 |까지 |가는 ?(길|방법|법)|경로|길 $|업데이트|환불"
             + "|메일|구독|기록|보관함|재생 ?목록|좋아요|알림|내역|주문|장바구니|찜|즐겨 ?찾기|저장|계정|프로필|댓글|쪽지|카페|설정|로그인|화면|단추|버튼|메뉴|탭$|추천|(고|서|면|다가|다음에|뒤에)\\s");
 
     private static String enc(String s) {
