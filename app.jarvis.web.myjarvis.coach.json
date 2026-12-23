@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 38,
- "version_name": "1.38",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v38.bin",
- "sha256": "9734e57c7bf058330e42e4d859a4e446522287dbbda254a449b9daf922d8fed4",
- "size": 820817,
- "notes": "그림·지도 화면을 사진으로 보고 누르기",
- "published_at": "2026-12-23 09:57",
+ "version_code": 39,
+ "version_name": "1.39",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v39.bin",
+ "sha256": "36ac865797d5f5eb5d4e6d07f92d4f4452206f751e8fc9d2910916de997c281d",
+ "size": 829009,
+ "notes": "화면 보기 개선, 대화 내용 보호 강화, 예약 중 막힘 줄임",
+ "published_at": "2026-12-23 10:23",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "129f131b80fd23c4dadffbe0b7f952680859e705d709f2bc08834caef074665b"
+ "apk_sha256": "43a93fcb5bd82d427280ea91b4c904d6595d7ae7ff55f7d25eeb1040a6fcb73c"
 }
