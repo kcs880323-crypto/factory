@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 45,
- "version_name": "1.45",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v45.bin",
- "sha256": "80ee0ab7fdd2d031f57738d56cdd281283e77a65181e3886bd26263ea6b5ab14",
- "size": 865873,
- "notes": "넓은 화면의 예약 창, 안 읽히는 시간표, 말 알아듣기 개선",
- "published_at": "2026-12-23 14:31",
+ "version_code": 46,
+ "version_name": "1.46",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v46.bin",
+ "sha256": "cb93e626f28368ebf677ada465ec1f81a7c395285c8458894efa6a5536249459",
+ "size": 869969,
+ "notes": "날짜·시간·가게 이름을 여러 말로 알아듣기 개선",
+ "published_at": "2026-12-23 15:05",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "7e8113dd5c119445221e289c83430983aec1b78177ab2e343e9c7856643a74cf"
+ "apk_sha256": "828a70f621128e1093ca1060a323a2241ce07a18c37636fb7825b29bcdf418ad"
 }
