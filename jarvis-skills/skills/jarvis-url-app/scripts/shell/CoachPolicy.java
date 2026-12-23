@@ -387,6 +387,7 @@ final class CoachPolicy {
         String fileStuck = ""; // 1.30 고르기까지 하고 '삭제' 단추를 못 찾았을 때 할 말
         String fileLong = ""; // 1.27 계획대로 하다가 마지막으로 길게 누른 파일 (메뉴의 '삭제'가 지울 파일)
         final List<String> notes = new ArrayList<>(); // 1.27 방금 끝낸 일 — 계획에 알려 같은 일을 또 하지 않게
+        String deaf = ""; // 1.36 앞 일에서 끝내 안 눌린 단추 ('이어서 해 줘'라고 하시면 다시 그 단추부터)
         final List<String> did = new ArrayList<>(); // 1.36 이 일로 지금까지 한 동작들 (PC 는 앞에서 무엇을 했는지 모른다)
         final CoachStep.Mem pop = new CoachStep.Mem(); // 1.36 닫아 본 안내 창 (같은 창을 되풀이해 닫지 않게)
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)

@@ -6,8 +6,12 @@
 #   kinds '중복된 apk파일 삭제'인데 PDF·동영상 복사본이 섞여 있음(1.33 기록 — 그대로 두어야 함)
 # 식당 예약: bash run.sh book <상황> "<시킬 말>" ["이어서 할 말"…]   예) bash run.sh book slow-mapo "내일 1시에 4명으로 문정역 송도갈비 예약" "문정역에 있어"
 #   상황(붙여 쓸 수 있음): plain · slow 가게가 4초 뒤 열림 · dead 눌러도 안 열림 · direct 이름으로 검색하면 바로 가게 · half 반쪽 창 · miss 첫 검색에 그 지점 없음 · none 아예 없음 · book 예약 단추 있음 · sep 이름·업종 따로 · mapo 캐치테이블 없음 · nav 네이버 앱도
-#   ct 를 붙이면 실제 신청서까지 흉내 낸 캐치테이블(예: "ct yes sure"): yes 카드 승인 · agree/sure/ask/pay 신청서 모양 · full 그 시간 자리 없음 · late/lag/dim/nolink/nochk/nostate · '+'로 시작하는 말은 새로 시킨 두 번째 예약(기억한 것으로)
+#   ct 를 붙이면 실제 신청서까지 흉내 낸 캐치테이블(예: "ct yes sure"): yes 카드 승인 · agree/sure/ask/pay 신청서 모양 · full 그 시간 자리 없음 · late/lag/dim/nolink/nochk/nostate · mute/race/race2/race3/shy/lostdtpk 1.36 영상의 확인 창 · '+'로 시작하는 말은 새로 시킨 두 번째 예약(기억한 것으로)
+# 예약 취소 (1.36, PC 꺼짐): bash run.sh undo <상황> "취소해줘" ["이어서 할 말"…]   예) bash run.sh undo log-cover "취소해줘"
+#   상황: log 코치로 한 예약 · old 어제 것 · app 직접 하신 예약 · gone 기록만 있음 · two/same/both 예약이 둘 · start/detail/ct 그 화면을 보고 있음 · no 카드에 '하지 않기' · nav 네이버 (자세한 것은 sim/UndoMain.java 와 CatchMine·NaverMine 위쪽)
+#   앱의 모양: on cover stuck nolist dead far split fee loss fail logout ring noring stale late nodock · nfee nlogin nempty nwhy nfail
 # 아무 일이나: bash run.sh goal <상황> "말" "!말" "@1" …   (! 홈으로 간 뒤 시킴 · @N 사용자가 화면의 N번째 것을 누름 · 가짜 PC 는 한 번 묻는 데 4초)  상황: plain · renamed 메뉴 이름이 바뀜 · video · deaf 손가락이 안 먹음 · dark · off PC 꺼짐
+#   1.36: multi 한 답에 여러 동작 · pc26 답마다 2.6초 · blank/blank2/okfalse 모델이 답을 못 함 · noime · slowopen · 처음 보는 날씨 앱의 안 먹는 단추 xslow/xleft/xouter/xbar/xhand/xcover/xlate/xtiny(-banner) (자세한 것은 sim/GoalMain.java 위쪽)
 # 말풍선·중요 카톡 카드·제안: bash run.sh ui   (화면 부품까지 흉내 — 일하는 중에 온 카톡, 잠금 화면, 닫으면 뜸하게)
 # 준비물: URL_APP_TC(android.jar 이 있는 도구 폴더), JSON_JAR(json-20240303.jar)
 set -e
@@ -21,7 +25,7 @@ if [ "$1" = ui ]; then
   java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dsimdir=$W/data -cp "$W/st:$JSON_JAR:$W/app:$TC/android.jar" sim.UiMain 2>&1 | grep -v "Picked up\|^WARNING"
   exit ${PIPESTATUS[0]}
 fi
-$J -cp "$TC/android.jar" -d $W/st $(find $here/android $here/sim/Phone.java $here/sim/FilesApp.java $here/sim/MapApp.java $here/sim/CatchApp.java $here/sim/AppsApp.java -name '*.java') 2>&1 | grep -v "^Note:\|Picked up" || true
-$J -cp "$W/st:$W/app:$JSON_JAR:$TC/android.jar" -d $W/m $here/sim/Main.java $here/sim/BookMain.java $here/sim/GoalMain.java 2>/dev/null || true
-main=sim.Main; if [ "$1" = goal ]; then main=sim.GoalMain; shift; elif [ "$1" = book ]; then main=sim.BookMain; shift; $J -cp "$W/app" -d $W/app $shell/test/CoachScreens.java 2>&1 | grep -v "^Note:\|Picked up" || true; fi
+$J -cp "$TC/android.jar" -d $W/st $(find $here/android $here/sim/Phone.java $here/sim/FilesApp.java $here/sim/MapApp.java $here/sim/CatchApp.java $here/sim/CatchMine.java $here/sim/NaverMine.java $here/sim/AppsApp.java -name '*.java') 2>&1 | grep -v "^Note:\|Picked up" || true
+$J -cp "$W/st:$W/app:$JSON_JAR:$TC/android.jar" -d $W/m $here/sim/Main.java $here/sim/BookMain.java $here/sim/GoalMain.java $here/sim/UndoMain.java 2>/dev/null || true
+main=sim.Main; if [ "$1" = goal ]; then main=sim.GoalMain; shift; elif [ "$1" = undo ]; then main=sim.UndoMain; shift; elif [ "$1" = book ]; then main=sim.BookMain; shift; $J -cp "$W/app" -d $W/app $shell/test/CoachScreens.java 2>&1 | grep -v "^Note:\|Picked up" || true; fi
 java ${LOG:+-Dlog=1} -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dsimdir=$W/data -cp "$W/st:$W/m:$JSON_JAR:$W/app:$TC/android.jar" $main "$@" 2>&1 | grep -v "Picked up\|^WARNING"

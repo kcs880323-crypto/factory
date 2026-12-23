@@ -296,6 +296,15 @@ final class CoachThink {
         return CoachPc.sameScreen(texts(was), texts(now)) ? 1 : 2;
     }
 
+    /** 누른 뒤에도 같은 쪽인지: 글이 셋 이하로 바뀌었거나 절반 넘게 그대로 ('다음'으로 쪽이 넘어가면 단추 말고는 거의 다 바뀐다). */
+    static boolean stays(List<CoachStep.Cell> was, List<CoachStep.Cell> now) {
+        Set<String> a = texts(was), b = texts(now);
+        int kept = 0;
+        for (String s : a) if (b.contains(s)) kept++;
+        int gone = a.size() - kept;
+        return kept > 0 && (gone <= 3 && kept >= gone || kept > gone);
+    }
+
     /** 같은 글의 칸 가운데 (cx, cy)에 가장 가까운 것 (far 보다 멀면 -1). 글이 없는 단추는 글 없는 단추끼리. */
     static int near(List<CoachStep.Cell> c, String label, int cx, int cy, int far) {
         int best = -1, d = far;

@@ -14,6 +14,7 @@ import java.util.concurrent.*;
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
  * 1.36 PC 가 2026-12-23 에 바뀐 뒤: multi 확실하면 동작을 여러 개, pc26 답마다 2.6초 · blank·blank2 모델이 처음 한 번·두 번 답을 못 함 · okfalse 그때 ok:false · noime 자판의 검색이 안 먹음 · slowopen 검색 화면이 1.1초 뒤에 뜸
  * 1.36 처음 보는 날씨 앱의 고집 센 줄("날씨 앱에서 부산 날씨 보여 줘"): xslow 조금 길게 눌러야 · xleft 왼쪽만 · xouter 바깥 칸만 · xbar 아래 막대에 깔림 · xhand 사람 손만 · xcover 안내 창이 덮음 · xlate 1.7초 뒤에 열림 · banner 위에서 광고가 저절로 바뀜 · xtiny 눌리는데 글 하나만 바뀜. 가짜 PC 도 진짜처럼 같은 누르기를 세 번째는 막는다.
+ * alone xhand 인데 부탁해도 아무도 안 눌러 줌 → 나중에 '#'(찰스님이 그 줄을 누름) "이어서 해 줘"
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
 public class GoalMain {
@@ -27,6 +28,8 @@ public class GoalMain {
 
     static JSONObject plan(JSONObject b) throws Exception {
         String goal = b.optString("goal"), pkg = b.optString("package");
+        java.util.regex.Matcher did = java.util.regex.Pattern.compile("이 일로 지금까지 한 것[^\"]*").matcher(String.valueOf(b.opt("learned")));
+        if (System.getProperty("did") != null) System.out.println("   PC 가 받은 말: " + goal.replaceAll("\\s+", " ") + " | " + (did.find() ? did.group() : "한 일 없음"));
         List<String> t = new ArrayList<>();
         JSONArray n = b.optJSONArray("nodes");
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
@@ -201,7 +204,7 @@ public class GoalMain {
         });
         no.setDaemon(true);
         no.start();
-        if (f.stub.equals("hand")) { // 코치가 한 번 눌러 달라고 하면 2초 뒤에 누른다
+        if (f.stub.equals("hand") && !mode.contains("alone")) { // 코치가 한 번 눌러 달라고 하면 2초 뒤에 누른다
             Method logs = Class.forName("app.jarvis.urlapp.CoachLog").getDeclaredMethod("all", android.content.Context.class);
             logs.setAccessible(true);
             Thread me = new Thread(() -> {
@@ -224,6 +227,11 @@ public class GoalMain {
         go.setAccessible(true);
         for (int k = 1; k < a.length; k++) {
             String s = a[k];
+            if (s.equals("#")) { // 찰스님이 그 줄을 직접 누름
+                f.hand();
+                Thread.sleep(500);
+                continue;
+            }
             if (s.startsWith("@")) {
                 Thread.sleep((long) (Double.parseDouble(s.substring(1)) * 1000));
                 continue;

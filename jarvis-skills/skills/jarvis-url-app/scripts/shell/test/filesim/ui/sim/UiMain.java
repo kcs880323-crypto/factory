@@ -337,6 +337,31 @@ public class UiMain {
         check("같은 말을 또 하지 않음", !up("balloon"), text("bText"));
         call("onAnalyzed", res("📱 메모", "현재 화면에서 클릭 가능한 요소 12개를 확인했어요. 원하시는 작업을 말로 시켜 주시면 바로 도와드릴게요!", "원하는 동작을 말하거나 입력해 보세요"), true);
         check("✨ 를 눌렀을 때 정해진 말 대신 솔직하게", text("bTitle").contains("딱 짚어 드릴 게 없어요"), text("bTitle") + text("bText"));
+        System.out.println("학습시키기");
+        clean();
+        call("startTeach", "취소해줘");
+        check("보통 앱: 웹 안내 없이 시작", up("balloon") && text("bText").contains("직접 해 보여 주세요") && !text("bText").contains("인터넷 페이지"), text("bText"));
+        call("finishTeach");
+        check("보통 앱에서 0단계면 예전 그대로", text("bText").contains("누른 곳을 하나도 못 봤어요"), text("bText"));
+        clean();
+        Phone web = new Screen("co.kr.catchtable.android.catchtable_app") { // 캐치테이블처럼 화면 전체가 인터넷 페이지
+            public AccessibilityNodeInfo root() {
+                AccessibilityNodeInfo r = new AccessibilityNodeInfo(), w = new AccessibilityNodeInfo(), t = new AccessibilityNodeInfo();
+                r.pkg = w.pkg = t.pkg = "co.kr.catchtable.android.catchtable_app";
+                for (AccessibilityNodeInfo n : new AccessibilityNodeInfo[]{r, w, t}) n.b.set(0, 0, 1080, 2340);
+                w.cls = "android.webkit.WebView";
+                t.text = "나의 예약";
+                r.add(w);
+                w.add(t);
+                return r;
+            }
+        };
+        screen(web, "co.kr.catchtable.android.catchtable_app");
+        call("startTeach", "취소해줘");
+        check("웹 앱: 누른 곳이 안 보일 수 있다고 처음부터 알림 (기록 12:53:37~59: 22초 보여 주셨는데 0단계)", text("bText").contains("인터넷 페이지") && text("bText").contains("말로 알려"), text("bText"));
+        call("finishTeach");
+        check("0단계면 까닭과 말로 알려 주는 길", text("bText").contains("인터넷 페이지") && text("bText").contains("예약 내역에서"), text("bText"));
+        check("바로 말로 알려 주시면 그 일의 설명으로 받음", "취소해줘".equals(get("stuckGoal")) && (long) get("stuckAt") > 0, get("stuckGoal"));
         System.out.println("화면 부품 시험: " + ok + "개 통과, " + bad + "개 실패");
         System.exit(bad == 0 ? 0 : 1);
     }
