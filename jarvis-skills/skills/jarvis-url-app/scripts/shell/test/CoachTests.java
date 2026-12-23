@@ -1944,7 +1944,7 @@ public class CoachTests {
         check("그 확인도 확인 카드를 거침", CoachBook.finalPress(req("문정송도갈비", d, t, 2), "확인", vs) && CoachBook.pressLevel("확인", vs) == 1 && CoachBook.pressLevel("확인", "예약을 신청하시겠어요?") == 2 && !CoachBook.finalPress(req("문정송도갈비", d, t, 2), "확인", "위치 정보를 허용해 주세요"), "");
 
         check("0칸 = 못 읽은 화면 (1.37, 기록 17:10:31)", CoachStep.blank(new java.util.ArrayList<>()) && CoachStep.blank(cs("@0,0,1248,2340*")), "");
-        check("글이나 입력 칸이 하나라도 있으면 읽은 화면", !CoachStep.blank(cs("예약하기@40,2200,1200,2300*")) && !CoachStep.blank(cs("@40,600,1200,700+")) && !CoachStep.blank(real(CoachScreens.CT_FORM)), "");
+        check("글이나 입력 칸이 하나라도 있으면 읽은 화면", !CoachStep.blank(cs("예약하기@40,2200,1200,2300*")) && !CoachStep.blank(cs("@40,600,1200,700~")) && !CoachStep.blank(real(CoachScreens.CT_FORM)), "");
         CoachBook.Req bl = req("송도갈비 문정점", d, t, 4);
         bl.open = "캐치테이블";
         bl.facts.put("송도갈비 문정점|map", "전화 예약");

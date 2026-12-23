@@ -3769,6 +3769,8 @@ public class CoachService extends AccessibilityService {
             return landed(bookApp, r.query, 2500) ? "" : "■ 멈췄어요.";
         }
         if (mv == null) mv = CoachStep.seek(r, c, r.query, z[1], r.mem); // 1.30 가게가 안 보이면 폰이 검색·기다리기·목록 끌어올리기
+        if (mv != null && CoachStep.WAIT.equals(mv.kind) && blankAt > 0 && System.currentTimeMillis() - blankAt > 3000 && CoachStep.blank(c) && (r.mem.form || r.mem.time || r.mem.sheet)
+                && blindWait++ < 2 && peek(s)) return ""; // 뜨기를 기다리는 동안에도 3초 넘게 비어 있으면 '안 보임' 칸까지 읽어 본다 (안 되면 하던 대로 기다린다)
         if (mv == null && r.pressed < 2 && CoachStep.blank(c)) { // 1.37 (기록 17:10:31) 0칸은 막힌 것이 아니라 못 읽은 것
             String b = blind(cmd, s);
             if (b != null) return b;
@@ -4067,6 +4069,24 @@ public class CoachService extends AccessibilityService {
         }
         log("동작", "눌러 주시지 않아 여기까지");
         return CoachBook.BLIND_END + (m.form ? "예약 신청서" : "예약 창");
+    }
+
+    private int blindWait;
+
+    /** 기다리는 중에 잠깐: 다른 창 → '안 보임' 표시까지 → 살짝 밀기 (1.2초). 읽히면 true. */
+    private boolean peek(Screen s) {
+        long t0 = System.currentTimeMillis();
+        boolean all = readAll;
+        String how = "다른 창에서";
+        if (altRoot == null) otherRoot(s.pkg);
+        if (awake(how, t0)) return true;
+        readAll = true;
+        for (int i = 0; i < 6; i++) {
+            if (awake("'안 보임' 표시까지 읽어", t0)) return true;
+            if (!sleep(200)) return true;
+        }
+        readAll = all;
+        return false;
     }
 
     /** 글이 다시 읽히는지. 읽히면 어떻게 읽혔는지 남긴다 (다음에 까닭을 알 수 있게). */
@@ -6268,6 +6288,7 @@ public class CoachService extends AccessibilityService {
                 r.openPkg = app[0];
                 clean = r.blind && !here;
                 r.blind = r.again = false;
+                blindWait = 0;
                 if (here) {
                     bookApp = app;
                     r.searched = r.mem.shop = r.mem.reserve = true;
