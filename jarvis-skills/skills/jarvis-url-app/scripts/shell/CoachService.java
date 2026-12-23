@@ -2999,6 +2999,7 @@ public class CoachService extends AccessibilityService {
                 String line = cmd.book != null ? "" : CoachPolicy.didLine(cmd.did); // 1.36 PC 는 앞에서 무엇을 했는지 모른다 (처음 하는 일에서 같은 자리를 맴돌던 까닭)
                 if (!line.isEmpty()) own.add(line);
                 if (cmd.book != null && cmd.book.mem.ghost) own.add(CoachStep.eyeNeed(cmd.book, cmd.book.mem)); // 1.44
+                if (cmd.book == null && eye != null && s.sig.equals(ghostSig)) own.add("이 앱은 화면이 바뀌어도 글이 옛 화면으로 읽혀 UI 목록을 뺐다. 사진만 보고 판단.");
                 if (cmd.book == null && CoachRead.wants(cmd.said)) own.add("알려 달라는 일이면 done 의 summary 와 say 를 150자 안에서 끝맺기 (180자에서 잘린다). 목록을 옮겨 적지 말고 중요한 것부터.");
                 if (!pickNeed.isEmpty()) own.add("지금 고르는 창에서 막힘: " + CoachPolicy.cut(pickNeed, 120) + " 사진에서 그것을 찾아 누를 자리 하나만. 닫기·뒤로·검색은 하지 말기.");
                 if (cmd.book != null) own.addAll(CoachBook.rules(cmd.book)); // 1.25 예약 규칙 (날짜·시간·인원 그대로, 안 되면 '예약불가: …', 결제·로그인은 멈춤)
