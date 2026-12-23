@@ -13,7 +13,7 @@ import java.util.concurrent.*;
  * 상황: plain · nolink 유튜브가 검색 주소를 안 받음 · untold 영상 줄에 설명이 없음 · busy 결과 화면의 글이 계속 바뀜 · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
  * 1.36 PC 가 2026-12-23 에 바뀐 뒤: multi 확실하면 동작을 여러 개, pc26 답마다 2.6초 · blank·blank2 모델이 처음 한 번·두 번 답을 못 함 · okfalse 그때 ok:false · noime 자판의 검색이 안 먹음 · slowopen 검색 화면이 1.1초 뒤에 뜸
- * 1.36 처음 보는 날씨 앱의 고집 센 줄("날씨 앱에서 부산 날씨 보여 줘"): xslow 조금 길게 눌러야 · xleft 왼쪽만 · xouter 바깥 칸만 · xbar 아래 막대에 깔림 · xhand 사람 손만 · xcover 안내 창이 덮음 · xlate 1.7초 뒤에 열림 · banner 위에서 광고가 저절로 바뀜 · xtiny 눌리는데 글 하나만 바뀜. 가짜 PC 도 진짜처럼 같은 누르기를 세 번째는 막는다.
+ * 1.36 처음 보는 날씨 앱의 고집 센 줄("날씨 앱에서 부산 날씨 보여 줘"): xslow 조금 길게 눌러야 · xleft 왼쪽만 · xouter 바깥 칸만 · xbar 아래 막대에 깔림 · xhand 사람 손만 · xcover 안내 창이 덮음 · xlate 1.7초 뒤에 열림 · banner 위에서 광고가 저절로 바뀜 · xtiny 눌리는데 글 하나만 바뀜 · fill (고집 없음) 목록이 나눠서 불러와짐. 가짜 PC 도 진짜처럼 같은 누르기를 세 번째는 막는다.
  * alone xhand 인데 부탁해도 아무도 안 눌러 줌 → 나중에 '#'(찰스님이 그 줄을 누름) "이어서 해 줘"
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
@@ -118,6 +118,7 @@ public class GoalMain {
         f.slow = mode.contains("slowopen") ? 1100 : 300;
         for (String s : new String[]{"slow", "left", "outer", "bar", "hand", "cover", "late", "tiny"}) if (mode.contains("x" + s)) f.stub = s;
         f.banner = mode.contains("banner");
+        f.fill = mode.contains("fill");
         multi = mode.contains("multi");
         blanks = mode.contains("blank2") ? 2 : mode.contains("blank") || mode.contains("okfalse") ? 1 : 0;
         okFalse = mode.contains("okfalse");

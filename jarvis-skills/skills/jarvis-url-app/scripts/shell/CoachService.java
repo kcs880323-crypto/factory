@@ -1512,9 +1512,9 @@ public class CoachService extends AccessibilityService {
         goAt = System.currentTimeMillis();
     }
 
-    /** 1.35 그 앱의 검색 주소로 바로 가서, 틀어 달라시면 첫 영상까지. null = 여기서부터 PC 와 이어서, 아니면 끝난 글. */
     private boolean goShut; // 1.36 방금 그 앱이 검색 주소를 아예 안 받음 (화면은 그대로)
 
+    /** 1.35 그 앱의 검색 주소로 바로 가서, 틀어 달라시면 첫 영상까지. null = 여기서부터 PC 와 이어서, 아니면 끝난 글. */
     private String goSearch(CoachPolicy.Command cmd) {
         CoachMemo.Go g = cmd.go;
         goShut = false;
@@ -2441,6 +2441,7 @@ public class CoachService extends AccessibilityService {
             // 멈추기·다른 방법(rep)은 예전처럼 똑같은 화면일 때만 — '인원 +'를 여러 번 누르는 일은 그대로 된다.
             java.util.Set<String> wordsNow = CoachPc.words(s.nodes);
             String softNow = s.pkg + "|" + la;
+            boolean repeat = softNow.equals(softSig); // 바로 앞과 같은 동작인지
             soft = la.length() > 0 && softNow.equals(softSig) && softWords != null && (CoachPc.sameScreen(softWords, wordsNow) || still0()) ? soft + 1 : 1; // 1.36 광고 글만 저절로 바뀌는 화면도 같은 화면
             softSig = softNow;
             softWords = wordsNow;
@@ -2495,7 +2496,7 @@ public class CoachService extends AccessibilityService {
             List<CoachPolicy.Action> acts = CoachPolicy.actions(o.optJSONArray("actions"));
             if (cmd.book == null && turned < 3 && !acts.isEmpty() && !acts.get(0).type.matches("open_app|home|wait|done")) { // 1.36 답을 기다리는 사이 앞의 누르기가 늦게 먹혀 화면이 넘어감 → 옛 화면의 계획으로 새 화면을 누르지 않는다
                 List<CoachStep.Cell> now = cells(appRoot(), new ArrayList<>());
-                if (!now.isEmpty() && CoachThink.effect(sawCells, now, null) == 2) {
+                if (!now.isEmpty() && CoachThink.effect(sawCells, now, null) == 2 && (repeat || !stillThere(acts.get(0), s))) {
                     turned++;
                     step--;
                     tapOnce = false;
@@ -2663,6 +2664,33 @@ public class CoachService extends AccessibilityService {
     private void did(CoachPolicy.Command cmd, CoachPolicy.Action a) {
         String t = cmd.book != null || CoachPolicy.messenger(lastPkg, lastLabel) || CoachPolicy.fileApp(lastPkg) ? "" : CoachPolicy.didText(a);
         if (!t.isEmpty()) cmd.did.add(t);
+    }
+
+    /** 1.36 답을 기다리는 사이 화면이 더 불러와졌어도(유튜브·네이버) 누르라는 칸이 같은 글로 제자리에 있는지 — 그러면 다시 묻지 않는다. */
+    private boolean stillThere(CoachPolicy.Action a, Screen s) {
+        if (!a.type.matches("click|long_click|type_text")) return false;
+        Integer i = a.targetId.isEmpty() ? null : s.index.get(a.targetId);
+        for (int k = 0; i == null && !a.targetText.isEmpty() && k < s.nodes.length(); k++) { // 번호 없이 글만 온 답
+            JSONObject x = s.nodes.optJSONObject(k);
+            if (x == null || !a.targetText.equals(x.optString("text", "")) && !a.targetText.equals(x.optString("desc", ""))) continue;
+            for (int q = k + 1; q < s.nodes.length(); q++) if (s.nodes.optJSONObject(q) != null && a.targetText.equals(s.nodes.optJSONObject(q).optString("text", ""))) return false; // 같은 글이 또 있으면 어느 것인지 모름
+            i = k;
+        }
+        JSONObject o = i == null ? null : s.nodes.optJSONObject(i);
+        JSONArray b = o == null ? null : o.optJSONArray("bounds");
+        if (b == null) return false;
+        AccessibilityNodeInfo n = s.refs.get(i);
+        Rect r = new Rect();
+        try {
+            if (!n.refresh() || !n.isVisibleToUser()) return false; // 목록은 같은 칸을 다른 글로 다시 쓰기도 한다 → 글과 자리를 함께 본다
+            n.getBoundsInScreen(r);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        String t = o.optString("text", ""), d = o.optString("desc", "");
+        if (t.isEmpty() && d.isEmpty() && !n.isEditable()) return false;
+        return CoachPolicy.cut(str(n.getText()).trim(), 20).startsWith(CoachPolicy.cut(t.trim(), 12)) && CoachPolicy.cut(str(n.getContentDescription()).trim(), 20).startsWith(CoachPolicy.cut(d.trim(), 12))
+                && Math.abs(r.centerY() - (b.optInt(1) + b.optInt(3)) / 2) < dp(20) && Math.abs(r.centerX() - (b.optInt(0) + b.optInt(2)) / 2) < dp(20);
     }
 
     /**

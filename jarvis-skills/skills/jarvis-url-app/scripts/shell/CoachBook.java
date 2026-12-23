@@ -1127,12 +1127,12 @@ final class CoachBook {
         return n;
     }
 
-    /** 마지막 누르기 뒤 화면에 완료 글이 새로 생겼는지 (예약 내역에 있던 옛 '취소 완료'는 세지 않는다). */
     /** 1.36 신청을 처리하는 중이라는 표시가 떠 있는지 (그동안은 더 기다린다). */
     static boolean busy(String screen) {
         return BUSY.matcher(screen == null ? "" : screen).find();
     }
 
+    /** 마지막 누르기 뒤 화면에 완료 글이 새로 생겼는지 (예약 내역에 있던 옛 '취소 완료'는 세지 않는다). */
     static boolean doneScreen(Req r, String screen) {
         if (STILL_ASKING.matcher(screen).find()) return false; // 1.35 '예약을 최종 확정하시겠어요?' 창의 '예약 확정' 단추를 보고 끝난 줄 알았다
         Pattern p = r.cancel ? CANCELLED : BUSY.matcher(screen).find() ? DONE_LINE : DONE; // 1.36 (기록 12:52:49) 목록이 뜬 뒤에도 '예약을 진행 중입니다'가 남아 있었다 → 온전한 문장만 믿는다

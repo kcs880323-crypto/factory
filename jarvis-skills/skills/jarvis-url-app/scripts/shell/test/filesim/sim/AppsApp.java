@@ -23,6 +23,8 @@ public class AppsApp implements Phone {
     public String stub = "";
     int sky, hearts; // 목록을 넘긴 만큼 · tiny 가 눌린 횟수
     boolean told2; // cover 의 안내 창을 닫았는지
+    public boolean fill; // 1.36 처음 2.2초 동안은 목록의 앞 네 줄만 보임
+    long skyAt;
     public boolean banner; // 위에서 광고 글이 저절로 바뀌는 화면
     long fingerMs = -1; // 지금 손가락이면 누른 시간
     int fingerX, fingerY;
@@ -69,6 +71,7 @@ public class AppsApp implements Phone {
         top.add(list);
         List<String> l = new ArrayList<>(Arrays.asList("서울", "대전", "대구", "광주", "울산", "제주", "강릉", "전주", "춘천"));
         l.add(stub.equals("bar") ? 9 : 3, "부산");
+        if (fill && System.currentTimeMillis() - (skyAt = skyAt == 0 ? System.currentTimeMillis() : skyAt) < 2200) l = l.subList(0, 4); // 목록이 나눠서 불러와짐
         if (banner) {
             AccessibilityNodeInfo ad = node(new String[]{"우산 특가", "제주 항공권", "공기 청정기", "여름 휴가"}[(int) (System.currentTimeMillis() / 1300 % 4)], null, "ad", 60, 120, 1000, 200);
             ad.click = true;

@@ -1568,10 +1568,10 @@ final class CoachStep {
         return "";
     }
 
-    /** 네모 칸의 글: 제 이름, 없으면 같은 줄 바로 오른쪽 글, 그것도 없으면 바로 다음 글. */
     /** 이름 없는 링크가 주소의 끝으로 읽힌 것 ('catchtable_official'·'id1485193566'·'details?id=…') — 신청서의 칸이 아니다. */
     static final Pattern SNS = Pattern.compile("^@?[A-Za-z0-9.]*_[A-Za-z0-9_.]*$|^@[A-Za-z0-9.]{3,}$|^id\\d{6,}$|\\w\\?id=|^(https?:|www\\.)|^[^가-힣]*(?i:instagram|facebook|youtube|app ?store|google ?play)[^가-힣]*$");
 
+    /** 네모 칸의 글: 제 이름, 없으면 같은 줄 바로 오른쪽 글, 그것도 없으면 바로 다음 글. */
     static String boxText(List<Cell> c, int i) {
         Cell x = c.get(i);
         if (!x.s().isEmpty()) return x.s();
