@@ -87,7 +87,75 @@ public class UiMain {
         }
 
         public void finger(float a, float b, float c, float d, long ms) {
+            try {
+                touch(a, b, System.currentTimeMillis() - ms, false);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
         }
+    }
+
+    // ---- 1.41 창마다 '손짓이 지나가게'가 조금 늦게 먹는 것까지 (진짜 폰은 창 속성이 다음 화면 그리기 때 바뀐다)
+
+    static final List<Object[]> flags = Collections.synchronizedList(new ArrayList<>()); // 창, 속성, 언제
+    static long lag = 40; // 창 속성이 먹기까지
+    static int app, backs; // 앞에 있는 앱이 받은 손짓, 손짓 중에 '다시 눌리게'가 끼어들 뻔한 것
+
+    static boolean takes(View v, long t) {
+        boolean y = true;
+        synchronized (flags) {
+            for (Object[] x : flags) if (x[0] == v && (long) x[2] <= t - lag) y = ((int) x[1] & 16) == 0;
+        }
+        return y;
+    }
+
+    static boolean in(View v, float x, float y) {
+        return x >= v.at[0] && y >= v.at[1] && x < v.at[0] + v.at[2] && y < v.at[1] + v.at[3];
+    }
+
+    static View deepest(View v, float x, float y) {
+        if (v.getVisibility() != View.VISIBLE) return null;
+        if (v instanceof ViewGroup) for (View k : ((ViewGroup) v).kids) {
+            View d = deepest(k, x, y);
+            if (d != null) return d;
+        }
+        return in(v, x, y) ? v : null;
+    }
+
+    /** t 에 (x,y) 를 누른 손가락 — 코치의 창이 받는지, 뒤의 앱이 받는지. */
+    static void touch(float x, float y, long t, boolean person) throws Exception {
+        for (Object[] k : Ui.later) if ((long) k[1] <= 200 && !person) backs++;
+        for (String n : new String[]{"noteBar", "balloon", "face"}) {
+            View w = (View) get(n);
+            if (w == null || w.getParent() == null || !in(w, x, y) || !takes(w, t)) continue;
+            View d = deepest(w, x, y);
+            android.view.MotionEvent down = new android.view.MotionEvent(0, x, y), up = new android.view.MotionEvent(1, x, y);
+            for (View v : d == w ? new View[]{w} : new View[]{d, w}) {
+                if (v.touch != null && v.touch.onTouch(v, down)) {
+                    v.touch.onTouch(v, up);
+                    return;
+                }
+                if (v.click != null) {
+                    if (v.touch != null) v.touch.onTouch(v, up);
+                    v.click.onClick(v);
+                    return;
+                }
+            }
+            return;
+        }
+        app++;
+        lastX = x;
+    }
+
+    static float lastX;
+
+    static View find(View v, String label) {
+        if (v instanceof TextView && String.valueOf(((TextView) v).getText()).contains(label)) return v;
+        if (v instanceof ViewGroup) for (View k : ((ViewGroup) v).kids) {
+            View d = find(k, label);
+            if (d != null) return d;
+        }
+        return null;
     }
 
     static boolean up(String n) throws Exception {
@@ -157,6 +225,122 @@ public class UiMain {
         set("analyzing", false);
     }
 
+    /** 승인 카드를 띄우고 찰스님이 누를 때까지 기다리는 일 (시킨 일을 하는 줄에서). */
+    static Thread card(Object[] out) throws Exception {
+        Thread t = new Thread(() -> {
+            try {
+                out[0] = call("confirm", "🍽 이대로 예약할까요?", false);
+            } catch (Exception e) {
+                out[0] = e;
+            }
+        });
+        t.start();
+        for (int i = 0; i < 100 && (get("confirmQ") == null || !sees("balloon", "실행 허용")); i++) Thread.sleep(10);
+        return t;
+    }
+
+    /** 1.41 (기록 20:06:12: 승인받고 첫 약관을 누르는 순간 '■ 멈췄어요') 제 손짓이 제 단추를 누르지 않게, 승인을 두 번 눌러도 멈추지 않게. */
+    static void hands(Phone memo) throws Exception {
+        System.out.println("코치의 손짓과 코치의 단추 (1.41)");
+        screen(memo, "com.example.memo");
+        clean();
+        View face = (View) get("face");
+        face.at = new int[]{900, 1800, 150, 150};
+        set("planRunning", true);
+        set("planStop", false);
+        call("showRunning", "🍽 약관 동의");
+        View balloon = (View) get("balloon"), stop = find(balloon, "멈추기"), yes = find(balloon, "실행 허용");
+        balloon.at = new int[]{300, 1200, 700, 560};
+        stop.at = new int[]{320, 1620, 320, 90};
+        yes.at = new int[]{320, 1620, 320, 90}; // 승인 단추가 있던 바로 그 자리에 ■ 멈추기
+        Thread.sleep(100);
+
+        app = 0;
+        Object r = call("tap", 470, 1660);
+        check("말풍선 뒤의 약관을 눌러도 ■ 멈추기가 눌리지 않음", !(boolean) get("planStop") && app == 1 && (boolean) r, get("planStop") + " 앱 " + app);
+        set("planStop", false);
+        backs = 0;
+        call("tap", 470, 1660);
+        call("tap", 470, 1660);
+        check("이어서 누를 때 '다시 눌리게'가 끼어들지 않음", backs == 0 && !(boolean) get("planStop"), backs);
+        Ui.pass(300);
+        Thread.sleep(400);
+        set("planStop", false);
+        app = 0;
+        lag = 260; // 폰이 바빠 창 속성이 아주 늦게 먹음
+        call("tap", 470, 1660);
+        check("늦게 먹어 제 단추에 닿으면: 모른 척하고 다시 눌러 앱에 닿음", !(boolean) get("planStop") && app == 1, get("planStop") + " 앱 " + app);
+        lag = 40;
+        Ui.pass(300);
+        Thread.sleep(300);
+        set("planStop", false);
+        call("showRunning", "🍽 약관 동의");
+        Thread.sleep(60);
+        long t0 = System.currentTimeMillis();
+        call("tap", 100, 400);
+        check("말풍선과 떨어진 곳은 기다리지 않고 바로", System.currentTimeMillis() - t0 < 130, System.currentTimeMillis() - t0);
+        Ui.pass(300);
+        Thread.sleep(300);
+        set("planStop", false);
+        app = 0;
+        call("longTap", 970, 1870, 200L);
+        check("제 얼굴을 눌러 버리지도 않음", app == 1, app);
+        Ui.pass(300);
+        Thread.sleep(300);
+        app = 0;
+        lastX = -1;
+        call("dragList", true, 0.5f, 100, false, 0);
+        float usual = lastX;
+        balloon.at = new int[]{(int) usual - 250, 200, 600, 2000}; // 늘 미는 자리를 말풍선이 가림
+        call("dragList", true, 0.5f, 100, false, 0);
+        check("목록은 말풍선에 안 가린 자리로 밀기", app == 2 && usual > 0 && (lastX < usual - 250 || lastX > usual + 350), app + " " + usual + " → " + lastX);
+        balloon.at = new int[]{300, 1200, 700, 560};
+        Thread hand = new Thread(() -> {
+            try {
+                call("longTap", 100, 400, 400L);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        hand.start();
+        Thread.sleep(200);
+        touch(470, 1660, System.currentTimeMillis(), true);
+        check("다른 곳에 손짓하는 동안에도 찰스님이 ■ 멈추기를 누르면 바로 멈춤", (boolean) get("planStop"), "");
+        hand.join();
+
+        for (int gap : new int[]{0, 250, 800}) {
+            set("planStop", false);
+            Object[] out = {null};
+            Thread t = card(out);
+            Thread.sleep(600);
+            press("balloon", "실행 허용");
+            t.join(2000);
+            Thread.sleep(gap);
+            boolean hit = press("balloon", "멈추기");
+            if (gap < 700) check("승인을 두 번 눌러도(" + gap + "ms 뒤 같은 자리) 멈추지 않음", hit && Boolean.TRUE.equals(out[0]) && !(boolean) get("planStop"), out[0] + " " + get("planStop"));
+            else check("승인하고 조금 뒤에 누른 ■ 멈추기는 그대로 멈춤", hit && (boolean) get("planStop"), get("planStop"));
+        }
+        set("planStop", false);
+        Object[] out = {null};
+        Thread t = card(out);
+        press("balloon", "실행 허용"); // ■ 멈추기를 누르려는 순간 카드가 떠서 승인이 눌림
+        Thread.sleep(100);
+        check("카드가 뜨자마자 눌린 승인은 승인이 아님", out[0] == null, out[0]);
+        Thread.sleep(500);
+        press("balloon", "실행 허용");
+        t.join(2000);
+        check("보고 나서 누르면 승인", Boolean.TRUE.equals(out[0]), out[0]);
+        out[0] = null;
+        t = card(out);
+        press("balloon", "취소");
+        t.join(2000);
+        check("취소는 뜨자마자 눌러도 취소", Boolean.FALSE.equals(out[0]), out[0]);
+        face.at = new int[4];
+        balloon.at = new int[4];
+        set("planStop", false);
+        clean();
+    }
+
     static Object res(String title, String tip, String action) throws Exception {
         Class<?> rc = Class.forName("app.jarvis.urlapp.CoachApi$Res");
         Constructor<?> c = rc.getDeclaredConstructor();
@@ -170,7 +354,16 @@ public class UiMain {
         return r;
     }
 
-    public static void main(String[] a) throws Exception {
+    public static void main(String[] a) {
+        try {
+            run();
+        } catch (Throwable e) { // 다른 줄이 남아 있어도 끝나게
+            e.printStackTrace();
+            System.exit(2);
+        }
+    }
+
+    static void run() throws Exception {
         cs = Class.forName("app.jarvis.urlapp.CoachService");
         Constructor<?> c = cs.getDeclaredConstructor();
         c.setAccessible(true);
@@ -187,6 +380,7 @@ public class UiMain {
         set("wm", java.lang.reflect.Proxy.newProxyInstance(UiMain.class.getClassLoader(), new Class[]{android.view.WindowManager.class}, (o, m, x) -> {
             if (m.getName().equals("addView")) ((View) x[0]).parent = "창";
             if (m.getName().equals("removeView")) ((View) x[0]).parent = null;
+            else if (x != null && x.length == 2) flags.add(new Object[]{x[0], ((android.view.WindowManager.LayoutParams) x[1]).flags, System.currentTimeMillis()});
             return null;
         }));
         FrameLayout face = new FrameLayout(ctx);
@@ -363,6 +557,8 @@ public class UiMain {
         check("0단계면 까닭과 말로 알려 주는 길", text("bText").contains("인터넷 페이지") && text("bText").contains("예약 내역에서"), text("bText"));
         check("바로 말로 알려 주시면 그 일의 설명으로 받음", "취소해줘".equals(get("stuckGoal")) && (long) get("stuckAt") > 0, get("stuckGoal"));
 
+        hands(memo);
+
         System.out.println("화면 사진 (1.38)");
         List<JSONObject> got = Collections.synchronizedList(new ArrayList<>());
         com.sun.net.httpserver.HttpServer pc = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
@@ -418,9 +614,9 @@ public class UiMain {
         Object[][] cases = { // 앱, 글, 자동인지, 카톡 읽기, 설정 켬, 사진이 가야 하는지
                 {"✨ 지금 봐줘 → 사진도 같이", "com.example.event", "이벤트", false, false, true, true},
                 {"자동으로 볼 때는 글자만", "com.example.event", "이벤트", true, false, true, false},
-                {"카톡도 ✨ 를 누르면 사진까지", "com.kakao.talk", "안녕하세요", false, true, true, true},
+                {"카톡은 ✨ 를 눌러도 글만, 사진은 안 보냄 (1.41)", "com.kakao.talk", "안녕하세요", false, true, true, false},
                 {"문자의 인증번호가 보이면 글자만", "com.samsung.android.messaging", "인증번호 482913", false, true, true, false},
-                {"문자도 ✨ 를 누르면 사진까지", "com.samsung.android.messaging", "내일 봬요", false, true, true, true},
+                {"문자도 글만 (1.41)", "com.samsung.android.messaging", "내일 봬요", false, true, true, false},
                 {"설정에서 끄면 글자만", "com.example.event", "이벤트", false, false, false, false},
                 {"전화번호가 보이는 화면은 글자만", "com.example.event", "문의 010-1234-5678", false, false, true, false}};
         for (Object[] k : cases) {

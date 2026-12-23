@@ -108,6 +108,21 @@ public class CoachTests {
 
     /** 1.39 찰스님 "카톡이나 문자 등은 엔비디아·오픈라우터 AI 외부로 나가지 않게 관리". */
     /** 1.40 기록 17:22 '안 넘어감 6 (위로 · 668~674/678 · 찾는 것 466번째) → 고름 0/4'. */
+    /** 1.41 (기록 20:06:12) 코치의 손짓이 코치의 단추를 누르지 않게. */
+    static void v141hand() throws Exception {
+        System.out.println("1.41 코치의 손짓과 코치의 단추");
+        check("말풍선 안의 자리는 가려진 곳", CoachHand.covers(300, 1200, 700, 560, 470, 1660, 28), "");
+        check("글이 늘어 조금 커질 만큼도 가려진 곳으로", CoachHand.covers(300, 1200, 700, 560, 470, 1180, 28), "");
+        check("떨어진 곳은 아님", !CoachHand.covers(300, 1200, 700, 560, 100, 400, 28), "");
+        check("막 떠서 크기를 모르면 가려진 것으로", CoachHand.covers(0, 0, 0, 0, 100, 400, 28), "");
+        check("손짓하는 동안 바로 그 자리면 코치의 것", CoachHand.mine(1000, Long.MAX_VALUE, 470, 1660, 471, 1659, 6), "");
+        check("다른 자리면 찰스님 손가락", !CoachHand.mine(1000, Long.MAX_VALUE, 470, 1660, 520, 1660, 6), "");
+        check("손짓이 끝난 뒤면 찰스님 손가락", !CoachHand.mine(2000, 1900, 470, 1660, 470, 1660, 6), "");
+        check("손짓을 한 적이 없으면 찰스님 손가락", !CoachHand.mine(1000, 0, -1, -1, 0, 0, 6), "");
+        check("승인 바로 뒤 같은 자리는 두 번 누르신 것", CoachHand.twice(10_250, 10_000) && !CoachHand.twice(10_900, 10_000) && !CoachHand.twice(10_000, 0), "");
+        check("카드가 뜨자마자 눌린 승인은 세지 않음", CoachHand.sudden(10_100, 10_000) && !CoachHand.sudden(10_600, 10_000) && !CoachHand.sudden(10_000, 0), "");
+    }
+
     static void v140files() {
         java.util.List<String> all = new java.util.ArrayList<>();
         for (int i = 0; i < 678; i++) all.add("파일_" + i + ".pdf");
@@ -3712,6 +3727,7 @@ public class CoachTests {
         v140turn();
         v140book();
         v140files();
+        v141hand();
         v128();
         v129();
         v132();

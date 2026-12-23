@@ -531,7 +531,7 @@ public class CoachService extends AccessibilityService {
         String t = text.trim();
         if (t.length() > CoachPolicy.GOAL_MAX) t = t.substring(0, CoachPolicy.GOAL_MAX);
         final String goal = t;
-        if (talk && s.planRunning) s.cutIn(); // 1.31 하는 중에 한 말: 멈추고, 그 말을 더해 이어서
+        if (talk && s.planRunning) s.cutIn("하는 중에 새로 말씀하심"); // 1.31 하는 중에 한 말: 멈추고, 그 말을 더해 이어서
         s.plan.postDelayed(() -> s.runGoal(goal), 900); // 시키기 창이 닫히고 원래 앱이 앞에 오기를 기다린다
         return true;
     }
@@ -580,9 +580,25 @@ public class CoachService extends AccessibilityService {
         return t != null && t.at > at + 3000;
     }
 
-    /** 하는 중에 멈추기 (눌러도 되는지 묻던 것은 '아니오'로). */
-    private void cutIn() {
+    /** 1.41 멈추는 까닭을 기록에 남긴다 (기록 20:06:12 는 무엇이 멈췄는지 알 수 없었다). */
+    private void stopBy(String who) {
+        if (planRunning && !planStop) log("멈춤", who);
         planStop = true;
+    }
+
+    private volatile long allowedAt, confirmAt; // 승인을 누르신 때, 승인 카드가 뜬 때
+
+    /** 승인 단추를 두 번 누르신 것이면(그 자리에 바로 생긴 ■ 멈추기) 멈추지 않는다. */
+    private boolean doubled() {
+        long now = System.currentTimeMillis();
+        if (!CoachHand.twice(now, allowedAt)) return false;
+        log("동작", "승인하고 " + (now - allowedAt) + "ms 뒤 같은 자리가 또 눌림 → 두 번 누르신 것으로 보고 이어서 함");
+        return true;
+    }
+
+    /** 하는 중에 멈추기 (눌러도 되는지 묻던 것은 '아니오'로). */
+    private void cutIn(String who) {
+        stopBy(who);
         answerConfirm(false);
     }
 
@@ -704,7 +720,7 @@ public class CoachService extends AccessibilityService {
 
     private void shutdown() {
         if (instance == this) instance = null;
-        planStop = true;
+        stopBy("폰이 코치의 접근성 서비스를 끝냄");
         ArrayBlockingQueue<Boolean> q = confirmQ;
         if (q != null) q.offer(false);
         main.removeCallbacksAndMessages(null);
@@ -747,7 +763,7 @@ public class CoachService extends AccessibilityService {
             // 연결 중
         }
         if (!on) {
-            planStop = true;
+            stopBy("코치가 꺼짐");
             answerConfirm(false);
             removeOverlay();
             return;
@@ -1040,7 +1056,7 @@ public class CoachService extends AccessibilityService {
     private CoachEye.Pic look(CoachPolicy.Command cmd, Screen s, String why) {
         if (why.isEmpty()) return null;
         String no = eyeShots >= CoachEye.MAX_SHOTS ? "이 일에서 충분히 찍음" : eyeNo(s);
-        if (no.isEmpty() && CoachPolicy.messenger(s.pkg, s.label) && !CoachApi.chatGate(this).ok()) no = "PC 가 대화를 바깥 AI 로 안 보낸다는 확인 전";
+        if (no.isEmpty() && CoachPolicy.messenger(s.pkg, s.label)) no = "대화 화면은 글로만 봄"; // 1.41 PC 도 대화 사진은 바로 버린다
         if (!no.isEmpty()) {
             if (!eyeSaid.equals(s.pkg + no) && !no.equals("홈 화면")) log("사진", "안 찍음 — " + no + " (" + why + ")"); // 같은 까닭은 한 번만
             eyeSaid = s.pkg + no;
@@ -1264,7 +1280,7 @@ public class CoachService extends AccessibilityService {
         }
         final String eyeNo = manual ? eyeNo(s) : "자동 보기"; // 1.38 자동으로 볼 때는 찍지 않는다 — 누르셨을 때만
         net.execute(() -> {
-            if (eyeNo.isEmpty() && CoachPolicy.messenger(s.pkg, s.label) && !CoachApi.chatGate(this).ok()) log("사진", "안 찍음 — PC 가 대화를 바깥 AI 로 안 보낸다는 확인 전");
+            if (eyeNo.isEmpty() && CoachPolicy.messenger(s.pkg, s.label)) log("사진", "안 찍음 — 대화 화면은 글로만 봄");
             else if (eyeNo.isEmpty()) putEye(body, shot(s.pkg), "지금 봐줘");
             else if (manual) log("사진", "안 찍음 — " + eyeNo);
             CoachApi.Res res = CoachApi.post(this, "/api/mobile_coach/analyze", body, eyeNo.isEmpty() ? 35_000 : 25_000);
@@ -3581,7 +3597,7 @@ public class CoachService extends AccessibilityService {
             lastBookWords = w;
             if (second && press(n, x, y, false)) return until(was, 80, 1000) || !planStop ? null : "■ 멈췄어요.";
         }
-        if (!in || !tap(x, y)) return press(n, x, y, false) ? (until(was, 80, 800) || !planStop ? null : "■ 멈췄어요.") : "버튼을 누르지 못했어요.";
+        if (!in || !tap(x, y)) return planStop ? "■ 멈췄어요." : press(n, x, y, false) ? (until(was, 80, 800) || !planStop ? null : "■ 멈췄어요.") : "버튼을 누르지 못했어요.";
         boolean mv = until(was, 80, tapMax > 0 ? tapMax : 900); // 1.35 바뀌어 멈추면 바로 다음으로
         if (planStop) return "■ 멈췄어요.";
         if (once || mv || s == null || n == null || changed(s, cmd)) return planStop ? "■ 멈췄어요." : null;
@@ -3605,7 +3621,7 @@ public class CoachService extends AccessibilityService {
         p.moveTo(z[0] * 0.5f, grip > 0 ? grip : z[1] * from[Math.floorMod(k, 3)]);
         p.lineTo(z[0] * 0.5f, z[1] * 0.28f);
         String was = lookNowText();
-        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 420)).build());
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 420)).build(), z[0] * 0.5f, grip > 0 ? grip : z[1] * from[Math.floorMod(k, 3)]);
         until(was, 60, 1100);
         return !planStop;
     }
@@ -4246,7 +4262,7 @@ public class CoachService extends AccessibilityService {
                     Path u = new Path();
                     u.moveTo(z[0] * 0.5f, z[1] * 0.70f);
                     u.lineTo(z[0] * 0.5f, z[1] * 0.45f);
-                    gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(u, 0, 450)).build());
+                    gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(u, 0, 450)).build(), z[0] * 0.5f, z[1] * 0.70f);
                 } else scroll("down");
                 until(look, 60, r.mem.form ? 450 : 900); // 밀기가 끝난 뒤라 신청서는 0.45초면 바닥인지 안다
                 break;
@@ -4307,7 +4323,7 @@ public class CoachService extends AccessibilityService {
                 Path p = new Path();
                 p.moveTo(mv.from >= 0 ? mv.from : z[0] * 0.80f, x.cy()); // 1.32 그 줄 안에서 (넓은 화면의 예약 창은 가운데 절반만 쓴다)
                 p.lineTo(mv.to >= 0 ? mv.to : z[0] * 0.25f, x.cy());
-                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 400)).build());
+                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 400)).build(), mv.from >= 0 ? mv.from : z[0] * 0.80f, x.cy());
                 until(look, 60, 900);
                 break;
             case CoachStep.PRESS: // 예약·다음 단추: 마지막 누르기면 click 이 확인 카드를 띄운다
@@ -4425,7 +4441,7 @@ public class CoachService extends AccessibilityService {
                 Path p = new Path();
                 p.moveTo(z[0] * 0.5f, z[1] * y0);
                 p.lineTo(z[0] * 0.5f, z[1] * y1);
-                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 260)).build());
+                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 260)).build(), z[0] * 0.5f, z[1] * y0);
                 how = "살짝 밀어 깨우니";
             } else if (dt > 4500 && !kicked) {
                 kicked = true;
@@ -4974,7 +4990,7 @@ public class CoachService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(z[0] * 0.5f, from);
         p.lineTo(z[0] * 0.5f, from + d);
-        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 600)).build());
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 600)).build(), z[0] * 0.5f, from);
         return Math.round(d);
     }
 
@@ -5333,14 +5349,14 @@ public class CoachService extends AccessibilityService {
                 p.moveTo(w / 2f, h * 0.70f);
                 p.lineTo(w / 2f, h * 0.35f);
         }
-        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build());
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build(), w * ("left".equals(dir) ? 0.25f : "right".equals(dir) ? 0.75f : 0.5f), h * ("left".equals(dir) || "right".equals(dir) ? 0.5f : "up".equals(dir) ? 0.35f : 0.70f));
     }
 
     private boolean tap(int x, int y) {
         if (x < 0 || y < 0) return false;
         Path p = new Path();
         p.moveTo(x, y);
-        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build());
+        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), x, y);
     }
 
     private boolean longTap(int x, int y) {
@@ -5351,20 +5367,56 @@ public class CoachService extends AccessibilityService {
         if (x < 0 || y < 0) return false;
         Path p = new Path();
         p.moveTo(x, y);
-        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build());
+        return gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), x, y);
     }
 
-    /** 손짓을 보내고 끝날 때까지 기다린다. 그동안 얼굴·말풍선은 손짓이 지나가게 (우리 단추를 누르지 않게). */
-    private boolean gesture(GestureDescription g) {
+    // 1.41 코치의 손짓이 코치의 단추를 누르지 않게 (판단은 CoachHand)
+    private volatile float handX = -1, handY = -1; // 지금 코치의 손가락이 닿는 자리
+    private volatile long handTill;
+    private volatile boolean handHit; // 제 창에 닿았음
+    private boolean handTouch; // 지금 이어지는 누름이 코치의 것
+    private final Runnable touchBack = () -> {
+        for (int i = 0; i < 3; i++) touchAgain(i);
+    };
+
+    /** 얼굴·말풍선·카톡 카드에 닿은 것이 코치 자신의 손짓이면 true (모른 척한다). */
+    private boolean ownHand(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            handTouch = CoachHand.mine(System.currentTimeMillis(), handTill, handX, handY, e.getRawX(), e.getRawY(), dp(6));
+            if (handTouch) handHit = true;
+        }
+        return handTouch;
+    }
+
+    /** 손짓을 보내고 끝날 때까지 기다린다. (x, y) = 손가락이 처음 닿는 자리. 그동안 그 자리를 가린 얼굴·말풍선은 손짓이 지나가게 (우리 단추를 누르지 않게). */
+    private boolean gesture(GestureDescription g, float x, float y) {
+        boolean ok = gestureOnce(g, x, y, CoachHand.APPLY_MS);
+        if (!handHit || planStop) return ok;
+        log("동작", "제 손가락이 제 말풍선에 닿음 → 모른 척하고 다시 누름");
+        return gestureOnce(g, x, y, CoachHand.APPLY_LONG_MS);
+    }
+
+    private boolean gestureOnce(GestureDescription g, float x, float y, long apply) {
         stillAt = 0;
-        final boolean[] ok = {false};
+        final boolean[] ok = {false}, over = {false};
+        final boolean was = planStop;
         CountDownLatch hidden = new CountDownLatch(1);
+        main.removeCallbacks(touchBack); // 앞 손짓 뒤의 '다시 눌리게'가 이 손짓 중에 끼어들지 않게
+        handHit = false;
         main.post(() -> {
-            setTouchable(false);
-            hidden.countDown();
+            try {
+                over[0] = letThrough(x, y);
+            } finally {
+                hidden.countDown();
+            }
         });
         try {
             hidden.await(1, TimeUnit.SECONDS);
+            if (over[0] || apply > CoachHand.APPLY_MS) Thread.sleep(apply); // 창 속성은 다음 화면을 그릴 때 먹는다
+            if (planStop && !was) return false; // 그사이 ■ 멈추기
+            handX = x;
+            handY = y;
+            handTill = Long.MAX_VALUE;
             CountDownLatch done = new CountDownLatch(1);
             boolean sent = dispatchGesture(g, new GestureResultCallback() {
                 @Override
@@ -5379,10 +5431,12 @@ public class CoachService extends AccessibilityService {
                 }
             }, main);
             if (sent) done.await(3, TimeUnit.SECONDS);
+            if (over[0]) Thread.sleep(40); // 제 창에 닿았다면 그 소식이 오기까지
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            main.postDelayed(() -> setTouchable(true), 200);
+            handTill = System.currentTimeMillis() + 150;
+            main.postDelayed(touchBack, CoachHand.BACK_MS);
         }
         return ok[0];
     }
@@ -5747,18 +5801,63 @@ public class CoachService extends AccessibilityService {
         face.setContentDescription("자비스 코치 · " + state);
     }
 
-    private void setTouchable(boolean yes) {
+    private int passing; // 지금 손짓이 지나가게 해 둔 창 (1 얼굴 · 2 말풍선 · 4 카톡 카드)
+
+    private View mine(int i) {
+        return i == 0 ? face : i == 1 ? balloon : noteBar;
+    }
+
+    private WindowManager.LayoutParams mineLp(int i) {
+        return i == 0 ? faceLp : i == 1 ? balloonLp : noteLp;
+    }
+
+    /** 제 창 i 가 그 자리를 가리는지. */
+    private boolean covers(int i, float x, float y) {
+        View v = mine(i);
+        if (v == null || mineLp(i) == null || v.getParent() == null) return false;
+        try {
+            int[] at = new int[2];
+            v.getLocationOnScreen(at);
+            return CoachHand.covers(at[0], at[1], v.getWidth(), v.getHeight(), x, y, dp(28));
+        } catch (RuntimeException e) {
+            return true; // 막 바뀌는 중
+        }
+    }
+
+    /** 그 자리를 가린 제 창만 손짓이 지나가게 (다른 때는 그대로 눌린다 — ■ 멈추기가 늘 들게). 방금 바꾼 것이 있으면 true: 먹을 때까지 기다려야 한다. */
+    private boolean letThrough(float x, float y) {
+        boolean fresh = false;
         for (int i = 0; i < 3; i++) {
-            View v = i == 0 ? face : i == 1 ? balloon : noteBar;
-            WindowManager.LayoutParams lp = i == 0 ? faceLp : i == 1 ? balloonLp : noteLp;
-            if (v == null || lp == null || v.getParent() == null) continue;
-            if (yes) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            else lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            try {
-                wm.updateViewLayout(v, lp);
-            } catch (RuntimeException ignored) {
-                // 막 사라짐
+            if (!covers(i, x, y)) {
+                touchAgain(i);
+                continue;
             }
+            WindowManager.LayoutParams lp = mineLp(i);
+            if ((lp.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue; // 이미 지나감
+            passing |= 1 << i;
+            fresh = true;
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            relay(i);
+        }
+        return fresh;
+    }
+
+    private void touchAgain(int i) {
+        if ((passing & 1 << i) == 0) return;
+        passing &= ~(1 << i);
+        WindowManager.LayoutParams lp = mineLp(i);
+        if (lp == null) return;
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE; // 그사이 접힌 창도 다음에 뜰 때 눌리게
+        relay(i);
+    }
+
+    private void relay(int i) {
+        View v = mine(i);
+        if (v == null || v.getParent() == null) return;
+        try {
+            wm.updateViewLayout(v, mineLp(i));
+        } catch (RuntimeException ignored) {
+            // 막 사라짐
         }
     }
 
@@ -5774,6 +5873,7 @@ public class CoachService extends AccessibilityService {
 
         @Override
         public boolean onTouch(View v, MotionEvent e) {
+            if (ownHand(e)) return true; // 1.41 길게 누르는 손짓이 얼굴에 닿아 코치를 꺼 버리지 않게
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = e.getRawX();
@@ -5878,6 +5978,7 @@ public class CoachService extends AccessibilityService {
         d.setCornerRadius(dp(14));
         t.setBackground(d);
         t.setOnClickListener(l);
+        t.setOnTouchListener((v, e) -> ownHand(e)); // 1.41 코치 자신의 손짓이면 눌리지 않는다
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.setMargins(dp(3), dp(3), dp(3), dp(3));
         t.setLayoutParams(lp);
@@ -5913,6 +6014,7 @@ public class CoachService extends AccessibilityService {
         bText.setMaxLines(8);
         bText.setMovementMethod(new ScrollingMovementMethod());
         bText.setPadding(0, dp(4), 0, dp(2));
+        bText.setOnTouchListener((v, e) -> ownHand(e));
         balloon.addView(bText);
         bAction = new TextView(this);
         bAction.setTextSize(12);
@@ -5937,18 +6039,28 @@ public class CoachService extends AccessibilityService {
         }));
         balloon.addView(rowMain2);
         rowConfirm = row();
-        bAllow = pill("실행 허용", Color.WHITE, Color.rgb(220, 38, 38), v -> answerConfirm(true));
+        bAllow = pill("실행 허용", Color.WHITE, Color.rgb(220, 38, 38), v -> {
+            long now = System.currentTimeMillis();
+            if (CoachHand.sudden(now, confirmAt)) { // 1.41 ■ 멈추기를 누르려는 순간 그 자리에 승인이 뜬 것
+                log("동작", "카드가 뜨고 " + (now - confirmAt) + "ms 만에 눌린 승인은 세지 않음");
+                return;
+            }
+            allowedAt = now;
+            answerConfirm(true);
+        });
         rowConfirm.addView(bAllow);
         rowConfirm.addView(pill("취소", ink, soft, v -> answerConfirm(false)));
         balloon.addView(rowConfirm);
         rowRun = row();
         rowRun.addView(pill("■ 멈추기", ink, soft, v -> {
-            planStop = true;
+            if (doubled()) return;
+            stopBy("찰스님이 ■ 멈추기를 누름");
             answerConfirm(false);
             showRunning("멈추는 중…");
         }));
         rowRun.addView(pill("🎙 고쳐 말하기", ink, soft, v -> { // 1.31 하던 일을 멈추고, 이어서 한 말을 더해 다시
-            cutIn();
+            if (doubled()) return;
+            cutIn("찰스님이 🎙 고쳐 말하기를 누름");
             showRunning("🎙 고칠 말을 듣는 중… (예: '아니 문정역점으로' · '1.26은 남겨 둬' · '계속')");
             main.postDelayed(this::openAsk, 350);
         }));
@@ -6000,6 +6112,7 @@ public class CoachService extends AccessibilityService {
         }));
         balloon.addView(rowStuckPc);
         balloon.setOnTouchListener((v, e) -> {
+            if (ownHand(e)) return true;
             main.removeCallbacks(autoHide);
             return false;
         });
@@ -7774,6 +7887,7 @@ public class CoachService extends AccessibilityService {
         nText.setMaxLines(6);
         nText.setMovementMethod(new ScrollingMovementMethod());
         nText.setPadding(0, dp(3), 0, dp(2));
+        nText.setOnTouchListener((v, e) -> ownHand(e));
         noteBar.addView(nText);
         nWhy = new TextView(this);
         nWhy.setTextSize(11.5f);
@@ -7789,6 +7903,7 @@ public class CoachService extends AccessibilityService {
         r2.addView(pill("🔕 이 방 알림 끔", ink, soft, v -> markNote(false)));
         noteBar.addView(r2);
         noteBar.setOnTouchListener((v, e) -> {
+            if (ownHand(e)) return true;
             main.removeCallbacks(noteHide); // 읽는 중이면 사라지지 않게
             return false;
         });
@@ -8054,6 +8169,7 @@ public class CoachService extends AccessibilityService {
         bAction.setVisibility(View.VISIBLE);
         bAllow.setText(look != null ? look[1] : kakao ? "보내기 승인" : "실행 허용");
         setRing("tip");
+        confirmAt = System.currentTimeMillis();
         showBalloon("confirm");
     }
 
@@ -8926,7 +9042,13 @@ public class CoachService extends AccessibilityService {
             if (r.height() < dp(160) || r.width() < dp(120)) r.set(0, (int) (m.heightPixels * 0.30f), m.widthPixels, (int) (m.heightPixels * 0.92f));
             r.inset(0, (int) (r.height() * 0.12f));
         }
-        float at = way % 3 == 1 ? 0.2f : way % 3 == 2 ? 0.85f : 0.5f;
+        float at = way % 3 == 1 ? 0.2f : way % 3 == 2 ? 0.85f : 0.5f, y0 = r.top + r.height() * (down ? 0.5f + part / 2 : 0.5f - part / 2);
+        for (float o : new float[]{at, 0.5f, 0.2f, 0.85f}) { // 1.41 말풍선에 안 가린 자리로 민다 (기다리지 않아도 되고, 미는 동안에도 ■ 멈추기가 눌린다)
+            float ox = r.left + r.width() * o;
+            if (covers(0, ox, y0) || covers(1, ox, y0) || covers(2, ox, y0)) continue;
+            at = o;
+            break;
+        }
         float x = r.left + r.width() * at, a = r.top + r.height() * (0.5f + part / 2), b = r.top + r.height() * (0.5f - part / 2);
         if (way >= 2) ms *= 2; // 천천히도
         Path p = new Path();
@@ -8939,7 +9061,7 @@ public class CoachService extends AccessibilityService {
             for (int i = 1; i <= n; i++) p.lineTo(i % 2 == 1 ? x + side : x, down ? b : a);
             ms = (int) (ms * (len + n * side) / len);
         }
-        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build());
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), x, down ? a : b);
     }
 
     /**
@@ -10534,9 +10656,9 @@ public class CoachService extends AccessibilityService {
         Path p3 = new Path();
         p3.moveTo(x2, y2);
         GestureDescription.StrokeDescription stay = move.continueStroke(p3, 0, 900, false);
-        boolean ok = gesture(new GestureDescription.Builder().addStroke(hold).build())
-                && gesture(new GestureDescription.Builder().addStroke(move).build())
-                && gesture(new GestureDescription.Builder().addStroke(stay).build());
+        boolean ok = gesture(new GestureDescription.Builder().addStroke(hold).build(), x1, y1)
+                && gesture(new GestureDescription.Builder().addStroke(move).build(), x1, y1)
+                && gesture(new GestureDescription.Builder().addStroke(stay).build(), x2, y2);
         if (!ok || !sleep(900)) return "끌기 실패";
         waitSettle();
         for (HomeIcon h : homeIcons(folder.page)) if (!h.folder && h.label.equals(a.label)) return "놓은 뒤에도 앱이 홈 화면에 그대로";
