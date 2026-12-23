@@ -61,6 +61,7 @@ public class CoachTests {
     }
 
     static String mv(CoachBook.Req r, java.util.List<CoachStep.Cell> c) {
+        CoachStep.ahead += 3000; // 1.36 기다리기는 시계로 센다 → 한 번 볼 때마다 3초가 지난 것으로
         CoachStep.Move m = CoachStep.next(r, c, W, H, r.mem, java.time.LocalDate.of(2026, 12, 22));
         return m == null ? "모름" : m.kind + ":" + (m.cell < 0 ? "" : c.get(m.cell).s()) + (m.kind.equals("end") ? "|" + m.why : "");
     }
@@ -660,7 +661,7 @@ public class CoachTests {
         java.util.List<String> hm = new java.util.ArrayList<>();
         CoachStep.times(c, hm);
         r.mem.old2 = hm.toString();
-        r.mem.choseAt = System.currentTimeMillis();
+        r.mem.choseAt = System.currentTimeMillis() + CoachStep.ahead;
         m = CoachStep.next(r, c, 932, 672, r.mem, day);
         String one = m == null ? "모름" : m.kind + ":" + m.why;
         check("고른 바로 뒤에는 앞의 시간표를 누르지 않음", !hm.isEmpty() && one.startsWith("wait:고른 것에 맞는"), hm + " " + one);
@@ -672,6 +673,117 @@ public class CoachTests {
         m = CoachStep.next(r, c, 932, 672, r.mem, day);
         one = m == null ? "모름" : m.kind + ":" + m.why;
         check("새로 뜨면 (글이 같아도) 기다리지 않고 바로 시간을 고름", one.startsWith("choose:시간 ") || one.startsWith("end:오후 1시"), one);
+    }
+
+    /** 실제 캐치테이블의 '내일 방문이 맞으신가요?' 창 (사이트를 보기만 해서 읽은 칸 그대로). */
+    private static final String[] ASKING = {"내일 방문이 맞으신가요?@0,630,2452,1848*", "|내일 방문이 맞으신가요?@596,630,1856,1848", "내일 방문이 맞으신가요?@648,677,1104,732", "방문 일정을 다시 한번 확인해 주세요.@648,843,1803,893",
+            "문정송도갈비@704,1013,1748,1082", "문정 · 육류,고기요리@704,1092,1748,1134", "12.24(목)@896,1292,1025,1328", "오후 1:00@1164,1292,1288,1328", "4@1467,1292,1487,1328", "명@1487,1292,1515,1328",
+            "당일취소 및 노쇼는 레스토랑뿐만 아니라 다른 고객님께도 피해가 될 수 있으므로 신중히 예약 부탁드립니다 :)@648,1465,1803,1565", "취소@648,1670,1213,1796*", "확인@1239,1670,1803,1796*"};
+
+    /** 그 창에서 drop 에 든 글로 시작하는 칸을 뺀 것 (폰이 못 읽은 것). */
+    private static java.util.List<CoachStep.Cell> asking(String people, String... drop) {
+        StringBuilder b = new StringBuilder();
+        for (String x : ASKING) {
+            boolean out = false;
+            for (String d : drop) out |= x.startsWith(d + "@");
+            if (!out) b.append(b.length() == 0 ? "" : ";;").append(x.startsWith("4@") ? people + x.substring(1) : x);
+        }
+        java.util.List<CoachStep.Cell> c = real(b.toString());
+        CoachStep.tidy(c);
+        return c;
+    }
+
+    private static String look(CoachBook.Req r, java.util.List<CoachStep.Cell> c, int ms) {
+        CoachStep.ahead += ms;
+        CoachStep.Move m = CoachStep.next(r, c, 2452, 1980, r.mem, java.time.LocalDate.of(2026, 12, 23));
+        return m == null ? "모름" : m.kind + (m.cell < 0 ? "" : ":" + (c.get(m.cell).s().isEmpty() ? "글자 없는 단추" : c.get(m.cell).s())) + (m.held ? " (자리만)" : "") + (m.ask ? " (카드)" : "");
+    }
+
+    private static CoachBook.Req chosen(int people) {
+        CoachBook.Req r = req("문정송도갈비", "2026-12-24", "13:00", people);
+        r.kind = "catch";
+        r.here = r.fast = true;
+        r.mem.shop = r.mem.reserve = r.mem.sheet = r.mem.people = r.mem.date = r.mem.time = r.mem.preset = true;
+        r.mem.after = 7;
+        return r;
+    }
+
+    private static void v136asking() {
+        System.out.println("1.36 '내일 방문이 맞으신가요?' 창 (찰스님 영상 13:22 — 창이 떠 있는데 [확인]을 안 누르고 가게 이름을 누른 뒤 '생각하는 중'에서 멈춤)");
+        CoachBook.Req r = chosen(4);
+        String a = look(r, asking("4"), 300);
+        check("다 읽히면 바로 [확인] (카드 없이 — 자리만 잡고 신청서를 엶)", a.equals("press:확인 (자리만)"), a);
+        for (String[] lost : new String[][]{{"4", "명"}, {"오후 1:00"}, {"12.24(목)"}, {"12.24(목)", "오후 1:00", "4", "명"}, {"문정송도갈비"}, {"문정송도갈비", "4", "명"}}) {
+            String what = String.join("·", lost);
+            r = chosen(4);
+            java.util.List<CoachStep.Cell> c = asking("4", lost);
+            a = look(r, c, 0) + " > " + look(r, c, 300) + " > " + look(r, c, 400) + " > " + look(r, c, 400);
+            boolean only = lost.length == 1 && lost[0].equals("문정송도갈비");
+            check("'" + what + "'을(를) 못 읽어도 1초 안에 [확인] (가게 이름을 누르지 않음)", a.startsWith(only ? "press:확인 (자리만)" : "wait > wait > wait > press:확인 (자리만)"), a + " " + r.note);
+            if (only) continue;
+            r = chosen(4);
+            a = look(r, c, 0);
+            for (String x : ASKING) r.mem.deep.add(x.substring(0, x.lastIndexOf('@')).replace("|", ""));
+            a += " > " + look(r, c, 250);
+            check("안 보인다고 표시된 글에서 찾으면 바로 [확인]: " + what, a.equals("wait > press:확인 (자리만)") && r.mem.lost.isEmpty(), a + " " + r.mem.lost);
+        }
+        r = chosen(4);
+        java.util.List<CoachStep.Cell> two = asking("2");
+        a = look(r, two, 0) + " > " + look(r, two, 400);
+        check("창에 2명으로 나오면 취소하고 다시 고름 (실제 사이트에서 일곱 번에 한 번)", a.equals("wait > tap:취소") && !r.mem.people && !r.mem.date && !r.mem.time && !r.mem.preset, a + " " + r.mem.people + r.mem.preset);
+        r = chosen(4);
+        java.util.List<CoachStep.Cell> hid = asking("4", "4", "명");
+        r.mem.deep.addAll(java.util.Arrays.asList("내일 방문이 맞으신가요?", "12.24(목)", "오후 1:00", "2", "명", "취소", "확인"));
+        a = look(r, hid, 0) + " > " + look(r, hid, 400);
+        check("안 보인다고 표시된 글이 2명이면 [확인]을 누르지 않음", a.equals("wait > tap:취소"), a);
+        r = chosen(4);
+        java.util.List<CoachStep.Cell> no = asking("4", "확인");
+        a = look(r, no, 0) + " > " + look(r, no, 900) + " > " + look(r, no, 900) + " > " + look(r, no, 900) + " > " + look(r, no, 900);
+        check("[확인]이 아예 안 읽히면 눌러 달라고 부탁, 그래도면 멈춤 (다른 곳은 안 누름)", a.equals("wait > wait > wait > help > end:내일 방문이 맞으신가요?"), a);
+        r = chosen(4);
+        no.add(cell("", 1239, 1670, 1803, 1796, true));
+        a = look(r, no, 0);
+        check("글자를 못 읽어도 [취소]와 나란한 하나뿐인 단추면 [확인]", a.equals("press:글자 없는 단추 (자리만)"), a);
+        no.add(cell("", 1239, 1670, 1803, 1796, true));
+        r = chosen(4);
+        check("그런 단추가 둘이면 모름으로 두고 기다림", look(r, no, 0).equals("wait"), "");
+        r = chosen(4);
+        java.util.List<CoachStep.Cell> ok = asking("4");
+        a = look(r, ok, 0) + " > " + look(r, ok, 500) + " > " + look(r, ok, 1500) + " > " + look(r, ok, 1000) + " > " + look(r, ok, 1000) + " > " + look(r, ok, 2000) + " > " + look(r, ok, 100);
+        check("눌렀는데 창이 그대로면 기다렸다 한 번 더, 그래도면 부탁, 그다음에 멈춤", a.equals("press:확인 (자리만) > wait > wait > press:확인 (자리만) > wait > help:확인 > end:내일 방문이 맞으신가요?"), a);
+        r = chosen(4);
+        r.now = r.place = "가온비스트로";
+        a = look(r, asking("4"), 0);
+        check("창에 적힌 가게가 다르면 확인 카드", a.equals("press:확인 (카드)") && r.note.contains("문정송도갈비"), a + r.note);
+        check("창이 떠 있는 동안에는 뒤의 가게를 누를 곳으로 보지 않음", CoachStep.asking(asking("4")) == 0 && CoachStep.asking(real("문정송도갈비@60,100,300,140*")) < 0, "");
+
+        // 주소로 연 창: 날짜·인원이 이미 골라져 있고, 찰스님 폰에서는 골라진 표시가 안 읽힌다
+        java.util.List<CoachStep.Cell> s = real(CoachScreens.CTW_TIME);
+        CoachStep.tidy(s);
+        for (CoachStep.Cell x : s) if (x.box || x.radio || x.on) x.on = x.box = x.radio = false;
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.kind = "catch";
+        r.fast = true;
+        r.mem.shop = r.mem.preset = true;
+        java.time.LocalDate day = java.time.LocalDate.of(2026, 12, 23);
+        CoachStep.Move p = CoachStep.next(r, s, 932, 672, r.mem, day), q = CoachStep.next(r, s, 932, 672, r.mem, day);
+        check("인원은 짧게 한 번, 날짜는 다시 누르지 않고 바로 시간 (영상에서는 여기서 14초를 기다림)", p != null && p.kind.equals("choose") && p.why.equals("인원 4명") && p.max > 0 && p.max <= 300 && q != null && q.why.startsWith("시간 오후 1시"), (p == null ? "" : p.why + p.max) + " > " + (q == null ? "" : q.why));
+        r = req("문정송도갈비", "2026-12-24", "20:30", 4);
+        r.kind = "catch";
+        r.mem.shop = r.mem.preset = r.mem.people = true;
+        q = CoachStep.next(r, s, 932, 672, r.mem, day);
+        check("그 시간이 시간표에 없으면 주소를 믿지 않고 날짜부터 고름", q != null && q.why.startsWith("날짜 12월 24일") && !r.mem.preset, q == null ? "모름" : q.why);
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.kind = "catch";
+        r.mem.shop = r.mem.preset = true;
+        String shop = "|뒤로@638,26,722,110*;;|홈@743,26,827,110*;;|북마크@1625,26,1709,110*;;문정송도갈비@648,835,975,929;;4.5 리뷰 275개@648,929,1023,992*;;메뉴@850,1100,998,1180*;;매장정보@1453,1100,1602,1180*;;%s@648,1400,1803,1460*;;전화@753,1694,869,1815*;;예약하기@890,1687,1814,1823*";
+        CoachStep.next(r, real(String.format(shop, "내일 (목) · 4명")), 2452, 1980, r.mem, day);
+        boolean keep = r.mem.preset;
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.kind = "catch";
+        r.mem.shop = r.mem.preset = true;
+        q = CoachStep.next(r, real(String.format(shop, "오늘 (수) · 2명")), 2452, 1980, r.mem, day);
+        check("가게 화면의 요약 칸이 부탁과 다르면 주소가 안 먹은 것", !r.mem.preset && (keep || !java.time.LocalDate.now().equals(day)), keep + " " + r.mem.preset + (q == null ? "" : q.why));
     }
 
     private static void v134() {
@@ -1204,6 +1316,7 @@ public class CoachTests {
         java.util.List<CoachStep.Cell> c = real(screen);
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < n; i++) {
+            CoachStep.ahead += 3000;
             CoachStep.Move m = CoachStep.next(r, c, 475, 750, r.mem, java.time.LocalDate.of(2026, 12, 22));
             b.append(i == 0 ? "" : " > ").append(m == null ? "모름" : m.kind + (m.cell < 0 ? "" : ":" + c.get(m.cell).s() + "@" + c.get(m.cell).t) + (m.kind.equals("end") ? "|" + m.why : ""));
             if (m == null || m.kind.equals("end")) break;
@@ -1213,10 +1326,16 @@ public class CoachTests {
 
     /** 화면이 차례로 바뀌는 동안의 움직임 (1.32: 안드로이드가 읽는 모양 그대로라 tidy 부터). */
     static String walk(CoachBook.Req r, int W, int H, String... screens) {
+        return walk(r, W, H, 3000, screens);
+    }
+
+    /** ms = 한 번 볼 때마다 지난 것으로 칠 시간. */
+    static String walk(CoachBook.Req r, int W, int H, int ms, String... screens) {
         StringBuilder b = new StringBuilder();
         for (String s : screens) {
             java.util.List<CoachStep.Cell> c = real(s);
             CoachStep.tidy(c);
+            CoachStep.ahead += ms;
             CoachStep.Move m = CoachStep.next(r, c, W, H, r.mem, java.time.LocalDate.of(2026, 12, 23));
             b.append(b.length() == 0 ? "" : " > ").append(m == null ? "모름" : m.kind + (m.cell < 0 ? "" : ":" + c.get(m.cell).s()) + (m.kind.equals("end") ? "|" + m.why : ""));
         }
@@ -1304,8 +1423,13 @@ public class CoachTests {
         check("두 번째 달력: 처음 시간표가 뜬 뒤에 '26스페셜' → '오후 12:30 스페셜'", a.equals("wait > choose:26스페셜 > choose:오후 12:30 스페셜"), a);
         r = req(bi, "2026-12-26", "12:30", 2);
         r.mem.shop = true;
-        a = walk(r, 412, 850, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_DAY);
+        a = walk(r, 412, 850, 900, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_DAY);
         check("두 번째 달력: 시간표가 앞 날짜 그대로면 고르지 않고 기다렸다가 날짜를 다시 누름", a.equals("choose:26스페셜 > wait > wait > choose:26스페셜 > choose:오후 12:30 스페셜"), a);
+        r = req(bi, "2026-12-26", "12:30", 2);
+        r.mem.shop = true;
+        r.kind = "catch"; // 1.36 캐치테이블은 시간을 누르면 날짜·시간·인원이 적힌 창이 떠서 거기서 맞춰 본다 → 1.2초만 기다리고 날짜를 또 누르지 않는다 (영상 13:22: 14초)
+        a = walk(r, 412, 850, 700, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY, CoachScreens.CT2_TODAY);
+        check("캐치테이블: 시간표가 그대로여도 1.2초 뒤에는 시간을 고름", a.startsWith("choose:26스페셜 > wait > choose:오후 12:30"), a);
         r = req(bi, "2026-12-26", "13:00", 2);
         r.mem.shop = true;
         a = walk(r, 412, 850, CoachScreens.CT2_TODAY, CoachScreens.CT2_DAY);
@@ -1401,17 +1525,17 @@ public class CoachTests {
         check("날짜 칸 '목요일, 12월 24, 2026'", a.equals("choose:6 명@552 > choose:24@386"), a);
         a = go(req("문정송도갈비", "2027-02-10", t, 6), CoachScreens.CT_FORM, 2);
         check("다음 달 단추 'Next page'", a.equals("choose:6 명@552 > tap:Next page@166"), a);
-        a = go(req("문정송도갈비", d, t, 4), CoachScreens.CT_VISIT, 3);
-        check("인원이 2명에 머문 확인 창 → 취소하고 다시, 계속 그러면 멈춤", a.startsWith("tap:취소@682 > tap:취소@682 > end:") && a.contains("인원이 4명이 아니라 2명") && a.contains("누르지 않음"), a);
+        a = go(req("문정송도갈비", d, t, 4), CoachScreens.CT_VISIT, 6);
+        check("인원이 2명에 머문 확인 창 → 취소하고 다시, 계속 그러면 멈춤", a.startsWith("wait > tap:취소@682 > wait > tap:취소@682 > wait > end:") && a.contains("인원이 4명이 아니라 2명") && a.contains("누르지 않음"), a);
         check("취소한 뒤 처음부터 다시 고름", ((java.util.function.Supplier<String>) () -> {
             CoachBook.Req r = req("문정송도갈비", d, t, 4);
             go(r, CoachScreens.CT_FORM, 2);
-            go(r, CoachScreens.CT_VISIT, 1);
+            go(r, CoachScreens.CT_VISIT, 2);
             return go(r, CoachScreens.CT_FORM, 2);
         }).get().equals("choose:4 명@552 > choose:오후 1:00@625"), "");
-        a = go(req("문정송도갈비", d, t, 2), CoachScreens.CT_VISIT, 2);
-        check("확인 창이 다 맞으면 확인 (한 번만)", a.equals("press:확인@682 > 모름"), a);
-        check("시간·날짜가 다르면 확인 안 누름", go(req("문정송도갈비", d, "18:00", 2), CoachScreens.CT_VISIT, 1).startsWith("tap:취소") && go(req("문정송도갈비", "2026-12-24", t, 2), CoachScreens.CT_VISIT, 1).startsWith("tap:취소"), "");
+        a = go(req("문정송도갈비", d, t, 2), CoachScreens.CT_VISIT, 5);
+        check("확인 창이 다 맞으면 확인 — 안 넘어가면 한 번 더, 그래도면 눌러 달라고 부탁, 그다음엔 멈춤 (1.36)", a.startsWith("press:확인@682 > press:확인@682 > help:확인@682 > end:"), a);
+        check("시간·날짜가 다르면 확인 안 누름", go(req("문정송도갈비", d, "18:00", 2), CoachScreens.CT_VISIT, 2).equals("wait > tap:취소@682") && go(req("문정송도갈비", "2026-12-24", t, 2), CoachScreens.CT_VISIT, 2).equals("wait > tap:취소@682"), "");
         CoachBook.Req ov = req("강남면옥", d, t, 2);
         CoachStep.Move om = CoachStep.next(ov, real(CoachScreens.CT_VISIT), W, H, ov.mem, java.time.LocalDate.of(2026, 12, 22));
         check("창에 적힌 가게 이름이 다르면 확인 카드에 보여 드리고 누름 (1.35 — 전에는 못 알아봄)", om != null && om.kind.equals("press") && om.ask && ov.note.contains("문정송도갈비"), om == null ? "모름" : om.kind + om.ask + ov.note);
@@ -2769,6 +2893,7 @@ public class CoachTests {
         v128();
         v129();
         v132();
+        v136asking();
         v135();
         v135memo();
         v135go();

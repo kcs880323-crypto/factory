@@ -12,10 +12,13 @@ import java.util.concurrent.*;
  * 시키기(🎙)를 CoachService 코드 그대로: GoalMain <상황> "<시킬 말>" ["다음 말"…]  (1.35 한 번 한 일 기억하기)
  * 상황: plain · nolink 유튜브가 검색 주소를 안 받음 · untold 영상 줄에 설명이 없음 · busy 결과 화면의 글이 계속 바뀜 · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
+ * 1.36 PC 가 2026-12-23 에 바뀐 뒤: multi 확실하면 동작을 여러 개, pc26 답마다 2.6초 · blank·blank2 모델이 처음 한 번·두 번 답을 못 함 · okfalse 그때 ok:false · noime 자판의 검색이 안 먹음 · slowopen 검색 화면이 1.1초 뒤에 뜸
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
 public class GoalMain {
-    static int plans, commands;
+    static int plans, commands, blanks;
+    static int asks;
+    static boolean multi, okFalse;
 
     static JSONObject act(String type, String text, String value) throws Exception {
         return new JSONObject().put("type", type).put("target_text", text).put("text", value);
@@ -27,7 +30,15 @@ public class GoalMain {
         JSONArray n = b.optJSONArray("nodes");
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
         JSONArray a = new JSONArray();
-        JSONObject o = new JSONObject().put("ok", true).put("actions", a);
+        JSONObject o = new JSONObject().put("ok", true).put("actions", a).put("source", "nvidia");
+        if (goal.contains("메모")) {
+            if (!pkg.equals(AppsApp.MEMO)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.MEMO).put("app_name", "메모")));
+            String memo = goal.replaceAll(".*메모에 ", "").replaceAll(" ?(적어|써).*", "");
+            if (t.contains(memo)) return o.put("done", true).put("say", "메모에 적었어요.");
+            if (t.contains("저장")) return o.put("actions", a.put(act("type_text", "내용을 입력하세요", memo)));
+            a.put(act("click", "새 메모", ""));
+            return multi ? o.put("actions", a.put(act("type_text", "", memo))) : o;
+        }
         if (goal.contains("찾아봐") && t.contains("필터")) return o.put("done", true).put("say", "첫 번째는 '" + goal.replaceAll(".*유튜브에서 ", "").replaceAll(" ?\\d+개.*", "") + " 실시간 방송 1부'예요.");
         if (goal.contains("다크 모드") || goal.contains("배터리")) {
             if (!pkg.equals(AppsApp.SET)) a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SET).put("app_name", "설정"));
@@ -54,7 +65,10 @@ public class GoalMain {
         }
         else if (t.contains("YouTube 검색")) a.put(act("type_text", "YouTube 검색", word));
         else if (t.contains("최근 본 검색어")) a.put(act("type_text", "", word)); // 앞에 넣은 글이 남아 있음
-        else a.put(act("click", "검색", ""));
+        else {
+            a.put(act("click", "검색", "").put("target_id", "menu_item_view"));
+            if (multi) a.put(act("type_text", "검색", word).put("target_id", "menu_item_view"));
+        }
         return o;
     }
 
@@ -83,9 +97,16 @@ public class GoalMain {
         f.link = !mode.contains("nolink");
         f.busy = mode.contains("busy");
         f.told = !mode.contains("untold");
+        f.ime = !mode.contains("noime");
+        f.slow = mode.contains("slowopen") ? 1100 : 300;
+        multi = mode.contains("multi");
+        blanks = mode.contains("blank2") ? 2 : mode.contains("blank") || mode.contains("okfalse") ? 1 : 0;
+        okFalse = mode.contains("okfalse");
+        int think = mode.contains("pc26") ? 2600 : 4000;
         Map<String, String> ap = android.content.pm.PackageManager.APPS;
         ap.put(AppsApp.TUBE, "유튜브");
         ap.put(AppsApp.SET, "설정");
+        ap.put(AppsApp.MEMO, "메모");
         ap.put("com.kakao.talk", "카카오톡");
         ap.put("com.kbstar.kbbank", "KB스타뱅킹");
         HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -96,9 +117,20 @@ public class GoalMain {
             try {
                 if (p.endsWith("/plan")) {
                     plans++;
-                    Thread.sleep(4000);
-                    out = plan(new JSONObject(new String(in, StandardCharsets.UTF_8))).toString();
+                    if (blanks-- > 0) {
+                        Thread.sleep(300);
+                        out = new JSONObject().put("ok", !okFalse).put("done", true).put("actions", new JSONArray()).put("source", "none").put("reason", "no_model")
+                                .put("say", "지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요. 화면을 조금 옮기거나 직접 눌러 주세요.").toString();
+                    } else {
+                        Thread.sleep(think);
+                        out = plan(new JSONObject(new String(in, StandardCharsets.UTF_8))).toString();
+                    }
                 } else if (p.endsWith("/command")) commands++;
+                else if (p.endsWith("/ask")) { // 스스로 판단(AI) 은 오래 걸린다 (찰스님 기록 08:55: 32초)
+                    asks++;
+                    Thread.sleep(8000);
+                    out = "{\"text\":\"\"}";
+                }
             } catch (Exception e) {
                 e.printStackTrace();
             }
@@ -166,7 +198,7 @@ public class GoalMain {
                 s = s.substring(1);
             }
             if (k > 1 && mode.contains("renamed")) f.renamed = true;
-            int p0 = plans, c0 = commands, e0 = f.ev.size();
+            int p0 = plans, c0 = commands, e0 = f.ev.size(), q0 = asks;
             done = false;
             long t0 = System.currentTimeMillis();
             try {
@@ -175,7 +207,7 @@ public class GoalMain {
                 e.getCause().printStackTrace();
             }
             Object task = get(svc, "task");
-            System.out.println("“" + s + "” " + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초 · PC에 물음 " + (plans - p0) + "번(읽기 " + (commands - c0) + ") → " + (task == null ? "(없음)" : String.valueOf(get(task, "end")).replace("\n", " / "))
+            System.out.println("“" + s + "” " + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초 · PC에 물음 " + (plans - p0) + "번(읽기 " + (commands - c0) + (asks > q0 ? ", 스스로 판단 " + (asks - q0) : "") + ") → " + (task == null ? "(없음)" : String.valueOf(get(task, "end")).replace("\n", " / "))
                     + "\n     " + String.join(" · ", new ArrayList<>(f.ev).subList(e0, f.ev.size())) + (f.dark ? " · [다크 켜짐]" : ""));
         }
         Method all = Class.forName("app.jarvis.urlapp.CoachLog").getDeclaredMethod("all", android.content.Context.class);

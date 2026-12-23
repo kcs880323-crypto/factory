@@ -4,18 +4,20 @@ import android.view.accessibility.*;
 import java.util.*;
 
 /**
- * 가짜 폰 화면 셋 (1.35 한 번 한 일 기억하기 시험): 홈 화면 · 유튜브(검색→결과→영상) · 설정(디스플레이→다크 모드, 배터리).
+ * 가짜 폰 화면 (1.35 한 번 한 일 기억하기 시험): 홈 화면 · 유튜브(검색→결과→영상) · 설정(디스플레이→다크 모드, 배터리) · 메모(새 메모→내용, 1.36 글만 넣는 앱).
  * 화면이 바뀌는 데 0.25~0.9초, 화면을 한 번 읽는 데 40ms.
  */
 public class AppsApp implements Phone {
     static final int W = 1080, H = 2340;
-    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings";
+    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo";
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
     public String app = HOME, typed = "", next;
     public boolean busy; // 결과 화면의 글이 계속 바뀜
     public boolean told = true, link = true; // told 영상 줄에 '… 동영상 재생' 설명이 있음 · link 검색 주소를 받음
     public boolean dark, renamed, tubeOnVideo, deaf; // renamed 설정의 '디스플레이'가 다른 이름으로 바뀜 · deaf 접근성 누르기가 안 먹는 유튜브
+    public boolean ime = true; // 1.36 자판의 검색이 먹는지
+    public int slow = 300; // 1.36 검색 화면이 뜨는 데 걸리는 시간
     public Runnable event = () -> { };
     String nextApp;
     long nextAt;
@@ -24,6 +26,7 @@ public class AppsApp implements Phone {
         at.put(HOME, "home");
         at.put(TUBE, "main");
         at.put(SET, "main");
+        at.put(MEMO, "main");
     }
 
     synchronized void go(String a, String p, int ms) {
@@ -42,7 +45,7 @@ public class AppsApp implements Phone {
     }
 
     String name() {
-        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : "설정";
+        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : "설정";
     }
 
     int y;
@@ -97,7 +100,7 @@ public class AppsApp implements Phone {
             }
         } else if (app.equals(TUBE)) {
             if (p.equals("main")) {
-                button("검색", "menu_item_view", 900, 1040, () -> go(TUBE, "search", 300));
+                button("검색", "menu_item_view", 900, 1040, () -> go(TUBE, "search", slow));
                 for (String s : new String[]{"홈", "Shorts", "구독", "내 페이지"}) row(s, "tab", () -> { });
                 row("오늘의 추천 영상 모음", "video", () -> go(TUBE, "video", 600));
             } else if (p.equals("search")) {
@@ -108,7 +111,7 @@ public class AppsApp implements Phone {
                     typed = s;
                     ev.add("글 넣음 '" + s + "'");
                 };
-                e.on = a -> true;
+                e.on = a -> a != 16908372 || ime && !typed.isEmpty() && enter();
                 top.add(e);
                 if (!typed.isEmpty()) for (String s : new String[]{typed, typed + " 속보", typed + " 라이브"}) row(s, "suggestion", () -> go(TUBE, "results", 900));
                 else row("최근 본 검색어", "suggestion", () -> { });
@@ -122,6 +125,26 @@ public class AppsApp implements Phone {
                 for (String s : new String[]{"필터", "채널", "재생목록", "업로드 날짜"}) row(s, "chip", () -> { });
             } else {
                 for (String s : new String[]{"구독", "좋아요", "공유", "오프라인 저장", "댓글 보기", "다음 동영상"}) row(s, "action", () -> { });
+            }
+        } else if (app.equals(MEMO)) {
+            if (p.equals("main")) {
+                button("새 메모", "new_memo", 900, 1040, () -> go(MEMO, "edit", 300));
+                for (String s : new String[]{"장보기 목록", "회의 준비", "검색 방법 정리"}) row(s, "memo", () -> { });
+            } else {
+                AccessibilityNodeInfo e = node(note.isEmpty() ? "내용을 입력하세요" : note, null, "memo_content", 60, 260, 1020, 1200);
+                e.hint = "내용을 입력하세요";
+                e.cls = "android.widget.EditText";
+                e.edit = e.click = e.focus = true;
+                e.put = s -> {
+                    note = s;
+                    ev.add("글 넣음 '" + s + "'");
+                };
+                e.on = a -> {
+                    if (a == 16908372) ev.add("⚠ 줄바꿈 (누르면 안 되는 자판 엔터)");
+                    return true;
+                };
+                top.add(e);
+                button("저장", "save", 900, 1040, () -> go(MEMO, "main", 300));
             }
         } else {
             if (p.equals("main")) {
@@ -149,6 +172,14 @@ public class AppsApp implements Phone {
         return top;
     }
 
+    String note = "";
+
+    boolean enter() {
+        ev.add("자판의 검색 '" + typed + "'");
+        go(TUBE, "results", 900);
+        return true;
+    }
+
     public AccessibilityNodeInfo root() {
         try {
             Thread.sleep(40);
@@ -172,7 +203,7 @@ public class AppsApp implements Phone {
         if (a == 1) {
             String p = at.get(app);
             if (app.equals(TUBE) && !p.equals("main")) go(TUBE, "main", 250);
-            else if (app.equals(SET) && !p.equals("main")) go(SET, "main", 250);
+            else if ((app.equals(SET) || app.equals(MEMO)) && !p.equals("main")) go(app, "main", 250);
             else go(HOME, "home", 250);
         }
         return true;
@@ -207,8 +238,8 @@ public class AppsApp implements Phone {
             return;
         }
         ev.add("앱 열기 " + p);
-        if (p.equals(TUBE) || p.equals(SET)) {
-            if (p.equals(SET)) at.put(SET, "main");
+        if (p.equals(TUBE) || p.equals(SET) || p.equals(MEMO)) {
+            if (!p.equals(TUBE)) at.put(p, "main");
             if (p.equals(TUBE) && tubeOnVideo) at.put(TUBE, "video"); // 지난번에 보던 영상으로 열림
             go(p, at.get(p), 500);
         }

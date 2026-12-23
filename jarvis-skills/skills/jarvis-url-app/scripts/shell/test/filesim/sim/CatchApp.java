@@ -18,6 +18,9 @@ public class CatchApp implements Phone {
     // 상황: sure 최종 확정 창 · pay 결제 단추 · ask 글로 답할 질문 · full 그 시간이 마감 · nochk 꼭 확인할 것 없음 · nostate 네모 칸의 켜짐을 못 읽음 · agree 약관 동의 · late 약관을 안 해도 단추가 켜져 있고 누르면 알려 줌 · nolink 주소로 가게를 못 엶 · popup 신청서 위 안내
     public boolean hid, low; // hid 가게 이름이 위쪽 걸러 보기 줄에 깔림 · low 맨 아래 탭 줄에 깔림 (기록 08:53: 보이는데 눌러도 안 열림)
     public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink, dim; // dim 회색 단추가 꺼진 단추로 읽힘
+    // 1.36 영상(2026-12-23 13:22): mute 골라진 날·인원이 표시로 읽히지 않음(찰스님 폰) · race 주소로 연 뒤 시간만 누르면 확인 창에 2명(실제 사이트에서 가끔) · shy [확인]이 코치의 누르기에 안 먹힘(찰스님이 9초 뒤 직접 누름)
+    public boolean mute, race, race2, shy; // race2 인원을 눌러도 첫 확인 창에는 2명 (취소하고 다시 골라야 맞음)
+    public String lost = ""; // '방문이 맞으신가요' 창에서 '안 보임'으로 읽히는 글: d 날짜 · t 시간 · p 인원 · k 확인 단추
     public int net = 900;
 
     String page = "home", q = "", next, picked = "";
@@ -63,10 +66,15 @@ public class CatchApp implements Phone {
                 timesAt = nextAt + net;
             }
             if (page.equals("form")) formAt = nextAt;
+            if (page.equals("visit")) visitAt = nextAt;
             if (page.equals("saving")) go("done", net);
             if (page.equals("formload")) go("form", net);
             ev.add("화면: " + page);
             event.run();
+        }
+        if (page.equals("visit") && next == null && shy && System.currentTimeMillis() - visitAt > 9000) {
+            ev.add("찰스님이 [확인]을 직접 누름");
+            go("formload", 300);
         }
         if (page.equals("results") && !loaded && System.currentTimeMillis() >= timesAt) {
             loaded = true;
@@ -104,6 +112,7 @@ public class CatchApp implements Phone {
             }
             d = java.util.regex.Pattern.compile("[?&]personCount=(\\d+)").matcher(u);
             if (d.find()) people = Integer.parseInt(d.group(1)); // 실제 사이트에서 확인: 인원도 골라진 채로 열린다
+            stale = race || race2;
             go("shop", 900); // 실제 사이트: 예약 창이 아니라 가게 화면이 뜨고, 요약 칸에 날짜·인원이 이미 골라져 있다
             return;
         }
@@ -121,6 +130,8 @@ public class CatchApp implements Phone {
     }
 
     boolean chip; // 주소의 날짜가 요약 칸에 골라져 있음
+    boolean stale; // 화면에는 골라져 있는데 확인 창에는 처음 값(2명)으로 나옴
+    long visitAt;
 
     void reset() {
         chip = false;
@@ -370,7 +381,7 @@ public class CatchApp implements Phone {
             int l = 120 + i % 7 * 150, t = 300 + i / 7 * 100;
             String w = "월화수목금토일".charAt(d.getDayOfWeek().getValue() - 1) + "요일, " + d.getMonthValue() + "월 " + d.getDayOfMonth() + ", " + d.getYear();
             AccessibilityNodeInfo c = btn(back, "" + d.getDayOfMonth(), d.equals(LocalDate.now()) ? "오늘, " + w : w, l, t, l + 90, t + 80, () -> pickDay(dd));
-            c.sel = d.equals(day);
+            c.sel = d.equals(day) && !mute;
             c.off = d.isBefore(LocalDate.now());
             c.click = !c.off;
         }
@@ -378,12 +389,13 @@ public class CatchApp implements Phone {
             final int kk = k;
             int l = 60 + (k - 1) * 145;
             AccessibilityNodeInfo r = btn(back, null, null, l, 960, l + 130, 1060, () -> {
+                if (people != kk) timesAt = System.currentTimeMillis() + net / 2; // 이미 골라진 것을 또 누르면 아무 일도 없다 (영상)
                 people = kk;
+                if (!race2) stale = false;
                 ev.add("인원 " + kk + "명");
-                timesAt = System.currentTimeMillis() + net / 2;
             });
-            r.checkable = true;
-            r.checked = people == k;
+            r.checkable = !mute;
+            r.checked = !mute && people == k;
             r.cls = "android.widget.RadioButton";
             back.add(n("" + k, null, l + 40, 990, l + 62, 1030));
             back.add(n("명", null, l + 62, 990, l + 92, 1030));
@@ -430,19 +442,25 @@ public class CatchApp implements Phone {
         b.add(n("방문 일정을 다시 한번 확인해 주세요.", null, 60, 820, 900, 860));
         b.add(n("문정송도갈비", null, 100, 960, 600, 1020));
         b.add(n("문정 · 육류,고기요리", null, 100, 1030, 600, 1070));
-        b.add(n(day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ")", null, 330, 1160, 480, 1200));
-        b.add(n(picked, null, 540, 1160, 680, 1200));
-        b.add(n("" + people, null, 740, 1160, 760, 1200));
-        b.add(n("명", null, 760, 1160, 790, 1200));
+        b.add(n(day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ")", null, 330, 1160, 480, 1200)).ghost = lost.contains("d");
+        b.add(n(picked, null, 540, 1160, 680, 1200)).ghost = lost.contains("t");
+        b.add(n("" + (stale ? 2 : people), null, 740, 1160, 760, 1200)).ghost = lost.contains("p");
+        b.add(n("명", null, 760, 1160, 790, 1200)).ghost = lost.contains("p");
         b.add(n("당일취소 및 노쇼는 레스토랑뿐만 아니라 다른 고객님께도 피해가 될 수 있으므로 신중히 예약 부탁드립니다 :)", null, 60, 1300, 1180, 1380));
         btn(b, "취소", null, 60, 1840, 600, 1940, () -> {
             ev.add("방문 확인에서 취소");
+            race2 = false;
             go("sheet", 300);
         });
         btn(b, "확인", null, 640, 1840, 1180, 1940, () -> {
+            if (shy) {
+                ev.add("[확인]이 안 먹힘");
+                return;
+            }
+            if (stale) ev.add("2명으로 확인함!");
             ev.add("방문 확인");
             go("formload", 300);
-        });
+        }).ghost = lost.contains("k");
         return root;
     }
 

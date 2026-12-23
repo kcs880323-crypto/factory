@@ -259,11 +259,13 @@ final class CoachMemo {
         String type = "click", pkg = "", label = "", text = "", desc = "", id = "", dir = "";
         int was; // 켜고 끄는 단추: 누르기 전에 1 켜져 있었음, -1 꺼져 있었음, 0 그런 단추가 아님
         int slot; // 1 = text 가 시킨 말 속의 바뀔 수 있는 말
+        boolean enter; // 1.36 글을 넣고 자판의 검색까지 누름
 
         JSONObject json() {
             JSONObject o = new JSONObject();
             try {
                 o.put("t", type).put("p", pkg).put("l", label).put("x", text).put("d", desc).put("i", id).put("w", was).put("s", slot).put("r", dir);
+                if (enter) o.put("e", true);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -283,6 +285,7 @@ final class CoachMemo {
             a.dir = o.optString("r", "");
             a.was = o.optInt("w", 0);
             a.slot = o.optInt("s", 0);
+            a.enter = o.optBoolean("e", false);
             return a;
         }
 
@@ -295,7 +298,7 @@ final class CoachMemo {
                 case "open":
                     return (label.isEmpty() ? pkg : label) + " 열기";
                 case "type":
-                    return "'" + text + "' 넣기";
+                    return "'" + text + (enter ? "' 검색" : "' 넣기");
                 case "scroll":
                     return "넘기기";
                 case "back":
@@ -543,6 +546,18 @@ final class CoachMemo {
             h.acts.add(x);
         }
         return h;
+    }
+
+    // 1.36 글을 넣은 뒤 자판의 '검색'까지 (PC 는 앱 화면만 봐서 자판의 단추를 모른다 → 전에는 한 번 더 물었다)
+    private static final Pattern SEARCH_BOX = Pattern.compile("(?i)검색|찾기|찾을|search|query|omnibox|url_?bar|location_?bar"),
+            WRITE_BOX = Pattern.compile("(?i)메시지|메세지|댓글|답글|답장|내용|본문|제목|메모|받는|message|comment|reply|compose|memo|subject|recipient"),
+            ONLY_TYPE = Pattern.compile("(적어|써|입력|타이핑|넣어)( ?만)?( ?해)? ?(줘|주세요|주라|놔|둬|두고)"), GOES_ON = Pattern.compile("검색|찾|틀|재생|보여|알려|예약|들려");
+
+    /** 글을 넣은 칸이 검색 칸이라 자판의 검색까지 눌러도 되는지. marks = 그 칸의 이름표·설명·흐린 글 (넣은 글이 아니다). 글 쓰는 칸은 엔터가 보내기나 줄바꿈일 수 있어 누르지 않는다. */
+    static boolean entersAfter(String marks, String said) {
+        if (marks == null || !SEARCH_BOX.matcher(marks).find() || WRITE_BOX.matcher(marks).find()) return false;
+        String t = said == null ? "" : said;
+        return !ONLY_TYPE.matcher(t).find() || GOES_ON.matcher(t).find();
     }
 
     /** 방금 그 길로 했는데 1분 30초 안에 같은 말을 또 하시면 잘 안 된 것 → 그 길은 잊고 새로 (잘 된 것이 확실한 '다음 노래' 같은 일은 또 한다). */

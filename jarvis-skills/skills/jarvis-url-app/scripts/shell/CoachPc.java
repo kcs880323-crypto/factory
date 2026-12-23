@@ -272,14 +272,85 @@ final class CoachPc {
 
     static final class Booking {
         String kind = RESERVE, label = "", result = "";
+        String place = "", date = "", time = "", app = ""; // 1.36 앱에 적힌 가게 이름 · yyyy-MM-dd · HH:mm · catch|naver
+        int people;
         long at;
+
+        /** 옛 기록(글만 있는 것)에서 가게·날짜·시간·인원·앱을 읽는다. */
+        Booking fill() {
+            if (!date.isEmpty() || label.isEmpty()) return this;
+            Matcher m = Pattern.compile("「([^」]{1,80})」").matcher(label);
+            if (m.find() && place.isEmpty()) place = m.group(1).trim();
+            String rest = label.replaceAll("「[^」]*」", " ");
+            CoachBook.Req r = CoachBook.parse(rest, null, java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate());
+            date = r.date;
+            time = r.time;
+            people = r.people;
+            if (app.isEmpty()) app = label.contains("캐치") ? "catch" : label.contains("네이버") ? "naver" : "";
+            return this;
+        }
+    }
+
+    private static final Pattern BARE = Pattern.compile("(아까|방금|지금|좀 ?전에?|금방)? ?(이거|그거|저거|이것|그것|이걸|그걸|그|이|방금)? ?((잡은|한|했던|예약한|신청한) ?(거|것|예약)?|거|것)? ?(도|를|을|은)? ?(다시)? ?취소 ?(좀)? ?(해|해 ?줘|해 ?줘요|해 ?주세요|해 ?주라|해 ?봐|하자|할래|할게|할게요|부탁해?|시켜 ?줘|하고 ?싶어|해 ?버려)?");
+
+    /** 1.36 (기록 12:53:11) '취소해줘'처럼 무엇인지 말하지 않은 취소 — 방금 한 예약이 있으면 그 예약 이야기다. */
+    static boolean bareCancel(String text) {
+        String t = text == null ? "" : text.replaceAll("[.!?~,]+", " ").replaceAll("\\s+", " ").trim();
+        return !t.isEmpty() && BARE.matcher(t).matches();
+    }
+
+    /** 아직 취소하지 않은, 앞으로 갈 예약들 (새것부터). */
+    static List<Booking> live(List<Booking> log, java.time.LocalDate today) {
+        List<Booking> out = new ArrayList<>();
+        Set<String> gone = new HashSet<>();
+        for (int i = log.size() - 1; i >= 0; i--) {
+            Booking b = log.get(i).fill();
+            String k = b.place.isEmpty() && b.date.isEmpty() ? b.label : b.place.replace(" ", "") + "|" + b.date + "|" + b.time;
+            if (CANCEL.equals(b.kind)) gone.add(k);
+            else if (!gone.contains(k) && (b.date.isEmpty() || !java.time.LocalDate.parse(b.date).isBefore(today))) {
+                gone.add(k); // 같은 예약이 두 번 적혀 있으면 한 번만
+                out.add(b);
+            }
+        }
+        return out;
+    }
+
+    static final long JUST_MS = 2 * 60 * 60_000L;
+
+    /** 1.36 취소하려는 예약: 말한 가게·날짜와 맞는 것, 말이 없으면 하나뿐인 것이나 방금(두 시간 안에) 한 것. 모르면 null (앱의 목록에서 찾아 여쭙는다). */
+    static Booking target(String said, List<Booking> log, java.time.LocalDate today, long now) {
+        List<Booking> l = live(log, today);
+        if (l.isEmpty()) return null;
+        CoachBook.Req q = CoachBook.parse(said, null, today);
+        String n = CoachCancel.flat(said);
+        List<Booking> named = new ArrayList<>();
+        for (Booking b : l) {
+            boolean hit = b.place.length() >= 2 && n.contains(CoachCancel.flat(b.place));
+            for (String w : b.place.split("[\\s()·,]+")) hit |= CoachCancel.flat(w).length() >= 3 && n.contains(CoachCancel.flat(w));
+            if (hit || !q.place.isEmpty() && CoachCancel.sameShop(b.place, q.place)) named.add(b);
+        }
+        if (named.isEmpty() && !bareCancel(said) && !q.place.isEmpty() && !CoachCancel.flat(q.place).matches("(내|나의|그|저|이|방금|아까|식당|가게|음식점|저녁|점심)?(예약|거|것)?")) return null; // 기록에 없는 가게
+        List<Booking> pool = named.isEmpty() ? l : named;
+        if (!q.date.isEmpty()) {
+            List<Booking> day = new ArrayList<>();
+            for (Booking b : pool) if (b.date.equals(q.date)) day.add(b);
+            if (day.isEmpty()) return null;
+            pool = day;
+        }
+        return pool.size() == 1 || now - pool.get(0).at < JUST_MS ? pool.get(0) : null;
     }
 
     static JSONArray toJson(List<Booking> l) {
         JSONArray a = new JSONArray();
         for (Booking b : l) {
             try {
-                a.put(new JSONObject().put("kind", b.kind).put("label", b.label).put("result", b.result).put("at", b.at));
+                JSONObject o = new JSONObject().put("kind", b.kind).put("label", b.label).put("result", b.result).put("at", b.at);
+                if (!b.place.isEmpty()) o.put("place", b.place);
+                if (!b.date.isEmpty()) o.put("date", b.date);
+                if (!b.time.isEmpty()) o.put("time", b.time);
+                if (!b.app.isEmpty()) o.put("app", b.app);
+                if (b.people > 0) o.put("people", b.people);
+                a.put(o);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -299,6 +370,11 @@ final class CoachPc {
                 b.label = o.optString("label", "");
                 b.result = o.optString("result", "");
                 b.at = o.optLong("at", 0);
+                b.place = o.optString("place", "");
+                b.date = o.optString("date", "").matches("20\\d{2}-\\d{2}-\\d{2}") ? o.optString("date") : "";
+                b.time = o.optString("time", "").matches("\\d{2}:\\d{2}") ? o.optString("time") : "";
+                b.app = o.optString("app", "");
+                b.people = o.optInt("people", 0);
                 out.add(b);
             }
         } catch (Exception ignored) {

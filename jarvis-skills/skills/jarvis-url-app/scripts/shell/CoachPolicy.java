@@ -280,6 +280,8 @@ final class CoachPolicy {
         String type = "", targetId = "", targetText = "", text = "", direction = "down", pkg = "", appName = "", reason = "";
         int[] bounds; // null = 없음
         int ms = 1000;
+        int at; // 1.36 한 답의 몇 번째 동작인지 (0부터)
+        boolean last; // 1.36 그 답의 마지막 동작인지
         boolean confirmRequired;
 
         @Override
@@ -327,9 +329,18 @@ final class CoachPolicy {
         if (arr == null) return out;
         for (int i = 0; i < arr.length() && out.size() < MAX_ACTIONS; i++) {
             Action a = action(arr.optJSONObject(i));
-            if (a != null) out.add(a);
+            if (a == null) continue;
+            a.at = out.size();
+            out.add(a);
         }
+        if (!out.isEmpty()) out.get(out.size() - 1).last = true;
         return out;
+    }
+
+    /** 1.36 PC 의 모델이 답하지 못한 까닭 (no_model·bad_json …). 화면을 보고 한 판단이 아니다. 동작이 있거나 막힌 화면이면 빈 글. */
+    static String noAnswer(JSONObject o) {
+        if (o == null || o.optBoolean("private", false) || o.optBoolean("blocked", false) || !actions(o.optJSONArray("actions")).isEmpty()) return "";
+        return cut(o.optString("reason", ""), 30);
     }
 
     /** /api/mobile_coach/analyze 의 답: state 와 팁 (제목 40자·팁 300자·할 일 80자). */
@@ -365,6 +376,7 @@ final class CoachPolicy {
         boolean fileHere, fileApk; // 1.30 '지금 보이는 화면'의 파일만 · 'APK'라고 말함(문서의 버전은 안 봄)
         boolean fileWanted, fileOld, fileCopies, fileTried, fileNoPhotos; // 1.15 파일 정리 (구버전 APK·복사본), 1.18 사진 제외
         VerAsk fileVer;       // 1.27 '1.24 지워 줘'·'1.26만 남기고 지워 줘'
+        CoachMemo.Hit then; // 1.36 검색 주소를 안 받는 앱이면 이어서 할, 찾는 말만 다른 전에 한 일
         final CoachThink.Mem think = new CoachThink.Mem(); // 1.30 막혔을 때 해 본 것들
         String fileStuck = ""; // 1.30 고르기까지 하고 '삭제' 단추를 못 찾았을 때 할 말
         String fileLong = ""; // 1.27 계획대로 하다가 마지막으로 길게 누른 파일 (메뉴의 '삭제'가 지울 파일)

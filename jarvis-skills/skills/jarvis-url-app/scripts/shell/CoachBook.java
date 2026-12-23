@@ -64,8 +64,12 @@ final class CoachBook {
         boolean redo;       // 1.35 신청 단추를 눌렀는데 앱이 더 할 것이 있다고 해서 신청서를 끝까지 다시 보는 중
         long okAt;          // 1.35 확인 카드에서 '약관 동의·예약하기·예약 확정'까지 한 번에 승인받은 때
         boolean fast;       // 1.35 기억해 둔 가게로 바로 연 것인지
+        boolean held;       // 1.36 지금 누르는 것이 자리만 잡고 신청서를 여는 단추인지 (CoachStep 이 그 창을 읽고 정함)
         CoachMemo.Spot like; // 1.35 지난번에 예약한 그 가게 (모르는 시간·인원을 '지난번처럼'으로 채울 때)
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
+        CoachCancel.Mem undo = new CoachCancel.Mem(); // 1.36 취소: 이 앱에서 어디까지 했는지
+        final List<CoachCancel.Item> choices = new ArrayList<>(); // 1.36 '어느 예약을 취소할까요?'에 보여 드린 것
+        boolean surely;     // 1.36 어느 앱의 예약인지 기록으로 아는 취소 (다른 앱은 보러 가지 않는다)
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
         String spot() {
@@ -166,7 +170,7 @@ final class CoachBook {
         // 앱
         boolean cat = Pattern.compile("캐치\\s?테이블").matcher(t).find(), nav = t.contains("네이버");
         if (cat != nav) r.app = cat ? "catch" : "naver"; // 둘 다 말하면 '이거 안 되면 저거' → 정한 것 없음 (네이버부터)
-        rest = rest.replaceAll("캐치\\s?테이블|네이버\\s?(지도|예약)?|테이블링", " ");
+        rest = rest.replaceAll("(캐치\\s?테이블|네이버\\s?(지도|예약)?|테이블링)(\\s?(앱|어플))?(에서(는|도)?|에다가?|에(는|도)?|으로|로|이나|이랑|랑)(?![가-힣])|캐치\\s?테이블|네이버\\s?(지도|예약)?|테이블링", " "); // 1.36 '캐치테이블에서 …'의 '에서'가 가게 이름에 남았다
         if (Pattern.compile("룸|단체석|프라이빗|개별실|별실").matcher(t).find()) r.room = true;
         rest = rest.replaceAll("(?<![가-힣])(룸|단체석|프라이빗|개별실|별실)(으로|로|이|에|에서|있는)?(?![가-힣])", " ");
         r.said = CoachPolicy.cut((r.said.isEmpty() ? "" : r.said + " / ") + t, 200);
