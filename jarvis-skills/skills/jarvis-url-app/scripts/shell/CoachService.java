@@ -5869,7 +5869,7 @@ public class CoachService extends AccessibilityService {
             case CoachBook.LOGIN:
                 return new String[]{"talk", "🔑 " + app[1] + " 로그인이 필요해요", app[1] + " 앱에서 로그인한 뒤 '다시 해 줘'라고 해 주세요.\n(" + CoachPolicy.cut(end, 120) + ")"};
             case CoachBook.OFFLINE:
-                return new String[]{"bookfail", title, end};
+                return new String[]{"bookfail", title, tried.length() == 0 ? end : label + tried + "\n· " + app[1] + ": 예약 목록을 읽지 못했어요 — " + end}; // 앞의 앱에서 본 것도 알려 준다
             default:
                 tried.append("\n· ").append(app[1]).append(": ").append(CoachBook.reason(end));
                 return null;

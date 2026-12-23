@@ -786,6 +786,240 @@ public class CoachTests {
         check("가게 화면의 요약 칸이 부탁과 다르면 주소가 안 먹은 것", !r.mem.preset && (keep || !java.time.LocalDate.now().equals(day)), keep + " " + r.mem.preset + (q == null ? "" : q.why));
     }
 
+    // ---------- 1.36 예약 취소를 폰이 직접 ----------
+
+    private static final java.time.LocalDate D23 = java.time.LocalDate.of(2026, 12, 23);
+
+    /** 캐치테이블 '마이다이닝 → 나의 예약' (카드 하나가 한 글로 읽힌다). */
+    private static java.util.List<CoachStep.Cell> mine(String... cards) {
+        java.util.List<String> l = new java.util.ArrayList<>(java.util.Arrays.asList("마이다이닝@400,90,680,150", "나의 예약@60,200,300,260*+", "나의 알림@400,200,640,260*", "방문예정@60,300,240,360*+", "방문완료@300,300,480,360*", "취소/노쇼@540,300,720,360*"));
+        int y = 420;
+        for (String c : cards) {
+            l.add("D-1예약@60," + y + ",200," + (y + 40));
+            l.add(c + "@60," + (y + 60) + ",1020," + (y + 300) + "*");
+            l.add("캘린더 추가@60," + (y + 320) + ",520," + (y + 390) + "*");
+            l.add("초대장 보내기@560," + (y + 320) + ",1020," + (y + 390) + "*");
+            y += 430;
+        }
+        return cs(l);
+    }
+
+    private static final String SONGDO = "문정송도갈비 문정송도갈비 문정 · 육류,고기요리 2026.12.24 (목) · 오후 1:00 · 4명", HANU = "가나한우 가나한우 강남 · 육류,고기요리 2026.12.26 (토) · 오후 7:00 · 2명";
+
+    private static java.util.List<CoachStep.Cell> resv(String shop, String when, String... more) {
+        java.util.List<String> l = new java.util.ArrayList<>(java.util.Arrays.asList("이전@20,90,100,170*", "방문예정@440,90,640,150", shop + "@60,300,600,360", when + "@60,400,900,450"));
+        l.addAll(java.util.Arrays.asList(more));
+        return cs(l);
+    }
+
+    private static final String[] DOCK = {"취소@60,2150,500,2250*", "변경@560,2150,1020,2250*"};
+
+    private static String kinds(CoachBook.Req r, java.util.List<CoachStep.Cell> c, CoachCancel.Mem m, long from, int n, int step) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            CoachCancel.Move v = CoachCancel.next(r, c, 1080, 2300, m, D23, from + (long) i * step);
+            String k = v == null ? "없음" : v.kind;
+            if (!b.toString().endsWith(k + " ")) b.append(k).append(' ');
+            if (v != null && CoachCancel.END.equals(v.kind)) break;
+        }
+        return b.toString().trim();
+    }
+
+    private static CoachBook.Req undoReq(String place, String date, String time, int people) {
+        CoachBook.Req r = req(place, date, time, people);
+        r.cancel = true;
+        r.kind = "catch";
+        r.said = "취소해줘";
+        return r;
+    }
+
+    private static void v136cancel() {
+        System.out.println("1.36 예약 취소를 폰이 직접 끝까지 (기록 12:53 \"예약은 하는데 취소를못하네\")");
+        CoachBook.Req r = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+        CoachCancel.Mem m = r.undo;
+        java.util.List<CoachCancel.Item> its = CoachCancel.items(mine(SONGDO, HANU), 1080, 2300, D23);
+        check("한 글로 읽히는 카드에서 가게·날짜·시간·인원", its.size() == 2 && its.get(0).label().contains("「문정송도갈비」") && its.get(0).date.equals(D23.plusDays(1)) && its.get(0).time.equals("13:00") && its.get(0).people == 4
+                && its.get(1).name.equals("가나한우") && its.get(1).time.equals("19:00"), its.size() + " " + (its.isEmpty() ? "" : its.get(0).label()));
+        CoachCancel.Move v = CoachCancel.next(r, mine(SONGDO, HANU), 1080, 2300, m, D23, 1000);
+        check("목록에서 그 예약을 누름", v.kind.equals(CoachCancel.TAP) && mine(SONGDO, HANU).get(v.cell).s().equals(SONGDO), v.kind + " " + v.why);
+        java.util.List<CoachStep.Cell> page = resv("문정송도갈비", "2026.12.24 (목) · 오후 1:00 · 4명", DOCK);
+        v = CoachCancel.next(r, page, 1080, 2300, m, D23, 2000);
+        check("상세의 [취소] (아직 되돌릴 수 있는 누르기)", v.kind.equals(CoachCancel.TAP) && page.get(v.cell).s().equals("취소"), v.kind + " " + v.why);
+        String[] w1 = {"예약을 취소하시겠어요?@60,900,900,970", "문정송도갈비@60,1000,500,1050", "2026.12.24 (목) · 오후 1:00 · 4명@60,1060,900,1110", "예약금 결제가 없는 예약입니다.@60,1300,900,1350", "예약 유지@60,1820,500,1920*", "예약 취소@560,1820,1020,1920*"};
+        java.util.List<CoachStep.Cell> ask = resv("문정송도갈비", "2026.12.24 (목) · 오후 1:00 · 4명", w1);
+        v = CoachCancel.next(r, ask, 1080, 2300, m, D23, 3000);
+        String card = CoachCancel.cardText(r, m, ask, D23);
+        check("되돌릴 수 없는 누르기 앞에는 늘 확인 카드", v.kind.equals(CoachCancel.CARD) && card.contains("문정송도갈비") && card.contains("오후 1시 4명") && card.contains("되돌릴 수 없어요") && !card.contains("다름"), v.kind + " " + card);
+        m.ok = true;
+        v = CoachCancel.next(r, ask, 1080, 2300, m, D23, 4000);
+        check("승인받으면 [예약 취소]", v.kind.equals(CoachCancel.FINAL) && ask.get(v.cell).s().equals("예약 취소") && v.level == 1, v.kind + " " + v.level);
+        r.pressed = 1;
+        String[] w2 = {"취소 사유를 선택해주세요.@60,900,900,970", "단순히 마음이 바뀌었어요.@140,1050,900,1100*", "다른 레스토랑을 예약했어요.@140,1150,900,1200*", "예약 날짜나 시간을 변경하고 싶어요.@140,1250,900,1300*", "뒤로가기@60,1820,500,1920*", "선택 완료@560,1820,1020,1920*"};
+        java.util.List<CoachStep.Cell> why = cs(w2);
+        v = CoachCancel.next(r, why, 1080, 2300, m, D23, 5000);
+        check("까닭을 고르고", v.kind.equals(CoachCancel.PICK) && why.get(v.cell).s().startsWith("단순히"), v.kind + " " + v.why);
+        v = CoachCancel.next(r, why, 1080, 2300, m, D23, 6000);
+        check("[선택 완료]가 정말 취소되는 누르기", v.kind.equals(CoachCancel.FINAL) && v.level == 2, v.kind + " " + v.level);
+        r.pressed = 2;
+        check("목록에서 빠졌으면 끝", kinds(r, mine(HANU), m, 7000, 20, 300).endsWith("end") && m.code.equals(CoachCancel.DONE), m.code + " " + m.text);
+
+        // 승인 없이는 어떤 창에서도 마지막 단추를 누르지 않는다
+        String[] w3 = {"정말 취소하시겠어요?@60,900,900,970", "아니요@60,1820,500,1920*", "네, 취소할게요@560,1820,1020,1920*"};
+        String[] w4 = {"취소/환불 규정 안내@60,300,900,360", "취소 수수료 없이 취소 가능합니다.@60,500,900,550", "취소사유@60,900,900,950", "예약 취소@60,2100,1020,2200*"};
+        boolean never = true;
+        for (String[] w : new String[][]{w1, w2, w3, w4}) {
+            CoachBook.Req q = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+            String k = kinds(q, cs(w), q.undo, 0, 40, 400);
+            CoachBook.Req in = undoReq("문정송도갈비", "2026-12-24", "13:00", 4); // 그 예약의 상세에서 연 창
+            in.undo.detail = true;
+            String k2 = kinds(in, cs(w), in.undo, 0, 40, 400);
+            never &= !k.contains(CoachCancel.FINAL) && !k2.contains(CoachCancel.FINAL) && k2.startsWith(CoachCancel.CARD);
+        }
+        check("승인 전에는 마지막 단추를 절대 안 누름 (창 네 가지)", never, "");
+        // 돈이 나가는 취소는 승인해도 누르지 않고 넘긴다
+        CoachBook.Req fee = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+        fee.undo.ok = true;
+        v = CoachCancel.next(fee, cs("예약을 취소하시겠어요?@60,900,900,970", "지금 취소 시, 수수료 10,000원이 결제됩니다.@60,1100,1000,1150", "예약 유지@60,1820,500,1920*", "예약 취소@560,1820,1020,1920*"), 1080, 2300, fee.undo, D23, 1000);
+        check("수수료가 결제되는 취소는 누르지 않음", v.kind.equals(CoachCancel.END) && fee.undo.code.equals(CoachCancel.FEE) && v.why.contains("10,000원"), v.kind + " " + fee.undo.code + " " + v.why);
+        check("수수료 글 가려 읽기", CoachCancel.charge("취소 수수료 없이 취소 가능합니다.").isEmpty() && !CoachCancel.charge("지금 취소 시, 수수료가 부과됩니다.").isEmpty() && CoachCancel.charge("예약금 결제가 없는 예약입니다.").isEmpty()
+                && !CoachCancel.loss("예약금의 50%만 환불됩니다").isEmpty() && !CoachCancel.free("예약금 결제가 없는 예약입니다.").isEmpty(), CoachCancel.charge("지금 취소 시, 수수료가 부과됩니다."));
+        // 다른 예약의 화면이면 취소로 가지 않는다
+        CoachBook.Req o = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+        java.util.List<CoachStep.Cell> other = resv("가나한우", "2026.12.26 (토) · 오후 7:00 · 2명", DOCK);
+        v = CoachCancel.next(o, other, 1080, 2300, o.undo, D23, 0);
+        check("다른 예약의 상세면 [취소]를 안 누름", !v.kind.equals(CoachCancel.TAP) && (v.kind.equals(CoachCancel.OPEN) || v.kind.equals(CoachCancel.BACK)), v.kind + " " + v.why);
+        java.util.List<CoachStep.Cell> wrong = cs("예약을 취소하시겠어요?@60,900,900,970", "가나한우@60,1000,500,1050", "2026.12.26 (토) · 오후 7:00 · 2명@60,1060,900,1110", "예약 유지@60,1820,500,1920*", "예약 취소@560,1820,1020,1920*");
+        v = CoachCancel.next(o, wrong, 1080, 2300, o.undo, D23, 9000);
+        check("다른 예약의 취소 창이면 [예약 유지]", v.kind.equals(CoachCancel.TAP) && wrong.get(v.cell).s().equals("예약 유지"), v.kind + " " + v.why);
+        // 여러 개·없음
+        CoachBook.Req any = undoReq("", "", "", 0);
+        check("어느 예약인지 모르면 여쭙기", kinds(any, mine(SONGDO, HANU), any.undo, 0, 3, 300).equals(CoachCancel.WHICH) && any.undo.choices.size() == 2 && CoachCancel.whichText(any.undo.choices, "캐치테이블").contains("2) 「가나한우」"), any.undo.choices.size() + "");
+        CoachBook.Req gone = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+        check("목록에 없으면 없다고 (다른 것을 누르지 않음)", kinds(gone, mine(HANU), gone.undo, 0, 60, 300).equals("wait down wait end") || gone.undo.code.equals(CoachCancel.GONE), kinds(gone, mine(HANU), gone.undo, 30_000, 3, 300) + " " + gone.undo.code);
+        CoachBook.Req late = undoReq("문정송도갈비", "2026-12-25", "", 0);
+        check("같은 가게의 다른 날짜만 있으면 여쭙기", kinds(late, mine(SONGDO), late.undo, 0, 60, 300).endsWith(CoachCancel.WHICH) && CoachCancel.whichText(late.undo.choices, "캐치테이블").contains("이걸 취소할까요?"), "");
+        java.util.List<CoachCancel.Item> two = CoachCancel.items(mine(SONGDO, HANU), 1080, 2300, D23), one = CoachCancel.items(mine(SONGDO), 1080, 2300, D23);
+        check("고르신 답", CoachCancel.pick("첫 번째", two, D23) == 0 && CoachCancel.pick("2", two, D23) == 1 && CoachCancel.pick("26일 거", two, D23) == 1 && CoachCancel.pick("가나한우", two, D23) == 1 && CoachCancel.pick("음", two, D23) == -1
+                && CoachCancel.pick("응", one, D23) == 0 && CoachCancel.pick("아니", one, D23) == -1, CoachCancel.pick("26일 거", two, D23) + "");
+        // [취소]가 없는 상세
+        CoachBook.Req nb = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+        CoachCancel.next(nb, mine(SONGDO), 1080, 2300, nb.undo, D23, 0);
+        String k = kinds(nb, resv("문정송도갈비", "2026.12.24 (목) · 오후 1:00 · 4명"), nb.undo, 1000, 40, 300);
+        check("[취소]가 없으면 기다리고 내려 본 뒤 그렇다고 말함", k.equals("wait down end") && nb.undo.code.equals(CoachCancel.FAILED) && nb.undo.text.contains("[취소] 단추가 없어요"), k + " " + nb.undo.text);
+        // 앱이 안 된다고 함
+        CoachBook.Req no = undoReq("문정송도갈비", "2026-12-24", "13:00", 4);
+        no.undo.ok = true;
+        no.pressed = 2;
+        v = CoachCancel.next(no, cs("예약을 취소할 수 없습니다.@60,900,900,970", "방문 1시간 전부터는 취소할 수 없어요.@60,1000,900,1050", "확인@60,1820,1020,1920*"), 1080, 2300, no.undo, D23, 0);
+        check("취소가 안 된다고 하면 그 까닭 그대로", v.kind.equals(CoachCancel.END) && no.undo.code.equals(CoachCancel.FAILED) && v.why.contains("취소할 수 없"), v.kind + " " + v.why);
+        // 말과 기록
+        check("무엇인지 말하지 않은 취소", CoachPc.bareCancel("취소해줘") && CoachPc.bareCancel("방금 한 예약 취소") && CoachPc.bareCancel("이거 취소해줘.") && CoachPc.CANCEL.equals(CoachPc.pcTask("예약 취소해줘")) && CoachPc.CANCEL.equals(CoachPc.pcTask("방금 예약 취소해 줘")) && !CoachPc.bareCancel("송도갈비 예약 취소해줘") && !CoachPc.bareCancel("알람 취소해줘"), "");
+        check("취소하라는 말을 뺀 나머지", CoachCancel.plain("송도갈비 예약 취소해줘").equals("송도갈비") && CoachCancel.plain("취소해줘").isEmpty(), CoachCancel.plain("송도갈비 예약 취소해줘"));
+        java.util.List<CoachPc.Booking> log = new java.util.ArrayList<>();
+        long t0 = 1_800_000_000_000L, day = 24 * 3600_000L;
+        log.add(bk("문정송도갈비", "2026-12-24", "13:00", 4, t0 - day));
+        log.add(bk("가나한우", "2026-12-26", "19:00", 2, t0 - day + 1000));
+        check("말한 가게의 예약", "문정송도갈비".equals(placeOf(CoachPc.target("송도갈비 예약 취소해줘", log, D23, t0))) && "가나한우".equals(placeOf(CoachPc.target("26일 예약 취소해줘", log, D23, t0))), placeOf(CoachPc.target("26일 예약 취소해줘", log, D23, t0)));
+        check("둘인데 말이 없으면 여쭙기 (모름)", CoachPc.target("취소해줘", log, D23, t0) == null, "");
+        log.add(bk("다라식당", "2026-12-27", "18:00", 2, t0 - 60_000));
+        check("방금 예약했으면 그 예약", "다라식당".equals(placeOf(CoachPc.target("취소해줘", log, D23, t0))), placeOf(CoachPc.target("취소해줘", log, D23, t0)));
+        CoachPc.Booking x = bk("다라식당", "2026-12-27", "18:00", 2, t0 - 30_000);
+        x.kind = CoachPc.CANCEL;
+        log.add(x);
+        check("이미 취소한 예약은 다시 고르지 않음", CoachPc.live(log, D23).size() == 2 && !"다라식당".equals(placeOf(CoachPc.target("취소해줘", log, D23, t0))), CoachPc.live(log, D23).size() + "");
+        CoachPc.Booking old = new CoachPc.Booking(); // 1.35 까지의 기록에는 이름표만 있다
+        old.kind = CoachPc.RESERVE;
+        old.label = "「문정송도갈비」 12월 24일(목) 오후 1시 4명 (캐치테이블)";
+        old.at = java.time.LocalDate.of(2026, 12, 23).atTime(12, 52).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        old.fill();
+        check("옛 기록의 이름표에서 가게·날짜·시간", old.place.equals("문정송도갈비") && old.date.equals("2026-12-24") && old.time.equals("13:00") && old.people == 4 && old.app.equals("catch"), old.place + " " + old.date + " " + old.time + " " + old.people + " " + old.app);
+    }
+
+    private static CoachPc.Booking bk(String place, String date, String time, int people, long at) {
+        CoachPc.Booking b = new CoachPc.Booking();
+        b.kind = CoachPc.RESERVE;
+        b.place = place;
+        b.date = date;
+        b.time = time;
+        b.people = people;
+        b.app = "catch";
+        b.label = "「" + place + "」";
+        b.at = at;
+        return b;
+    }
+
+    private static String placeOf(CoachPc.Booking b) {
+        return b == null ? "없음" : b.place;
+    }
+
+    // ---------- 1.36 예약이 끝난 것 알아보기 · 잘 찾아지는 말 · 신청서 옆 칸 ----------
+
+    private static void v136done() {
+        System.out.println("1.36 예약이 끝난 것 알아보기·검색어·신청서 옆 칸 (기록 12:51~12:52)");
+        CoachBook.Req r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.before = "예약하기 | 신청서";
+        String busy = "예약을 진행 중입니다. | 잠시만 기다려 주세요.";
+        check("처리 중 표시만 있으면 아직", CoachBook.busy(busy) && !CoachBook.doneScreen(r, busy) && !CoachBook.doneScreen(r, busy + " | 예약 확정"), "");
+        check("처리 중 표시가 남아 있어도 완료 창은 완료", CoachBook.doneScreen(r, busy + " | 예약을 완료했습니다 | 초대장을 보내 예약 정보를 공유해 주세요.") && CoachBook.doneScreen(r, busy + " | 예약이 완료되었습니다"), "");
+        check("묻는 창은 완료가 아님", !CoachBook.doneScreen(r, "예약을 최종 확정하시겠어요? | 예약 확정") && !CoachBook.doneScreen(r, "예약을 신청하시겠어요?"), "");
+        check("예약 목록에 그 예약이 있으면 된 것", CoachCancel.booked(r, mine(SONGDO), 1080, 2300, D23) == 1 && CoachCancel.booked(r, mine(HANU), 1080, 2300, D23) == -1 && CoachCancel.booked(r, mine(), 1080, 2300, D23) == 0
+                && CoachCancel.booked(r, ctPage("문정 송도갈비", "문정송도갈비", "문정 · 육류,고기요리"), 1080, 2300, D23) == 0, CoachCancel.booked(r, mine(SONGDO), 1080, 2300, D23) + "");
+        CoachBook.Req seven = req("문정송도갈비", "2026-12-24", "19:00", 4);
+        check("시간이 다른 예약은 그 예약이 아님", CoachCancel.booked(seven, mine(SONGDO), 1080, 2300, D23) == -1, "");
+
+        CoachBook.Req p = CoachBook.parse("내일 1시 4명 송도갈비문정점 예약해줘", null, D23);
+        check("붙여 말한 이름을 가게와 지점으로", p.place.equals("송도갈비 문정점") && CoachBook.apart("한우명가강남역점").equals("한우명가 강남역점") && CoachBook.apart("홍콩반점").equals("홍콩반점") && CoachBook.apart("문정송도갈비").equals("문정송도갈비"), p.place);
+        check("캐치테이블에서 잘 나오는 말부터", CoachBook.catchWords(p, p.place).toString().equals("[문정 송도갈비, 송도갈비 문정, 송도갈비 문정점, 송도갈비]"), CoachBook.catchWords(p, p.place).toString());
+        CoachBook.Req st = CoachBook.parse("문정역 송도갈비 내일 1시 4명 예약해줘", null, D23);
+        check("역 이름을 앞에 붙여 말해도", CoachBook.catchWords(st, st.place).get(0).equals("문정 송도갈비"), CoachBook.catchWords(st, st.place).toString());
+        CoachBook.Req mt = CoachBook.parse("내일 7시 몽탄 2명 예약해줘", null, D23);
+        check("이름만 말했으면 그대로", CoachBook.catchWords(mt, mt.place).toString().equals("[몽탄]"), CoachBook.catchWords(mt, mt.place).toString());
+        check("같은 가게의 다른 표기", CoachMemo.same("송도갈비문정점", "송도갈비 문정역점") && CoachMemo.same("송도갈비 문정점", "문정송도갈비") && !CoachMemo.same("송도갈비문정점", "송도갈비 송파가락점"), "");
+
+        // 넓은 화면에서는 검색 막대가 목록 높이에 있다: 막대의 글은 가게가 아니다
+        String q = "문정역 송도갈비";
+        java.util.List<CoachStep.Cell> only = cs(q + "@400,150,800,210*", "날짜@850,150,950,210*", "인원@980,150,1080,210*", "추천순@400,260,500,310*", "필터@520,260,600,310*", "지역@620,260,700,310*", "음식 종류@720,260,860,310*");
+        check("검색 막대에 남은 말을 가게로 보지 않음", CoachStep.shopCells(only, q, q, 1080).isEmpty() && CoachStep.alike("송도갈비 문정역점", only, q, 1080).isEmpty(), CoachStep.alike("송도갈비 문정역점", only, q, 1080).toString());
+        java.util.List<CoachStep.Cell> hit = ctPage("문정 송도갈비", "문정송도갈비", "문정 · 육류,고기요리");
+        CoachStep.tidy(hit);
+        check("찾은 말과 같은 이름의 진짜 가게는 알아봄", CoachStep.alike("송도갈비 문정점", hit, "문정 송도갈비", 2300).toString().equals("[문정송도갈비]") && CoachStep.regionOf("문정송도갈비", hit).equals("문정") && !CoachStep.shopCells(hit, "문정송도갈비", "문정 송도갈비", 2300).isEmpty(),
+                CoachStep.alike("송도갈비 문정점", hit, "문정 송도갈비", 2300) + " " + CoachStep.regionOf("문정송도갈비", hit));
+
+        // 눌렀는데 목록에 글이 더 붙어 화면이 달라짐 → 또 누르지 않고 잠깐 기다린다
+        CoachBook.Req s = seekReq("문정송도갈비", "문정 송도갈비", true);
+        CoachStep.Move a = CoachStep.next(s, hit, 1080, 2300, s.mem, D23);
+        java.util.List<CoachStep.Cell> more = ctPage("문정 송도갈비", "문정송도갈비", "문정 · 육류,고기요리", "가나갈비", "문정 · 육류,고기요리");
+        CoachStep.tidy(more);
+        CoachStep.Move b = CoachStep.next(s, more, 1080, 2300, s.mem, D23);
+        CoachStep.ahead += 1500;
+        CoachStep.Move c = CoachStep.next(s, more, 1080, 2300, s.mem, D23);
+        CoachStep.ahead -= 1500;
+        check("누른 가게가 열리는 동안 또 누르지 않음, 안 열리면 다시", a.kind.equals(CoachStep.TAP) && b.kind.equals(CoachStep.WAIT) && c.kind.equals(CoachStep.TAP), a.kind + " " + b.kind + " " + c.kind);
+        s.more.add("송도갈비 문정");
+        java.util.List<CoachStep.Cell> lost = ctPage("문정 송도갈비", "가나갈비", "문정 · 육류,고기요리", "다라갈비", "가락 · 육류,고기요리");
+        CoachStep.ahead += 3000;
+        CoachStep.Move d = CoachStep.seek(s, lost, s.query, 2300, s.mem);
+        CoachStep.ahead -= 3000;
+        check("누른 가게가 안 열리고 목록에서도 사라짐 → 다른 말로 다시 검색", d != null && d.kind.equals(CoachStep.REQUERY), d == null ? "없음" : d.kind + " " + d.why);
+
+        // 넓은 화면의 신청서: 옆 칸의 인스타그램·앱 받기 아이콘
+        CoachBook.Req f = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        f.mem.time = f.mem.people = f.mem.date = f.mem.sheet = true;
+        String[] side = {"@60,500,100,540*", "catchtable_official@110,500,300,540*", "@60,560,100,600*", "id1485193566@110,560,300,600*", "details?id=co.kr.catchtable.android@110,620,300,660*"};
+        java.util.List<String> top = new java.util.ArrayList<>(java.util.Arrays.asList(side));
+        top.addAll(java.util.Arrays.asList("예약 정보@360,120,600,170", "내일 (목) · 오후 1시 · 4명@360,190,900,240", "매장 유의사항@360,700,700,750", "[필수] 확인해주세요.@360,770,900,820", "예약하기@360,980,1080,1060*!"));
+        CoachStep.Move m1 = CoachStep.next(f, cs(top), 1432, 1080, f.mem, D23);
+        java.util.List<String> low = new java.util.ArrayList<>(java.util.Arrays.asList(side));
+        low.addAll(java.util.Arrays.asList("[필수] 확인해주세요.@360,120,900,170", "@360,200,400,240*", "주차는 2시간 무료입니다.@420,200,900,240", "예약하기@360,980,1080,1060*!"));
+        CoachStep.Move m2 = CoachStep.next(f, cs(low), 1432, 1080, f.mem, D23);
+        check("넓은 화면: 옆 칸의 아이콘은 안 누르고 신청서의 꼭 확인할 칸을 체크", m1.kind.equals(CoachStep.DOWN) && m2.kind.equals(CoachStep.TICK) && m2.why.equals("주차는 2시간 무료입니다."), m1.kind + " " + m1.why + " → " + m2.kind + " " + m2.why);
+        CoachBook.Req g = req("문정송도갈비", "2026-12-24", "13:00", 4); // 기록 그대로: 앞 화면의 맨 아래가 '[필수]' 묶음일 때 맨 앞의 이름 없는 아이콘
+        g.mem.time = g.mem.people = g.mem.date = g.mem.sheet = true;
+        CoachStep.next(g, cs(top), 1080, 2300, g.mem, D23);
+        CoachStep.Move m3 = CoachStep.next(g, cs(top), 1080, 2300, g.mem, D23);
+        check("보통 화면에서도 SNS 아이콘은 신청서의 칸이 아님", !m3.kind.equals(CoachStep.TICK), m3.kind + " " + m3.why);
+    }
+
     private static void v134() {
         System.out.println("1.34 말한 지점만 (찰스님 기록 08:22 — 문정역점이 보이는데 송파가락점을 누르고 같은 질문을 두 번) · 말한 종류의 파일만");
         java.time.LocalDate day = java.time.LocalDate.of(2026, 12, 23);
@@ -2894,6 +3128,8 @@ public class CoachTests {
         v129();
         v132();
         v136asking();
+        v136cancel();
+        v136done();
         v135();
         v135memo();
         v135go();

@@ -736,7 +736,7 @@ final class CoachStep {
     /** 그 글에 딸린 별점·영업시간·업종 같은 것들 (가게 줄이라는 표시). */
     private static Set<String> about(List<Cell> c, Cell x, int H) {
         Set<String> info = new HashSet<>();
-        for (Cell y : c) if (y != x && y.t >= x.t && y.t < x.t + H * 0.18 && y.l < x.r + H * 0.1 && y.r > x.l) {
+        for (Cell y : c) if (y != x && y.t >= x.t && y.t < x.t + H * 0.18 && y.l < x.r + H * 0.1 && y.r > x.l && !CHIP.matcher(y.s()).matches()) { // 걸러 보기 단추('음식 종류')는 가게 이야기가 아니다
             Matcher m = INFO.matcher(y.s());
             if (m.find()) info.add(m.group());
             if (!y.kind.isEmpty()) info.add(y.kind); // 1.36 '문정 · 육류,고기요리'는 읽을 때 '문정 ·' + 업종으로 나뉘어 있다
@@ -808,7 +808,7 @@ final class CoachStep {
             if (!flat(c.get(i).s()).startsWith(flat(name))) continue;
             for (int j = i; j < c.size() && j <= i + 10; j++) {
                 Matcher m = Pattern.compile("(?:^|\\s)([가-힣]{2,6}(?:/[가-힣]{2,6}){0,2}) · [가-힣]").matcher(c.get(j).s() + (c.get(j).kind.isEmpty() ? "" : " " + c.get(j).kind)); // 1.36 업종이 따로 떨어진 것까지
-                if (m.find()) return m.group(1);
+                if (m.find() && !m.group(1).matches("날짜|인원|시간|추천순|필터|지역")) return m.group(1);
             }
         }
         return "";
