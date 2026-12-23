@@ -377,7 +377,7 @@ final class CoachPolicy {
         return NO_ANSWER.matcher(r).find() ? r : ""; // 사람 말로 적은 까닭('권한이 없어요')은 모델이 답한 것
     }
 
-    private static final Pattern NO_ANSWER = Pattern.compile("^(no_?model|no_?answer|bad_?json|empty|time_?out|error|http|quota|limit|rate|busy|down|offline)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NO_ANSWER = Pattern.compile("^(no_?(private_?)?model|no_?answer|bad_?json|empty|time_?out|error|http|quota|limit|rate|busy|down|offline)", Pattern.CASE_INSENSITIVE);
 
     /** /api/mobile_coach/analyze 의 답: state 와 팁 (제목 40자·팁 300자·할 일 80자). */
     static final class Tip {

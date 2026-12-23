@@ -1503,6 +1503,7 @@ public class CoachTests {
 
         // PC 가 답을 못 했다는 표시는 정해진 코드일 때만
         try {
+            check("no_private_model (대화를 볼 수 있는 AI 가 없음) 도 답 못 함 — '다 했다'로 읽지 않는다", CoachPolicy.noAnswer(new org.json.JSONObject().put("ok", true).put("done", true).put("reason", "no_private_model").put("actions", new org.json.JSONArray())).equals("no_private_model"), "");
             check("no_model·bad_json 은 답 못 함", CoachPolicy.noAnswer(new org.json.JSONObject().put("ok", true).put("reason", "no_model")).equals("no_model") && CoachPolicy.noAnswer(new org.json.JSONObject().put("reason", "bad_json")).equals("bad_json"), "");
             check("사람 말로 적은 까닭은 모델이 답한 것", CoachPolicy.noAnswer(new org.json.JSONObject().put("reason", "로그인이 필요해요")).isEmpty(), "");
             org.json.JSONArray l = new org.json.JSONArray().put(new org.json.JSONObject().put("type", "type_text").put("text", "뉴스")).put(new org.json.JSONObject().put("type", "wait").put("ms", 300));
