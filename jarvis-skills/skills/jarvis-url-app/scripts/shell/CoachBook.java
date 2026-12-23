@@ -71,6 +71,7 @@ final class CoachBook {
         boolean own;        // 1.36 이 앱에서 끝낸 까닭을 폰이 화면에서 직접 봤는지 (PC 의 AI 가 지어낸 '전화 예약만 받아요'를 그대로 전하지 않게)
         boolean held;       // 1.36 지금 누르는 것이 자리만 잡고 신청서를 여는 단추인지 (CoachStep 이 그 창을 읽고 정함)
         CoachMemo.Spot like; // 1.35 지난번에 예약한 그 가게 (모르는 시간·인원을 '지난번처럼'으로 채울 때)
+        String slim = "";   // 1.46 검색에 안 나와서 줄인 이름
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
         CoachCancel.Mem undo = new CoachCancel.Mem(); // 1.36 취소: 이 앱에서 어디까지 했는지
         final List<CoachCancel.Item> choices = new ArrayList<>(); // 1.36 '어느 예약을 취소할까요?'에 보여 드린 것
@@ -121,6 +122,9 @@ final class CoachBook {
             + "|갈\\s?만한|먹을[가-힣]*|회식[가-힣]*|잘하는[가-힣]*|하나(만|로)?|한\\s?군데[가-힣]*|한\\s?곳[가-힣]*|가성비[가-힣]*|인기[가-힣]*|정(해|한|하는)[가-힣]*|고(른|르는|르고|르면)|받아서|이든|이든지|든지|새로|이번엔|이번에는|대신|괜찮으니까" // 1.44
             + "|좀|꼭|빨리|얼른|지금|바로|혹시|그냥|일단|제발|한번|정도|쯤|경|그럼|그러면|그리고|근데|아니|아니야|아니요|응|네|어|음|저기|말고|너가|네가|니가|내가|나|저|우리|저희|거기|여기|그|이|그\\s?중|중|수|다른|다음|후보|총|전부|다|모두|조용한|넓은|깨끗한|가까운|저렴한|싼|비싼|주차|편한|늦게|일찍|더|도|에|로|으로|을|를|은|는|가|좋은|둘이|셋이|넷이|시|분|명");
 
+    /** 1.46 혼자 떨어진 말끝 (낱말 전체가 맞을 때만). */
+    private static final Pattern TAIL = Pattern.compile("이야|야|이에요|예요|에요|이요|요|입니다|이라고|이라니까|라니까|말이야|말이에요|줄|수는|이서|이랑|있을까요?|있나요?|있니|될까요?|되나요?|되니|돼요?|됩니까|부탁이야|맞지|있지");
+
     private static final String[] KNUM = {"두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"};
 
     /** 1.40 받아쓰기가 자주 틀리는 인원 ('네 명' → '내 명', '세 명' → '새 명', '1시에네 명' → '1시에 네 명'). */
@@ -128,6 +132,58 @@ final class CoachBook {
         String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
         t = t.replaceAll("(고짓|곡깃|곡기|고긱|고깆) ?(집|찝|짚)|고(깃|기)(찝|짚)|고깃 집", "고깃집").replaceAll("(?<![가-힣])(너|네|니)가(?=알아서|추천|골라|고른|고르|정해|정한)", "너가 "); // 1.44 '고짓집'·'너가알아서'
         return t.replaceAll("(시|분|반|날|일|에)(내|네|세|새|두|다섯|여섯|일곱|여덟)\\s?명", "$1 $2 명").replaceAll("(?<![가-힣])내\\s?명(?![가-힣]*[의함])", "네 명").replaceAll("(?<![가-힣])새\\s?명", "세 명");
+    }
+
+    private static final String[] HOURS = {"열두", "열한", "열", "아홉", "여덟", "일곱", "여섯", "다섯", "네", "세", "두", "한"}, SPANS = {"하루:1", "이틀:2", "사흘:3", "나흘:4", "닷새:5", "일주일:7", "한 ?주:7", "열흘:10", "보름:15", "두 ?주:14", "이 ?주일?:14", "2 ?주일?:14", "1 ?주일?:7"},
+            TENS = {"십", "이십", "삼십", "사십", "오십"};
+    private static final String DAY_WORD = "(오늘|내일|모레|글피|[월화수목금토일]요일|\\d{1,2} ?일|\\d{1,2} ?시( ?반)?|\\d{1,2} ?명)";
+
+    /**
+     * 1.46 날짜·시간·인원을 말하는 여러 가지 말을 읽을 수 있는 하나로 (기록 2026-12-23 23:54 '내일모레 7시'를 '내일' + 가게 이름 '모레'로 읽어 하루 이른 날짜로 '송도갈비 모레'를 찾아다님).
+     * 가게 이름을 건드리지 않게, 혼자 떨어진 낱말이거나 뒤에 '뒤·시·명'이 붙은 것만 바꾼다.
+     */
+    static String plainWhen(String text) {
+        String t = text.replaceAll("(내일|낼) ?모레", "모레").replaceAll("(?<![가-힣])낼(?=\\s|\\d|$)", "내일").replaceAll("([월화수목금토일])욜", "$1요일").replaceAll("(?<![가-힣])이번 ?(?=[월화수목금토일]요일)", "");
+        for (String s : SPANS) {
+            String[] p = s.split(":");
+            t = t.replaceAll("(?<![가-힣0-9])" + p[0] + " ?(뒤|후|있다가|지나서)(에|로|으로)?(?![가-힣])", p[1] + "일 뒤");
+        }
+        t = t.replaceAll("(?<=\\d ?일 ?(뒤|후))(에|로|으로)(?![가-힣])", "");
+        if (!MD.matcher(t).find()) t = t.replaceAll("(?<![가-힣])(크리스마스|성탄절) ?이브(날|에|때)?(?=\\s*(오전|오후|점심|저녁|낮|밤|\\d|에|$))", "12월 24일").replaceAll("(?<![가-힣])(크리스마스|성탄절)(날|에|때)?(?=\\s*(오전|오후|점심|저녁|낮|밤|\\d|에|$))", "12월 25일");
+        for (int i = 0; i < HOURS.length; i++) {
+            int n = 12 - i;
+            t = t.replaceAll("(?<![가-힣])((?:오늘|내일|모레|요일|오전|아침|오후|점심|저녁|낮|밤)(?:에)?)?" + HOURS[i] + " ?시(?= ?(\\d|반(?![가-힣&&[^에으쯤]])|정각|쯤|경|에|로|으로|부터|이고|이요|요|[십이삼사오]+ ?분|\\s|$))", "$1 " + n + "시");
+            t = t.replaceAll("(?<![가-힣])" + HOURS[i] + " ?(사람|분이서|분이요)(?![가-힣]*[의한])", n + "명");
+            if (n > 10 || n == 1) t = t.replaceAll("(?<![가-힣])" + HOURS[i] + " ?명(?! ?더)", n + "명");
+        }
+        t = t.replaceAll("(?<![가-힣])스무 ?명", "20명").replaceAll("(\\d{1,2}) ?사람", "$1명");
+        for (int i = 0; i < TENS.length; i++) t = t.replaceAll("(?<=\\d시) ?" + TENS[i] + " ?분", " " + (i + 1) * 10 + "분");
+        t = t.replaceAll("(?<=\\d ?명|[두세네섯곱덟홉열] ?명)(이서|이랑|이고|씩|으로|이)(?![가-힣])", " ");
+        String not = t.replaceAll("(?<![가-힣0-9])" + DAY_WORD + "(은|는|이|가|에)? ?(말고|아니고|아니라)", " "); // '내일 말고 모레'
+        return not.replaceAll("\\s+", " ").trim();
+    }
+
+    /** 1.46 말끝을 뗀다: '문정점이야' → '문정점', '송도갈비라니까' → '송도갈비'. '밤이야' 같은 이름은 그대로. */
+    private static final Pattern ENDING = Pattern.compile("^(.{2,}?)(이라니까요?|이라고요|이에요|이예요|입니다|이었어|이거든요?|인데요?|이요|이야|이지|라니까요?|라고요|예요|에요|거든요?|야|요)$");
+
+    private static String said(String w) {
+        Matcher m = ENDING.matcher(w);
+        if (!m.matches()) return w;
+        String b = m.group(1), e = m.group(2);
+        boolean known = HAS_BRANCH.matcher(b).find() || shaped(b) || FOOD_TYPE.matcher(b).matches() || KNOWN_AREA.matcher(b).matches() || AREA_SUFFIX.matcher(b).matches();
+        boolean full = batchim(b.charAt(b.length() - 1)) != 0, wants = e.startsWith("이") || e.startsWith("입") || e.startsWith("인");
+        if (wants && !full && !e.startsWith("인") && !e.startsWith("입")) return w;
+        return known || e.length() >= 3 && wants ? b : w;
+    }
+
+    /** 1.46 검색에 아무것도 안 나올 때, 이름 뒤에 잘못 붙은 듯한 낱말을 뺀 이름 ('송도갈비 호랑' → '송도갈비'). 뺄 것이 없으면 빈 글. 확인 카드에 그렇게 찾았다고 적힌다. */
+    static String slim(Req r) {
+        String[] w = brand(r).split(" ");
+        if (r.cancel || r.reco || r.here || w.length < 2 || !shaped(w[0])) return "";
+        int n = 1;
+        while (n < w.length && (shaped(w[n]) || FOOD_TYPE.matcher(w[n]).matches() || HAS_BRANCH.matcher(w[n]).find() || KNOWN_AREA.matcher(w[n]).matches())) n++;
+        for (int i = n; i < w.length; i++) if (HAS_BRANCH.matcher(w[i]).find()) return "";
+        return n == w.length ? "" : String.join(" ", java.util.Arrays.copyOf(w, n));
     }
 
     private static final Pattern OTHER_TALK = Pattern.compile("(줘|주세요|해|하자|할까|할게|뭐|어때|적어|알려|열어|켜|꺼|가자|갈게|왔|봐|있|없|냐|니|까|요|다)$|알람|알림|일정|캘린더|달력|메모|배달|주문|배민|쿠팡|시켜|택시|버스|지하철|가는\\s?길|길\\s?찾|내비|전화|사진|약속|회의|미팅|병원|진료|미용실|호텔|기차|영화|유튜브|노래|뉴스");
@@ -157,7 +213,7 @@ final class CoachBook {
 
     /** 1.40 날짜·시간·인원만 있고 무엇을 할지는 없는 말 ('내일 1시에 네 명') — 아직 말하는 중이라 시킬 수 없다. */
     static boolean onlyWhen(String text, LocalDate today) {
-        String t = hear(text);
+        String t = plainWhen(hear(text));
         if (t.isEmpty() || t.length() > 60) return false;
         Req q = parse(t, null, today);
         if (q.date.isEmpty() && q.time.isEmpty() && q.people == 0 || !q.place.isEmpty() || !q.area.isEmpty() || !q.food.isEmpty() || !q.app.isEmpty() || q.reco || q.room) return false;
@@ -168,7 +224,7 @@ final class CoachBook {
 
     static Req parse(String text, Req prev, LocalDate today) {
         Req r = prev == null ? new Req() : prev;
-        String t = hear(text);
+        String heard = hear(text), t = plainWhen(heard);
         String rest = t;
         // 날짜
         LocalDate d = null;
@@ -183,7 +239,7 @@ final class CoachBook {
         } else if ((m = AFTER.matcher(t)).find()) {
             d = today.plusDays(Integer.parseInt(m.group(1)));
             rest = rest.replace(m.group(), " ");
-        } else if ((m = WEEK.matcher(t)).find()) {
+        } else if ((m = WEEK.matcher(t)).find() && !(m.group(1) == null && DAY.matcher(t).find())) { // 1.46 '25일 금요일'은 25일
             DayOfWeek dw = DayOfWeek.of("월화수목금토일".indexOf(m.group(2)) + 1);
             String wk = m.group(1) == null ? "" : m.group(1).replace(" ", "");
             LocalDate mon = today.minusDays(today.getDayOfWeek().getValue() - 1);
@@ -205,7 +261,11 @@ final class CoachBook {
             }
             rest = rest.replace(m.group(), " ");
         }
-        if (d != null) r.date = d.toString();
+        if (d != null) {
+            r.date = d.toString();
+            rest = WEEK.matcher(AFTER.matcher(DAY.matcher(rest).replaceAll(" ")).replaceAll(" ")).replaceAll(" ").replaceAll("(?<![가-힣])(오늘|내일|모레)(은|는|로|에)?(?![가-힣])", " "); // 1.46 날짜를 두 번 말한 것이 가게 이름에 남지 않게
+        }
+        rest = rest.replaceAll("(?<![가-힣])((이번|다음|다다음|담) ?)?(주말|평일)(에|로|은|쯤)?(?![가-힣])|(?<![가-힣])(이번|다음|다다음|담) ?주(에|로|쯤)?(?![가-힣])", " "); // 요일이 없으면 날짜를 여쭌다
         // 시간
         String time = time(t);
         if (!time.isEmpty()) r.time = time;
@@ -227,7 +287,7 @@ final class CoachBook {
         rest = rest.replaceAll("(캐치\\s?테이블|네이버\\s?(지도|예약)?|테이블링)(\\s?(앱|어플))?(에서(는|도)?|에다가?|에(는|도)?|으로|로|이나|이랑|랑)(?![가-힣])|캐치\\s?테이블|네이버\\s?(지도|예약)?|테이블링", " "); // 1.36 '캐치테이블에서 …'의 '에서'가 가게 이름에 남았다
         if (Pattern.compile("룸|단체석|프라이빗|개별실|별실").matcher(t).find()) r.room = true;
         rest = rest.replaceAll("(?<![가-힣])(룸|단체석|프라이빗|개별실|별실)(으로|로|이|에|에서|있는)?(?![가-힣])", " ");
-        r.said = CoachPolicy.cut((r.said.isEmpty() ? "" : r.said + " / ") + t, 200);
+        r.said = CoachPolicy.cut((r.said.isEmpty() ? "" : r.said + " / ") + heard, 200);
         words(r, t, rest, prev != null);
         return r;
     }
@@ -252,6 +312,7 @@ final class CoachBook {
 
     /** 낱말 끝의 조사를 뗀다 — 문법에 맞을 때만 ('시골마을'의 '을', '송도'의 '도', '을지로'의 '로'는 이름이라 그대로). */
     private static String bare(String w) {
+        w = said(w);
         for (String j : new String[]{"이라는", "라는", "이라고", "라고", "에서", "으로", "까지", "에", "을", "를", "은", "는", "로"}) {
             if (!w.endsWith(j) || w.length() - j.length() < 2) continue;
             int bt = batchim(w.charAt(w.length() - j.length() - 1));
@@ -302,7 +363,7 @@ final class CoachBook {
         String[] ws = rest.isEmpty() ? new String[0] : rest.split(" ");
         for (int i = 0; i < ws.length; i++) {
             String raw = ws[i], next = i + 1 < ws.length ? ws[i + 1] : "";
-            if (STOP_WORD.matcher(raw).matches() || NEAR.matcher(raw).matches()) continue;
+            if (STOP_WORD.matcher(raw).matches() || TAIL.matcher(raw).matches() || NEAR.matcher(raw).matches()) continue;
             Matcher at = Pattern.compile("(.{2,}?)(근처|쪽|부근|주변|인근)(에|에서|으로|의)?").matcher(raw);
             boolean near = at.matches() || NEAR.matcher(next).matches();
             String w = at.matches() ? at.group(1) : bare(raw);
@@ -778,9 +839,19 @@ final class CoachBook {
     private static final Pattern SEAT = Pattern.compile("(홀|룸|바|방|테라스|창가|야외|개별 ?룸)(자리|석)?(으로|로|요)?");
 
     static String follow(String text, Req r, LocalDate today) {
-        String core = CoachTalk.core(text), base = base(r);
+        String core = plainWhen(CoachTalk.core(text)), base = base(r);
         Req t = parse(core, null, today); // 날짜·시간·인원은 이 말에서 읽은 것만
         boolean when = !t.date.isEmpty() || !t.time.isEmpty() || t.people > 0;
+        String[] bw = base.split(" ");
+        if (bw.length > 1 && r.known.isEmpty() && !r.picked && !t.place.isEmpty() && !core.contains(base) && shaped(bw[0]) && (t.place + " ").startsWith(bw[0] + " ")) { // 1.46 (기록 23:55:53 '송도갈비 모레'를 못 찾자 '송도갈비 문정'이라고 바로잡으심 → 잘못 알아들은 이름을 또 검색함)
+            boolean junk = true;
+            for (int i = 1; i < bw.length; i++) junk &= !core.contains(bw[i]) && !shaped(bw[i]) && !FOOD_TYPE.matcher(bw[i]).matches();
+            if (junk) {
+                r.place = r.now = r.maybe = "";
+                parse(core, r, today);
+                return CHANGED;
+            }
+        }
         String rest = core;
         for (String w : base.split(" ")) rest = rest.replace(w, " ");
         if (!base.isEmpty()) rest = rest.replace(base, " ");
@@ -789,7 +860,7 @@ final class CoachBook {
         for (String w : rest.split(" ")) {
             String b = bare(w);
             if (SEAT.matcher(w).matches()) continue; // 1.32 '테이블 타입 선택'에서 물은 답 ('홀로 해 줘')
-            if (!b.isEmpty() && !STOP_WORD.matcher(b).matches() && !STOP_WORD.matcher(w).matches()) ws.add(b);
+            if (!b.isEmpty() && !TAIL.matcher(w).matches() && !STOP_WORD.matcher(b).matches() && !STOP_WORD.matcher(w).matches()) ws.add(b);
         }
         if (!t.app.isEmpty()) r.app = t.app;
         if (ws.isEmpty() && !when) {

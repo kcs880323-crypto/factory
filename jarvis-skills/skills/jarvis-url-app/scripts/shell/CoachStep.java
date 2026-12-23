@@ -373,6 +373,14 @@ final class CoachStep {
         return !times(c, null).isEmpty() || peopleChips(c).size() >= 2 || days(c).size() >= 14;
     }
 
+    /** 1.46 (기록 23:55:27) 검색 막대 안의 '닫기'(= 검색어 지우기)인지: 화면 위쪽이고 같은 줄에 '뒤로'나 검색 단추·글 칸이 있다. 펼친 폰은 화면이 낮아 막대가 맨 위 12% 보다 아래로 온다. */
+    private static boolean clears(List<Cell> c, int i, int H) {
+        Cell x = c.get(i);
+        if (x.cy() > H * 0.25) return false;
+        for (Cell y : c) if (y != x && Math.abs(y.cy() - x.cy()) < Math.max(x.h(), 30) * 0.7 && (y.edit || y.s().length() <= 20 && y.s().matches("뒤로( ?가기)?|.*(에이전트로 ?)?검색"))) return true;
+        return false;
+    }
+
     /** 읽을 글이 거의 없는 창 — 그림뿐인 안내 창이거나 아직 뜨는 중. */
     static boolean sparse(List<Cell> c) {
         int n = 0;
@@ -398,6 +406,7 @@ final class CoachStep {
             boolean named = SHUT.matcher(x.s()).matches() || x.s().isEmpty() && x.click && SHUT_ID.matcher(x.id).find();
             if (!named || x.w() > W * 0.95 && x.h() > H * 0.3) continue;
             boolean bar = x.cy() < H * 0.12; // 맨 위 막대의 '닫기'는 인터넷 창 자체를 닫는다
+            if (clears(c, i, H)) continue; // 1.46
             boolean mid = icon(x, W) && Math.abs(x.cx() - W / 2) < W * 0.05 && x.cy() > H * 0.45 && x.cy() < H * 0.95; // 1.29 실제 이름은 '닫기'인 가운데 아래 동그라미
             if (mid || thin && !bar || hard && !bar || over(c, i)) return new Move(CLOSE, i, "창 닫기" + (x.s().isEmpty() ? "" : " '" + x.s() + "'"));
         }
@@ -1031,6 +1040,12 @@ final class CoachStep {
         boolean page = resultPage(c), sh = shows(c, q, H);
         if (none(c) && (sh || r.searched)) { // 1.31 정말 없음 → 말을 줄여 다시 찾기 (처음 한 번은 아직 뜨는 중일 수 있어 다시 본다)
             if (m.nones++ < 1) return new Move(WAIT, -1, "'맞는 매장이 없어요' — 한 번 더 확인");
+            String sl = r.more.isEmpty() && r.slim.isEmpty() ? CoachBook.slim(r) : "";
+            if (!sl.isEmpty()) { // 1.46 잘못 붙은 낱말을 빼고 한 번 더
+                r.note = "'" + r.now + "'(으)로는 안 나와서 '" + sl + "'(으)로 찾았어요.";
+                r.slim = r.now = sl;
+                r.more.add((r.area.isEmpty() || sl.contains(r.area) ? "" : r.area + " ") + sl);
+            }
             return r.more.isEmpty() ? new Move(END, -1, "검색해도 그 가게가 안 나옴") : new Move(REQUERY, -1, "결과가 없음 → '" + r.more.get(0) + "'(으)로 다시 검색");
         }
         if (!r.searched && !m.entered && page && !sh) { // 1.31 (기록 23:42:52) 앞에 찾던 말이 남은 결과 화면

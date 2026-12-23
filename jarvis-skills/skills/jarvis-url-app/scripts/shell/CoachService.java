@@ -4587,6 +4587,18 @@ public class CoachService extends AccessibilityService {
         int[] n0 = r.mem.counts();
         java.util.Set<String> t0 = new java.util.HashSet<>(r.mem.tried);
         CoachStep.Move mv = CoachStep.next(r, c, z[0], z[1], r.mem, java.time.LocalDate.now());
+        if (r.slim.isEmpty() && r.pressed == 0 && !r.mem.shop && !r.now.isEmpty() && (r.searched || CoachStep.shows(c, r.query, z[1])) // 1.46 말씀하신 이름 그대로는 없고, 뒤에 잘못 붙은 낱말을 빼면 있음 → 그 이름으로
+                && (mv == null || mv.kind.equals(CoachStep.END) || mv.kind.equals(CoachStep.REQUERY) || (r.mem.downs > 0 || r.mem.waits > 1) && mv.kind.matches(CoachStep.WAIT + "|" + CoachStep.DOWN + "|" + CoachStep.SHEET))) {
+            String sl = CoachBook.slim(r);
+            if (!sl.isEmpty() && CoachStep.shopCells(c, r.now, r.query, z[1]).isEmpty() && (!CoachStep.shopCells(c, sl, r.query, z[1]).isEmpty() || !CoachStep.alike(sl, c, r.query, z[1]).isEmpty())) {
+                log("길", "'" + r.now + "'은(는) 없고 '" + sl + "'은(는) 있음 → 그 이름으로");
+                r.note = "'" + r.now + "'(으)로는 안 나와서 '" + sl + "'(으)로 찾았어요.";
+                r.slim = r.now = sl;
+                r.place = sl;
+                r.mem = new CoachStep.Mem();
+                return "";
+            }
+        }
         if (mv == null && (r.searched || CoachStep.resultPage(c) && CoachStep.shows(c, r.query, z[1])) && !r.reco && r.pressed == 0 && !r.mem.shop && !r.now.isEmpty()) { // 1.29 그 가게는 없고 이름이 비슷한 가게만 → 고르지 않고 묻는다
             List<String> al = CoachStep.alike(r.now, c, r.query, z[1]);
             if (!al.isEmpty() && CoachStep.shopCells(c, r.now, r.query, z[1]).isEmpty()) {
@@ -7338,6 +7350,7 @@ public class CoachService extends AccessibilityService {
                     return new String[]{"bookfail", title, "예약되는 곳을 아직 찾지 못했어요. 예약하지 않았어요." + tried};
                 }
                 if (planStop) return new String[]{"talk", title, "■ 멈췄어요 — 예약하지 않았어요." + tried};
+                if (!r.slim.isEmpty() && !r.picked) place = r.place = r.slim; // 1.46 앞 앱에서 줄여서 찾은 이름
                 if (r.picked && !r.place.isEmpty()) place = r.place; // 1.27 앞 앱에서 지점이 정해졌으면 그 지점으로
                 boolean pick = r.place.isEmpty() && r.picks.containsKey(place); // 1.44 캐치테이블 목록에서 고른 가게는 그 앱에서만
                 if (pick && !"catch".equals(app[2])) continue;
