@@ -26,6 +26,7 @@ final class CoachStep {
         boolean click, edit, on, enabled = true; // click = 자기나 바로 바깥 작은 칸이 누를 수 있음, on = 이미 골라져 있음
         boolean box, radio; // 1.35 네모 칸(켜고 끄기) · 하나만 고르는 동그라미
         boolean own; // 1.36 (바깥 칸이 아니라) 제가 직접 누를 수 있는 칸인지
+        boolean eye; // 1.42 글로는 안 읽혀 화면 그림에서 본 네모 칸인지 (on 도 그림에서 본 것)
 
         String s() {
             return (text.isEmpty() ? desc : text).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("[\\s\\u00a0\\u202f\\u3000]+", " ").trim(); // 1.32 캐치테이블 달력은 '29' 뒤에 안 보이는 빈칸(nbsp)이 붙는다
@@ -101,6 +102,10 @@ final class CoachStep {
         int scans, retime, words, ups; // 1.35 신청서를 밀어 올린 횟수 · 시간을 다시 누른 횟수 · 최근 검색어를 누른 횟수 · 약관을 찾아 올린 횟수
         final List<String> agree = new ArrayList<>(); // 1.35 신청서에서 본, 꼭 동의해야 하는 약관 (승인받은 뒤에만 체크)
         final Set<String> signedBox = new HashSet<>(); // 1.35 승인받고 체크한 약관
+        int eyes, had = -1, redone; // 1.42 신청서를 그림으로 본 횟수 · 신청이 안 됐을 때까지 체크한 개수 · 그 뒤 다시 체크한 개수
+        boolean slid, unlit; // 1.42 '예약하기'를 눌렀더니 말없이 화면만 옮겨졌는지(= 빠진 칸이 있음) · 켜져 있어야 할 약관이 꺼져 있는 것을 봤는지
+        String slidSec; // 1.42 화면이 옮겨 간 자리에서 비어 있던 첫 칸의 묶음 (거기가 빠진 곳)
+        String slidAt = ""; // 1.42 그때 화면이 멈춘 자리
         String sec = "", ask = "", bottom = "", old2 = ""; // 1.35 신청서에서 지금 보는 묶음 · 그 묶음의 질문 · 맨 아래까지 봤는지 보려고 · 날짜·인원을 고르기 전의 시간표
         long choseAt; // 1.35 날짜·인원을 고른 때 (그 뒤에 뜬 시간표만 믿는다)
         boolean gap; // 1.35 그 뒤에 시간표가 한 번 비었는지 (= 새로 불러왔다)
@@ -259,6 +264,11 @@ final class CoachStep {
 
     /** 뒤에 나온(위에 얹힌) 다른 누를 것이 이 칸의 한가운데를 덮고 있는지 — 네이버 예약 창은 시간 단추가 '닫기·다음' 줄 밑에 깔린다. */
     static boolean covered(List<Cell> c, int i) {
+        return covered(c, i, false);
+    }
+
+    /** form = 신청서: 뒤에 깔린 가게 화면의 링크는 덮은 것으로 보지 않는다 (1.42). */
+    private static boolean covered(List<Cell> c, int i, boolean form) {
         Cell x = c.get(i);
         int low = 0, wide = 0;
         for (Cell y : c) {
@@ -267,7 +277,7 @@ final class CoachStep {
         }
         for (int k = i + 1; k < c.size(); k++) {
             Cell y = c.get(k);
-            if (!y.click || y.s().isEmpty() || y.cx() == x.cx() && y.cy() == x.cy()) continue;
+            if (!y.click || y.s().isEmpty() || y.cx() == x.cx() && y.cy() == x.cy() || form && SNS.matcher(y.s()).find()) continue;
             if (y.t > low * 0.85 && y.w() > wide * 0.3 && x.cy() >= y.t - 4 && x.cy() - y.cy() > y.h() / 3 && !y.s().contains(x.s())) return true; // 맨 아래 단추 줄의 바탕에 깔림
             if (x.cx() < y.l || x.cx() >= y.r || x.cy() < y.t || x.cy() >= y.b) continue;
             if (!x.s().isEmpty() && y.s().contains(x.s())) continue; // 줄 전체를 덮는 투명 단추 (같은 곳)
@@ -460,9 +470,18 @@ final class CoachStep {
             radio += x.radio ? 1 : 0;
             blank += x.click && s.isEmpty() ? 1 : 0;
             if (s.length() < 2 || n >= 40 || x.edit || s.matches(".*(\\d{3,4}[- ]?\\d{4}|@).*") || s.matches("(예약자|방문자|이름).*|[가-힣]{2,4} ?\\(.*")) continue;
-            b.append(n++ == 0 ? "" : " / ").append(x.box ? (x.on ? "☑" : "☐") : x.radio ? (x.on ? "◉" : "○") : x.click ? (x.enabled ? "▷" : "▷꺼짐 ") : "").append(CoachPolicy.cut(s, 40));
+            b.append(n++ == 0 ? "" : " / ").append(x.eye ? "👁" : "").append(x.box ? (x.on ? "☑" : "☐") : x.radio ? (x.on ? "◉" : "○") : x.click ? (x.enabled ? "▷" : "▷꺼짐 ") : "").append(CoachPolicy.cut(s, 40));
         }
-        return "신청서 — 칸 " + c.size() + " · 네모 " + box + " · 동그라미 " + radio + " · 이름 없는 단추 " + blank + " · " + b;
+        StringBuilder q = new StringBuilder(); // 1.42 이름 없는 칸이 무엇으로 읽히는지 (신청이 안 될 때 까닭을 찾으려고)
+        int k = 0;
+        for (int i = 0; i < c.size() && k < 8; i++) {
+            Cell x = c.get(i);
+            if (!x.s().isEmpty() || x.edit || !x.click || x.w() > 400 || x.h() > 200) continue;
+            String t = boxText(c, i);
+            if (t.matches(".*(\\d{3,4}[- ]?\\d{4}|@).*") || t.matches("(예약자|방문자|이름).*|[가-힣]{2,4} ?\\(.*")) t = "?";
+            q.append(k++ == 0 ? " · 빈 단추: " : ", ").append(x.eye ? x.on ? "☑" : "☐" : "▢").append(x.l).append(',').append(x.t).append('‹').append(CoachPolicy.cut(t, 16)).append('›');
+        }
+        return "신청서 — 칸 " + c.size() + " · 네모 " + box + " · 동그라미 " + radio + " · 이름 없는 단추 " + blank + " · " + b + q;
     }
 
     private static boolean icon(Cell x, int W) {
@@ -1582,14 +1601,145 @@ final class CoachStep {
     static String boxText(List<Cell> c, int i) {
         Cell x = c.get(i);
         if (!x.s().isEmpty()) return x.s();
-        int best = -1;
+        int best = -1, rank = 9;
         for (int k = 0; k < c.size(); k++) {
             Cell y = c.get(k);
             if (k == i || y.s().isEmpty() || y.edit || y.box || y.cx() <= x.cx() || Math.abs(y.cy() - x.cy()) > Math.max(x.h(), y.h()) / 2 + 8) continue;
-            if (best < 0 || y.l < c.get(best).l) best = k;
+            // 1.42 (기록 20:32: 뒤에 깔린 가게 화면의 링크가 이 줄에 겹쳐 읽혀, 베이비체어 '[필수]' 칸의 이름이 'catchtable_official'이 되고 건너뛰었다) 칸 오른쪽에서 시작하는 글 → 걸친 글 → 링크 차례로
+            int q = SNS.matcher(y.s()).find() ? 2 : y.l >= x.cx() ? 0 : 1;
+            if (best < 0 || q < rank || q == rank && y.l < c.get(best).l) {
+                best = k;
+                rank = q;
+            }
         }
-        for (int k = i + 1; best < 0 && k < c.size() && k <= i + 3; k++) if (!c.get(k).s().isEmpty() && !c.get(k).box && !c.get(k).edit) best = k;
+        for (int k = i + 1; (best < 0 || rank == 2) && k < c.size() && k <= i + 3; k++) if (!c.get(k).s().isEmpty() && !c.get(k).box && !c.get(k).edit && !SNS.matcher(c.get(k).s()).find() && best < 0) best = k;
         return best < 0 ? "" : c.get(best).s();
+    }
+
+    /**
+     * 1.42 이름을 알 수 없는 네모 칸이 '[필수]' 제목 바로 아래, 제목과 같은 왼쪽 줄에 있으면 그 칸은 꼭 확인할 칸이다 → 부를 이름. 아니면 빈 글.
+     */
+    static String mustName(List<Cell> c, int i, int W) {
+        Cell x = c.get(i);
+        int head = -1;
+        for (int k = 0; k < c.size(); k++) {
+            Cell y = c.get(k);
+            if (k == i || y.box || y.radio || y.edit || y.s().isEmpty() || y.b > x.cy() || SNS.matcher(y.s()).find()) continue;
+            boolean must = y.s().startsWith("[필수]"), title = !section(y.s()).isEmpty() || y.s().startsWith("[선택]");
+            if (!must && !title || Math.abs(y.l - x.l) > W * 0.03) continue;
+            if (head < 0 || y.t > c.get(head).t) head = k;
+        }
+        if (head < 0) return "";
+        String h = c.get(head).s();
+        if (!h.startsWith("[필수]")) return "";
+        int nth = 1;
+        for (int k = 0; k < c.size(); k++) {
+            Cell y = c.get(k);
+            if (k != i && (y.box || y.click && y.s().isEmpty()) && y.t >= c.get(head).b - 4 && y.t < x.t && Math.abs(y.l - x.l) <= W * 0.03 && y.w() <= W * 0.12) nth++;
+        }
+        return "[필수] 확인 칸 " + nth + " ('" + CoachPolicy.cut(h.replaceFirst("^\\[필수\\] ?", ""), 20) + "' 아래)";
+    }
+
+    /** 1.42 '[필수]' 글이 보이는데 그 왼쪽에도 바로 아래에도 누를 네모 칸이 안 읽히는지 → 화면 그림에서 찾아본다. */
+    static boolean wantEyes(List<Cell> c, int W, int H) {
+        for (int i = 0; i < c.size(); i++) {
+            Cell t = c.get(i);
+            if (!t.s().startsWith("[필수]") || t.box || t.radio || t.b > H * 0.82) continue;
+            int left = boxLeft(c, i, W);
+            if (left >= 0 && (c.get(left).box || !covered(c, left, true))) continue;
+            if (left >= 0) return true; // 뒤에 깔린 화면의 단추가 겹쳐 읽혀 눌러도 되는지 알 수 없는 칸
+            boolean under = false;
+            for (int k = 0; k < c.size() && !under; k++) {
+                Cell x = c.get(k);
+                under = k != i && (x.box || x.radio || x.edit || x.click && x.w() < W * 0.5) && !SNS.matcher(x.s()).find() && x.t >= t.t - 4 && x.t - t.b < H * 0.12;
+            }
+            if (!under) return true;
+        }
+        return false;
+    }
+
+    /** 1.42 그림에서 본 네모 칸들을 글 칸들에 보탠다: 이름 없는 단추로 읽힌 칸은 켜졌는지까지, 아예 안 읽힌 칸은 새로. refs 는 나란한 목록(없는 칸은 null). 돌려주는 값: 본 칸 수. */
+    static <T> int merge(List<Cell> c, List<T> refs, List<CoachBox.Seen> seen, int W) {
+        int n = 0;
+        for (CoachBox.Seen z : seen) {
+            int hit = -1;
+            boolean named = false;
+            for (int i = 0; i < c.size(); i++) {
+                Cell x = c.get(i);
+                if (z.cx() < x.l || z.cx() >= x.r || z.cy() < x.t || z.cy() >= x.b) continue;
+                if ((x.box || x.radio) && !x.eye) named = true;
+                if (x.click && x.s().isEmpty() && x.w() <= W * 0.12 && x.h() <= W * 0.12) hit = i;
+            }
+            if (named) continue;
+            if (hit >= 0) {
+                Cell x = c.get(hit);
+                if (z.on == 0) continue;
+                x.box = x.eye = true;
+                x.on = z.on > 0;
+                n++;
+                continue;
+            }
+            Cell x = new Cell();
+            x.l = z.l;
+            x.t = z.t;
+            x.r = z.r;
+            x.b = z.b;
+            x.click = x.box = x.eye = true;
+            x.on = z.on > 0;
+            int at = -1, before = -1; // 같은 줄 오른쪽 글의 바로 앞에 (묶음은 차례로 나눈다)
+            for (int i = 0; i < c.size(); i++) {
+                Cell y = c.get(i);
+                if (y.s().isEmpty() || SNS.matcher(y.s()).find()) continue;
+                if (y.b <= x.t + 4 && Math.abs(y.l - x.l) < W * 0.12 && (before < 0 || y.b >= c.get(before).b)) before = i;
+                if (y.l < x.r - 4 || y.l - x.r > x.w() * 2 || Math.abs(y.cy() - x.cy()) > Math.max(x.h(), y.h()) / 2 + 8) continue;
+                if (at < 0 || y.l < c.get(at).l) at = i;
+            }
+            if (at < 0 && before >= 0) {
+                List<Cell> one = new ArrayList<>(c); // 오른쪽 글도 안 읽히면 '[필수]' 제목 아래의 칸일 때만
+                one.add(x);
+                if (!mustName(one, one.size() - 1, W).isEmpty()) at = before + 1;
+            }
+            if (at < 0) continue;
+            for (Cell y : c) if (y.up >= at) y.up++;
+            c.add(at, x);
+            if (refs != null) refs.add(at, null);
+            n++;
+        }
+        return n;
+    }
+
+    /** 1.42 누른 뒤 신청서가 말없이 다른 자리로 옮겨졌는지 (같은 글들의 자리가 바뀌었거나 다른 부분이 보임). 붙박이 막대·줄어드는 시간은 안 센다. */
+    static boolean slid(List<Cell> was, List<Cell> now) {
+        java.util.Map<String, Integer> at = new java.util.HashMap<>();
+        for (Cell x : was) if (x.s().length() >= 4 && !TICKER.matcher(x.s()).matches()) at.put(x.s(), at.containsKey(x.s()) ? Integer.MIN_VALUE : x.t);
+        int same = 0, moved = 0, fresh = 0;
+        for (Cell x : now) {
+            if (x.s().length() < 4 || TICKER.matcher(x.s()).matches()) continue;
+            Integer t = at.get(x.s());
+            if (t == null) fresh++;
+            else if (t == Integer.MIN_VALUE) continue;
+            else if (Math.abs(t - x.t) > 12) moved++;
+            else same++;
+        }
+        return moved >= 2 || moved + fresh >= 3 && fresh >= 2;
+    }
+
+    /** 1.42 신청서의 왼쪽 줄을 알려 주는 글인지 ('[필수]'·'[선택]'·묶음 제목). */
+    static boolean formLine(Cell x) {
+        return !x.box && !x.edit && (x.s().startsWith("[필수]") || x.s().startsWith("[선택]") || !section(x.s()).isEmpty());
+    }
+
+    /** 1.42 신청서에서 지금 화면 위쪽에 보이는 묶음의 제목 (어디가 비었는지 말해 주려고). */
+    static String place(List<Cell> c, int H) {
+        String out = "";
+        int top = Integer.MAX_VALUE;
+        for (Cell x : c) {
+            String s = x.s();
+            if (x.box || x.edit || x.cy() > H * 0.7 || x.t < H * 0.05 || section(s).isEmpty() && !s.startsWith("[필수]") || section(s).equals("정보") || x.t >= top) continue;
+            top = x.t;
+            out = s;
+        }
+        return CoachPolicy.cut(out, 40);
     }
 
     /** 1.35 글 칸에 이미 적혀 있는지 ('내용을 입력해주세요' 같은 안내 글은 빈 칸). */
@@ -1671,7 +1821,19 @@ final class CoachStep {
             }
         }
         boolean[] out = new boolean[c.size()];
-        for (int i = 0; i < out.length; i++) out[i] = SNS.matcher(boxText(c, i)).find() || m.right > 0 && (c.get(i).cx() < m.left - W * 0.04 || c.get(i).cx() > m.right + W * 0.04);
+        String[] name = new String[c.size()]; // 1.42 칸의 이름. 링크 이름이 잘못 붙었거나 이름이 없는 칸도 '[필수]' 제목 아래면 꼭 확인할 칸이다
+        for (int i = 0; i < out.length; i++) {
+            name[i] = boxText(c, i);
+            boolean sns = SNS.matcher(name[i]).find();
+            if (c.get(i).s().isEmpty() && (sns || name[i].isEmpty())) {
+                String must = mustName(c, i, W);
+                if (!must.isEmpty()) {
+                    name[i] = must;
+                    sns = false;
+                }
+            }
+            out[i] = sns || m.right > 0 && (c.get(i).cx() < m.left - W * 0.04 || c.get(i).cx() > m.right + W * 0.04);
+        }
         // 묶음 나누기: 밀어 올려 제목이 안 보여도 앞에서 본 글로 어느 묶음인지 안다
         String sec = m.sec, ask = m.ask;
         for (int i = 0; i < c.size(); i++) if (!out[i] && m.secOf.containsKey(c.get(i).s())) { // 1.36 그 글보다 앞에 읽힌 이름 없는 칸도 같은 묶음 (전에는 앞 화면의 맨 아래 묶음으로 알았다)
@@ -1709,15 +1871,22 @@ final class CoachStep {
         // 네모 칸들
         java.util.LinkedHashMap<String, List<Integer>> choose = new java.util.LinkedHashMap<>();
         int sign = -1, all = -1; // 체크할 약관 · '모두 동의'
+        boolean here = r.redo && m.slid && m.scans == 0; // 1.42 '예약하기'를 눌렀더니 말없이 옮겨 온 바로 그 화면: '[필수]'라고 안 적혀 있어도 여기의 빈 칸이 빠진 것이다
         for (int i = 0; i < c.size(); i++) {
             Cell x = c.get(i);
-            if (x.edit || covered(c, i)) continue;
+            if (x.edit || !x.eye && covered(c, i, true)) continue; // 그림에서 본 칸은 덮이지 않은 것
             boolean square = x.click && x.s().isEmpty() && x.w() <= W * 0.12 && x.h() <= W * 0.12;
             if (!x.box && !x.radio && !square) continue;
-            String t = boxText(c, i), g = asks[i];
+            String t = name[i], g = asks[i];
             if (out[i]) continue;
+            boolean lack = false;
+            if (here && x.box && !x.on && x.cy() > H * 0.05 && x.cy() < H * 0.78 && !t.startsWith("[선택]") && !AGREE.matcher(t).matches() && !t.matches("다른 ?사람이 ?방문.*") && !secs[i].startsWith("목적") && !CoachBook.pay(t)) {
+                if (m.slidSec == null) m.slidSec = secs[i] + "|" + g;
+                lack = m.slidSec.equals(secs[i] + "|" + g);
+                if (lack && t.isEmpty()) t = "빈 확인 칸 ('" + m.slidAt + "' 쪽)";
+            }
             if (t.isEmpty() || t.startsWith("[선택]") || t.matches("다른 ?사람이 ?방문.*") || t.equals("[필수]")) continue;
-            boolean must = secs[i].endsWith("!") || t.startsWith("[필수]");
+            boolean must = secs[i].endsWith("!") || t.startsWith("[필수]") || lack;
             if (AGREE.matcher(t).matches()) {
                 all = i;
                 continue;
@@ -1725,17 +1894,25 @@ final class CoachStep {
             if (CONSENT.matcher(t).find() && t.length() <= 60 && !secs[i].startsWith("유의") && !secs[i].startsWith("목적")) { // 약관
                 if (!must && !(m.agree.isEmpty() && t.matches("개인 ?정보 ?제 ?3자 ?제공 ?동의"))) continue;
                 if (!CoachBook.pay(t) && !m.agree.contains(t)) m.agree.add(t);
+                if (r.redo && x.eye && !x.on && m.signedBox.contains(t) && m.first("다시|" + t)) { // 1.42 체크했는데 그림에서 보니 꺼져 있음 → 한 번 더
+                    m.signedBox.remove(t);
+                    m.unlit = true;
+                }
                 if (sign < 0 && !x.on && !m.signedBox.contains(t) && !CoachBook.pay(t)) sign = i;
                 continue;
             }
-            if (!must || secs[i].startsWith("목적") || secs[i].startsWith("약관") || secs[i].startsWith("규정") || section(t).length() > 0) continue;
+            if (!must || !lack && (secs[i].startsWith("목적") || secs[i].startsWith("약관") || secs[i].startsWith("규정") || section(t).length() > 0)) continue;
             boolean pickOne = x.radio || CHOICE.matcher(g).find() && !t.matches(".*(다|요|니다)[.!]?$"); // '확인해주세요'는 모두 체크, '골라 주세요'·물음은 고르기
             if (pickOne) {
                 if (!choose.containsKey(g)) choose.put(g, new ArrayList<>());
                 choose.get(g).add(i);
                 continue;
             }
-            if (x.on || r.ticks.contains(t)) continue;
+            if (x.on) continue;
+            if (r.ticks.contains(t)) {
+                if (!r.redo || !x.eye || !m.first("다시|" + t)) continue; // 1.42 신청이 안 됐고 그림에서 보니 꺼져 있음 → 한 번 더
+                m.redone++;
+            }
             return new Move(TICK, i, t);
         }
         for (java.util.Map.Entry<String, List<Integer>> e : choose.entrySet()) {
@@ -1763,7 +1940,7 @@ final class CoachStep {
         m.sec = sec;
         m.ask = ask;
         boolean ok = signed(r);
-        if (ok && sign >= 0) return new Move(TICK, sign, boxText(c, sign)); // 승인받은 약관
+        if (ok && sign >= 0) return new Move(TICK, sign, name[sign]); // 승인받은 약관
         String view = look(c);
         if (!ok) {
             boolean end = view.equals(m.bottom) || m.scans >= 8;
@@ -1774,6 +1951,7 @@ final class CoachStep {
             }
             if (all >= 0 && !c.get(all).on && m.agree.isEmpty() && !CoachBook.pay(boxText(c, all))) m.agree.add(boxText(c, all)); // 낱낱의 약관이 안 보일 때만 '모두 동의'
             if (go < 0) return new Move(ASK, -1, "신청서의 마지막 단추를 못 찾았어요. 화면을 봐 주세요.");
+            if (r.redo && m.slid && !m.unlit && r.ticks.size() + m.redone <= m.had) return new Move(ASK, -1, stuck(c.get(go).s(), m)); // 1.42 끝까지 다시 봐도 빠진 것을 못 찾음 → 같은 단추를 또 누르지 않는다
             if (r.redo && m.agree.isEmpty()) return new Move(ASK, -1, "'" + c.get(go).s() + "'를 눌렀는데 신청서가 그대로예요. 화면에서 빠진 것이 있는지 봐 주신 뒤 '이어서 해 줘'라고 해 주세요.");
             if (CoachBook.pay(c.get(go).s())) return new Move(PRESS, go, "'" + c.get(go).s() + "' (결제 단추)"); // click() 이 누르지 않고 멈춘다
             if (!lit && m.agree.isEmpty()) return new Move(ASK, -1, "신청서에 더 채울 것이 있어서 '" + c.get(go).s() + "' 단추가 아직 꺼져 있어요. 열어 둔 화면에서 채워 주신 뒤 '이어서 해 줘'라고 해 주세요.");
@@ -1791,6 +1969,12 @@ final class CoachStep {
         if (!lit && m.grey++ < 3) return new Move(WAIT, -1, "예약 단추가 켜지기를 기다림");
         if (!lit) return new Move(ASK, -1, "신청서에 더 채울 것이 있어서 '" + c.get(go).s() + "' 단추가 아직 꺼져 있어요. 열어 둔 화면에서 채워 주신 뒤 '이어서 해 줘'라고 해 주세요.");
         return m.first("신청") ? new Move(PRESS, go, "'" + c.get(go).s() + "' (신청서의 마지막 단추)") : null;
+    }
+
+    /** 1.42 눌러도 신청이 안 되고 빠진 것도 못 찾았을 때 하는 말. */
+    static String stuck(String go, Mem m) {
+        return "'" + go + "'를 눌러도 캐치테이블이 신청을 받지 않아요. " + (m.slidAt.isEmpty() ? "신청서에" : "'" + m.slidAt + "' 쪽에")
+                + " 꼭 체크해야 하는 칸이 비어 있는 것 같은데 제가 못 찾았어요. 뒤 화면에서 그 칸을 눌러 주신 뒤 '이어서 해 줘'라고 해 주시면 바로 신청할게요.";
     }
 
     /** 그 글의 바로 왼쪽에 네모 칸이 있는지. */

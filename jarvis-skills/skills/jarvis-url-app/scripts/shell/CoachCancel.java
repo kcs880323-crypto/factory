@@ -412,6 +412,15 @@ final class CoachCancel {
         return its.isEmpty() ? 0 : -1;
     }
 
+    private static final Pattern EMPTY = Pattern.compile("내 ?주변 ?맛집 ?찾기|(예정된|예약|방문 ?예정).{0,10}(없어요|없습니다|없네요|비어).*");
+
+    /** 1.42 (기록 20:33:02) 예약이 하나도 없을 때 나오는 예약 목록인지. */
+    static boolean empty(List<Cell> c) {
+        if (!listPage(c)) return false;
+        for (Cell x : c) if (EMPTY.matcher(x.s()).matches()) return true;
+        return false;
+    }
+
     static boolean listPage(List<Cell> c) {
         return has(c, PLANNED) && (has(c, VISITED) || has(c, DROPPED)) || has(c, MINE);
     }

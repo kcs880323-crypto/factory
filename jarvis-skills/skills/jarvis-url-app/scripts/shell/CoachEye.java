@@ -31,8 +31,12 @@ final class CoachEye {
         int[] frame; // 앱 창이 놓인 자리 {l,t,r,b} (그 밖은 까맣다)
         final List<int[]> cover = new ArrayList<>(); // 까맣게 덮은 자리들 (자판·알림·다른 앱)
 
+        int[] px; // 1.42 폰 안에서만 볼 부분의 점들 (있으면 b64 는 만들지 않는다 — 보낼 그림이 없다)
+        int pw, ph, pl, pt; // 그 부분의 크기(점) · 화면에서의 왼쪽 위
+        double k = 1; // 화면 1칸이 몇 점인지
+
         boolean ok() {
-            return !b64.isEmpty();
+            return !b64.isEmpty() || px != null;
         }
 
         String size() {

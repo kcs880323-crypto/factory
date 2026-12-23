@@ -1119,6 +1119,7 @@ final class CoachBook {
         if (!r.note.isEmpty()) b.append(r.note).append("\n");
         b.append(r.appLabel).append("에서 '").append(CoachPolicy.cut(button, 30)).append("'을(를) 누르려고 해요.\n화면에서 확인: ")
                 .append(seen(r, all)).append(seen(r, all).contains("❓") ? "\n❓는 화면에서 못 찾은 것 — 뒤 화면을 봐 주세요." : "");
+        if (r.redo) b.append("\n⚠ 방금 신청이 안 받아져서 신청서를 다시 살펴봤어요 — 아래대로 다시 신청할게요."); // 1.42
         if (!r.ticks.isEmpty()) {
             b.append("\n꼭 확인할 것에 체크해 뒀어요:");
             for (int i = 0; i < r.ticks.size() && i < 8; i++) b.append("\n· ").append(CoachPolicy.cut(r.ticks.get(i), 70));

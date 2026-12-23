@@ -34,6 +34,7 @@ final class CoachCam {
         Rect root = new Rect(), frame = new Rect();
         int W, H;
         List<Rect> cover;
+        Rect part; // 1.42 이 부분만, 점 그대로 (폰 안에서 보고 버린다. 보낼 그림은 만들지 않는다)
         Runnable hide, show; // 안드로이드 11~13: 찍는 동안 코치 얼굴·말풍선을 감춘다
     }
 
@@ -139,6 +140,10 @@ final class CoachCam {
                 return;
             }
             int bw = soft.getWidth(), bh = soft.getHeight();
+            if (q.part != null) {
+                part(soft, q, p, window);
+                return;
+            }
             if (!window) { // 화면 전체를 찍었으면 그 크기가 진짜 화면 크기
                 p.W = bw;
                 p.H = bh;
@@ -148,7 +153,7 @@ final class CoachCam {
             out.eraseColor(Color.BLACK);
             Canvas c = new Canvas(out);
             c.scale((float) f[0] / p.W, (float) f[1] / p.H);
-            Rect in = !q.root.isEmpty() && (q.frame.isEmpty() || Math.abs(q.root.width() - bw) + Math.abs(q.root.height() - bh) <= Math.abs(q.frame.width() - bw) + Math.abs(q.frame.height() - bh)) ? q.root : q.frame;
+            Rect in = place(q, bw, bh);
             Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
             if (window) {
                 int[] at = CoachEye.place(bw, bh, in.left, in.top, in.right, in.bottom);
@@ -187,6 +192,39 @@ final class CoachCam {
             for (Bitmap x : new Bitmap[]{hard, soft, out, tiny}) if (x != null && !x.isRecycled()) x.recycle();
             hb.close();
         }
+    }
+
+    /** 찍힌 창 그림이 놓일 자리: 크기가 더 비슷한 쪽 (앱 화면·앱 창). */
+    private static Rect place(Shot q, int bw, int bh) {
+        return !q.root.isEmpty() && (q.frame.isEmpty() || Math.abs(q.root.width() - bw) + Math.abs(q.root.height() - bh) <= Math.abs(q.frame.width() - bw) + Math.abs(q.frame.height() - bh)) ? q.root : q.frame;
+    }
+
+    /** 1.42 신청서의 네모 칸을 보려고 그 부분의 점만 읽는다. */
+    private static void part(Bitmap b, Shot q, CoachEye.Pic p, boolean window) {
+        int bw = b.getWidth(), bh = b.getHeight();
+        int left = 0, top = 0;
+        double k = 1;
+        if (window) {
+            Rect in = place(q, bw, bh);
+            int[] at = CoachEye.place(bw, bh, in.left, in.top, in.right, in.bottom);
+            left = at[0];
+            top = at[1];
+            if (at[2] > at[0]) k = (double) bw / (at[2] - at[0]);
+        }
+        int l = Math.max(0, (int) ((q.part.left - left) * k)), t = Math.max(0, (int) ((q.part.top - top) * k));
+        int r = Math.min(bw, (int) Math.ceil((q.part.right - left) * k)), z = Math.min(bh, (int) Math.ceil((q.part.bottom - top) * k));
+        if (r - l < 6 || z - t < 6) {
+            p.why = "볼 자리가 그림 밖";
+            return;
+        }
+        int[] px = new int[(r - l) * (z - t)];
+        b.getPixels(px, 0, r - l, l, t, r - l, z - t);
+        p.pw = r - l;
+        p.ph = z - t;
+        p.pl = left + (int) Math.round(l / k);
+        p.pt = top + (int) Math.round(t / k);
+        p.k = k;
+        p.px = px;
     }
 
     private static byte[] gray(Bitmap b) {

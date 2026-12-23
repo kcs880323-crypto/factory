@@ -32,6 +32,11 @@ public class CatchApp implements Phone {
 
     // 1.39 poster: 글자로는 하나도 안 읽히는 그림 광고가 그 화면(shop·sheet·form)을 덮는다. 닫기(X)는 그림 속에만 있다
     public String poster = "";
+    // 1.42 (기록 2026-12-23 20:32: 베이비체어 '[필수]'를 건너뛰고 예약하기만 두 번) 실제 신청서: 네모 칸은 이름 없는 단추로 읽히고, 뒤에 깔린 가게 화면의 링크가 그 줄에 겹쳐 읽힌다.
+    // 빠진 것이 있으면 캐치테이블은 아무 말 없이 그 자리로 화면만 올린다. nobox 네모 칸이 아예 안 읽힘(그림으로만 보임) · skips 처음 몇 번의 체크 누르기가 사라짐
+    // unsaid '[필수]'라는 글이 없는데도 꼭 체크해야 하는 칸
+    public boolean behind, nobox, unsaid;
+    public int skips;
     boolean posterUp;
     static final int[] X = {1080, 330, 1180, 430};
 
@@ -49,6 +54,22 @@ public class CatchApp implements Phone {
             }
             g.setColor(new java.awt.Color(255, 130, 0));
             g.fillRect(X[0], X[1], X[2] - X[0], X[3] - X[1]);
+        } else if (page.equals("form")) { // 1.42 신청서의 네모 칸과 글 줄
+            build();
+            for (Map.Entry<int[], String> e : drawn.entrySet()) {
+                int[] b = e.getKey();
+                boolean c = on.contains(e.getValue());
+                g.setColor(c ? new java.awt.Color(255, 61, 0) : new java.awt.Color(200, 203, 208));
+                g.fillRoundRect(b[0], b[1], b[2] - b[0], b[3] - b[1], 12, 12);
+                g.setColor(java.awt.Color.WHITE);
+                if (!c) g.fillRoundRect(b[0] + 3, b[1] + 3, b[2] - b[0] - 6, b[3] - b[1] - 6, 10, 10);
+                else {
+                    g.setStroke(new java.awt.BasicStroke(5));
+                    g.drawPolyline(new int[]{b[0] + 13, b[0] + 22, b[0] + 38}, new int[]{b[1] + 26, b[1] + 35, b[1] + 16}, 3);
+                }
+                g.setColor(new java.awt.Color(60, 60, 60));
+                for (int k = 0; k < 24; k++) g.fillRect(130 + k * 36, b[1] + 10 + k % 3, 26, 28);
+            }
         }
         return i;
     }
@@ -115,6 +136,15 @@ public class CatchApp implements Phone {
     boolean loaded, asked;
     final Set<String> on = new LinkedHashSet<>();
     final List<AccessibilityNodeInfo> tabs = new ArrayList<>();
+    static final String[] ONE = {"[필수] 베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다."};
+    static final String PRIVACY = "[필수] 개인정보 제3자 제공 동의 (와드)";
+
+    static final String[] UNSAID = {"베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다."};
+
+    String[] must() {
+        return unsaid ? UNSAID : behind ? ONE : MUST;
+    }
+
     static final String[] MUST = {"[필수] 예약 시간 10분 경과 시 자동 취소됩니다.", "[필수] 최대 이용 시간은 2시간입니다.", "[필수] 주차는 2시간 무료입니다."};
 
     CatchApp(MapApp map) {
@@ -166,7 +196,7 @@ public class CatchApp implements Phone {
         mine.step();
         if (hand && holed() && page.equals("form") && next == null && System.currentTimeMillis() - holeFrom > 9000) {
             ev.add("찰스님이 직접 체크하고 [예약하기]를 누름");
-            on.addAll(Arrays.asList(MUST));
+            on.addAll(Arrays.asList(must()));
             holeFrom = 0;
             go("saving", 300);
         }
@@ -294,14 +324,24 @@ public class CatchApp implements Phone {
 
     void check(AccessibilityNodeInfo root, String t, int y) {
         if (y < 220 || y > H - 260) return;
-        AccessibilityNodeInfo x = btn(root, nostate ? "" : t, null, 60, y, 110, y + 50, () -> {
+        drawn.put(new int[]{60, y, 110, y + 50}, t);
+        AccessibilityNodeInfo x = btn(root, nostate || behind ? "" : t, null, 60, y, 110, y + 50, () -> {
+            if (skips > 0) {
+                skips--;
+                ev.add("체크 누르기가 사라짐 '" + t + "'");
+                return;
+            }
             if (!on.remove(t)) on.add(t);
             hole("tick");
             ev.add((on.contains(t) ? "체크 '" : "체크 끔 '") + t + "'");
         });
-        x.checkable = !nostate;
+        if (nobox) { // 읽히지는 않지만 손가락으로는 눌린다
+            x.click = false;
+            cards.put(x, () -> x.performAction(16));
+        }
+        x.checkable = !nostate && !behind && !nobox;
         x.checked = on.contains(t);
-        x.cls = nostate ? "android.view.View" : "android.widget.CheckBox";
+        x.cls = nostate || behind || nobox ? "android.view.View" : "android.widget.CheckBox";
         if (t.startsWith("[")) { // 실제 화면: '[필수] ' 와 나머지가 따로 떨어진 칸
             root.add(n(t.substring(0, 5) + "\u00a0", null, 130, y, 240, y + 50));
             root.add(n(t.substring(5), null, 240, y, 1100, y + 50));
@@ -325,6 +365,7 @@ public class CatchApp implements Phone {
     AccessibilityNodeInfo build() {
         step();
         cards.clear();
+        drawn.clear();
         AccessibilityNodeInfo root = n(null, null, 0, 0, W, H);
         root.cls = "android.webkit.WebView";
         if (page.equals("blank") || page.equals("formload") || posterUp) return root;
@@ -618,8 +659,10 @@ public class CatchApp implements Phone {
             y += 120;
             if (!nochk) {
                 y = line(root, "매장 유의사항", y);
-                y = line(root, "[필수] 확인해주세요.", y);
-                for (String m : MUST) {
+                y = line(root, unsaid ? "확인해주세요." : "[필수] 확인해주세요.", y);
+                for (String m : must()) {
+                    if (behind && y > 220 && y < H - 260) btn(root, "catchtable_official", null, 24, y - 12, 300, y + 62, () -> ev.add("⚠ 뒤에 깔린 링크를 누름"));
+                    if (behind) noteAt = y + off;
                     check(root, m, y);
                     y += 110;
                 }
@@ -640,6 +683,14 @@ public class CatchApp implements Phone {
             }
             y = line(root, "고객 요청사항", y);
             y += 700;
+            if (behind) {
+                for (String m : new String[]{"모두 동의합니다.", PRIVACY, "[선택] 미식 성향 정보 제3자 제공 동의"}) {
+                    check(root, m, y);
+                    y += 110;
+                }
+                y = line(root, "결제 대행 서비스 이용약관 고지", y);
+                y = line(root, "위 내용을 확인하였으며, 결제에 동의합니다.", y);
+            }
             if (agree) {
                 check(root, "모두 동의합니다.", y);
                 y += 110;
@@ -658,10 +709,16 @@ public class CatchApp implements Phone {
                 event.run();
                 return true;
             };
-            boolean ok = (nochk || on.containsAll(Arrays.asList(MUST))) && (!agree || late || on.contains("모두 동의합니다.")) && (!ask || !answer.isEmpty());
+            boolean ok = (nochk || on.containsAll(Arrays.asList(must()))) && (!behind || on.contains(PRIVACY)) && (!agree || late || on.contains("모두 동의합니다.")) && (!ask || !answer.isEmpty());
             if (toast > System.currentTimeMillis()) root.add(n("필수 약관에 동의해 주세요.", null, 300, 1500, 900, 1560));
             AccessibilityNodeInfo go = btn(root, pay ? "40,000원 결제하기" : "예약하기", null, 60, 1820, 1180, 1930, () -> {
                 if (!ok) {
+                    if (behind) { // 실제 사이트: 켜진 단추로 보이고, 눌러도 알림 없이 빠진 칸으로 화면만 올라간다
+                        off = Math.max(0, Math.min(max, noteAt - 400));
+                        ev.add("신청이 안 됨 — 말없이 빠진 칸으로 화면만 올라감");
+                        event.run();
+                        return;
+                    }
                     ev.add("꺼진 예약하기 누름");
                     return;
                 }
@@ -694,8 +751,9 @@ public class CatchApp implements Phone {
         return root;
     }
 
-    int max;
+    int max, noteAt;
     long toast;
+    final Map<int[], String> drawn = new LinkedHashMap<>(); // 그림에 그릴 네모 칸 {l, t, r, b} → 글
     String answer = "";
 
     int line(AccessibilityNodeInfo root, String t, int y) {

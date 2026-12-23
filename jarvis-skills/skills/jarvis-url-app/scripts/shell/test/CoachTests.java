@@ -109,6 +109,121 @@ public class CoachTests {
     /** 1.39 찰스님 "카톡이나 문자 등은 엔비디아·오픈라우터 AI 외부로 나가지 않게 관리". */
     /** 1.40 기록 17:22 '안 넘어감 6 (위로 · 668~674/678 · 찾는 것 466번째) → 고름 0/4'. */
     /** 1.41 (기록 20:06:12) 코치의 손짓이 코치의 단추를 누르지 않게. */
+    /** 네모 칸 하나를 그린다. how: 0 빈 칸(옅은 테두리) · 1 켜진 칸(주황 + 흰 ✓) · 2 옅은 회색 ✓ 만 (꺼진 모양) · 3 검정으로 켜진 칸 */
+    private static void box(int[] px, int w, int l, int t, int s, int how) {
+        int line = how == 1 ? 0xffff3d00 : how == 3 ? 0xff222222 : 0xffd5d8dc;
+        for (int y = 0; y < s; y++) for (int x = 0; x < s; x++) {
+            boolean corner = (x < 3 || x >= s - 3) && (y < 3 || y >= s - 3), edge = x < 3 || y < 3 || x >= s - 3 || y >= s - 3;
+            boolean mark = Math.abs(y - s * 0.62 + Math.abs(x - s * 0.42) * 0.8) < 3 && x > s * 0.2 && x < s * 0.8;
+            if (corner) continue;
+            if (how == 1 || how == 3) px[(t + y) * w + l + x] = mark ? 0xffffffff : line;
+            else if (edge || how == 2 && mark) px[(t + y) * w + l + x] = line;
+        }
+    }
+
+    private static void v142box() {
+        System.out.println("1.42 신청서의 빈 필수 칸 (찰스님 기록 20:32 — 베이비체어 '[필수]'를 건너뛰고 예약하기만 두 번)");
+        int w = 600, h = 400;
+        int[] px = new int[w * h];
+        java.util.Arrays.fill(px, 0xffffffff);
+        box(px, w, 40, 30, 50, 0);
+        box(px, w, 40, 120, 50, 1);
+        box(px, w, 40, 210, 50, 2);
+        box(px, w, 40, 300, 50, 3);
+        for (int k = 0; k < 12; k++) for (int y = 0; y < 34; y++) for (int x = 0; x < 26; x++) if ((x * 7 + y * 3 + k) % 5 < 2 || y < 3 && k % 2 == 0) px[(38 + y) * w + 120 + k * 34 + x] = 0xff333333; // 글자
+        for (int y = 0; y < 50; y++) for (int x = 0; x < 50; x++) if (Math.abs(Math.hypot(x - 25, y - 25) - 22) < 2) px[(120 + y) * w + 400 + x] = 0xff888888; // 둥근 체크 칸
+        java.util.List<CoachBox.Seen> l = CoachBox.find(px, w, h, 35, 85);
+        String got = "";
+        for (CoachBox.Seen z : l) got += z.l + "," + z.t + ":" + z.on + " ";
+        check("그림에서 네모 칸(둥근 칸도)만 찾고 켜졌는지 봄 (글자는 아님)", got.trim().equals("40,30:-1 40,120:1 402,122:-1 40,210:-1 40,300:1"), got);
+        check("아무것도 안 그려진 자리는 모름", CoachBox.read(px, w, h, 200, 200, 250, 250).on == 0, "");
+        CoachBox.Seen big = CoachBox.at(px, w, h, 20, 100, 110, 190, 35, 85);
+        check("누를 자리가 그림보다 넓어도 그 안의 네모 칸을 봄", big.on == 1 && big.l == 40 && big.t == 120, big.l + "," + big.t + ":" + big.on);
+        java.util.Arrays.fill(px, 0xff15171a); // 어두운 화면
+        box(px, w, 40, 30, 50, 0);
+        for (int y = 0; y < 50; y++) for (int x = 0; x < 50; x++) if (x > 2 && y > 2 && x < 47 && y < 47) px[(30 + y) * w + 40 + x] = 0xff15171a;
+        box(px, w, 40, 120, 50, 1);
+        check("어두운 화면에서도", CoachBox.read(px, w, h, 40, 30, 90, 80).on == -1 && CoachBox.read(px, w, h, 40, 120, 90, 170).on == 1, CoachBox.read(px, w, h, 40, 30, 90, 80).on);
+
+        // 뒤에 깔린 가게 화면의 링크가 그 줄에 겹쳐 읽힌다
+        String link = "catchtable_official@20,640,300,720*", head = "[필수] 확인해주세요.@40,560,700,610", item = "[필수] 베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다.@100,650,900,720", go = "예약하기@40,1900,1040,2000*!";
+        CoachBook.Req r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.mem.time = r.mem.people = r.mem.date = r.mem.sheet = true;
+        java.util.List<CoachStep.Cell> c = cs(java.util.Arrays.asList(link, "예약 정보@40,120,400,170", "내일 (목) · 오후 1시 · 4명@40,190,700,240", "매장 유의사항@40,480,400,530", head, "@40,655,90,705*", item, go));
+        CoachStep.Move m = CoachStep.next(r, c, 1080, 2300, r.mem, D23);
+        check("겹쳐 읽힌 링크가 아니라 제 글로 알고 체크", m != null && m.kind.equals(CoachStep.TICK) && m.why.startsWith("[필수] 베이비체어"), m == null ? "없음" : m.kind + " " + m.why);
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.mem.time = r.mem.people = r.mem.date = r.mem.sheet = true;
+        c = cs(java.util.Arrays.asList(link, "예약 정보@40,120,400,170", "내일 (목) · 오후 1시 · 4명@40,190,700,240", "매장 유의사항@40,480,400,530", head, "@40,655,90,705*", go));
+        m = CoachStep.next(r, c, 1080, 2300, r.mem, D23);
+        check("글이 안 읽혀도 '[필수]' 제목 아래의 칸이면 체크", m != null && m.kind.equals(CoachStep.TICK) && m.why.contains("[필수] 확인 칸 1"), m == null ? "없음" : m.kind + " " + m.why);
+
+        c = cs(java.util.Arrays.asList("예약 정보@40,120,400,170", "매장 유의사항@40,480,400,530", head, "@40,655,90,705*", item, "가게 소식 보기@20,640,300,720*", go));
+        check("뒤 화면의 다른 단추가 칸 위에 겹쳐 읽히면 눈으로 봄", CoachStep.wantEyes(c, 1080, 2300), "");
+        CoachBox.Seen on = new CoachBox.Seen();
+        on.l = 40;
+        on.t = 655;
+        on.r = 90;
+        on.b = 705;
+        on.on = -1;
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.mem.time = r.mem.people = r.mem.date = r.mem.sheet = true;
+        CoachStep.merge(c, null, java.util.Collections.singletonList(on), 1080);
+        m = CoachStep.next(r, c, 1080, 2300, r.mem, D23);
+        check("눈으로 보인 칸이면 체크", m != null && m.kind.equals(CoachStep.TICK) && m.why.startsWith("[필수] 베이비체어"), m == null ? "없음" : m.kind + " " + m.why);
+
+        // 네모 칸이 아예 안 읽힘 → 그림에서 본 것을 보탠다
+        c = cs(java.util.Arrays.asList("예약 정보@40,120,400,170", "매장 유의사항@40,480,400,530", head, item, go));
+        check("'[필수]' 글은 있는데 칸이 없으면 눈으로 봄", CoachStep.wantEyes(c, 1080, 2300), "");
+        CoachBox.Seen z = new CoachBox.Seen();
+        z.l = 40;
+        z.t = 655;
+        z.r = 90;
+        z.b = 705;
+        z.on = -1;
+        java.util.List<String> refs = new java.util.ArrayList<>(java.util.Arrays.asList("a", "b", "c", "d", "e"));
+        int n = CoachStep.merge(c, refs, java.util.Collections.singletonList(z), 1080);
+        check("그 줄의 글 바로 앞에 보탬 (나란한 목록도 같이)", n == 1 && c.size() == 6 && c.get(3).eye && c.get(3).box && !c.get(3).on && refs.size() == 6 && refs.get(3) == null && refs.get(4).equals("d") && CoachStep.boxText(c, 3).startsWith("[필수] 베이비체어"), n + " " + c.size());
+        check("보탠 뒤에는 더 찍지 않음", !CoachStep.wantEyes(c, 1080, 2300), "");
+        z.l = 700;
+        z.r = 750;
+        z.t = 1300;
+        z.b = 1350;
+        check("글도 제목도 없는 곳의 네모는 칸이 아님", CoachStep.merge(c, refs, java.util.Collections.singletonList(z), 1080) == 0, "");
+        java.util.List<CoachStep.Cell> real = real(CoachScreens.CTR_IN2);
+        CoachStep.tidy(real);
+        check("칸이 잘 읽히는 신청서에서는 찍지 않음 (느려지지 않게)", !CoachStep.wantEyes(real, 411, 850), "");
+
+        // 눌렀는데 말없이 화면만 옮겨짐
+        java.util.List<CoachStep.Cell> low = cs(java.util.Arrays.asList("06@300,60,340,90", "고객 요청사항@40,300,400,350", "모두 동의합니다.@100,900,500,950", "결제 대행 서비스 이용약관 고지@40,1200,700,1250", go));
+        java.util.List<CoachStep.Cell> tick = cs(java.util.Arrays.asList("05@300,60,340,90", "고객 요청사항@40,300,400,350", "모두 동의합니다.@100,900,500,950", "결제 대행 서비스 이용약관 고지@40,1200,700,1250", go));
+        c = cs(java.util.Arrays.asList("05@300,60,340,90", "매장 유의사항@40,300,400,350", "확인해주세요.@40,380,700,430", "@40,475,90,525*", "베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다.@100,470,900,530", "고객 요청사항@40,900,400,950", go));
+        check("시간만 줄어든 것은 옮겨진 것이 아님 · 다른 부분이 보이면 옮겨진 것", !CoachStep.slid(low, tick) && CoachStep.slid(low, c), "");
+        check("멈춘 자리의 이름", CoachStep.place(c, 2300).equals("매장 유의사항"), CoachStep.place(c, 2300));
+        r = req("문정송도갈비", "2026-12-24", "13:00", 4);
+        r.mem.time = r.mem.people = r.mem.date = r.mem.sheet = r.mem.form = true;
+        r.redo = r.mem.slid = true;
+        r.mem.had = 0;
+        r.mem.slidAt = "매장 유의사항";
+        c.get(3).box = c.get(3).eye = true;
+        m = CoachStep.next(r, c, 1080, 2300, r.mem, D23);
+        check("'[필수]'라고 안 적혀 있어도 화면이 멈춘 자리의 빈 칸이 빠진 것", m != null && m.kind.equals(CoachStep.TICK) && m.why.startsWith("베이비체어"), m == null ? "없음" : m.kind + " " + m.why);
+        c.get(3).on = true;
+        r.mem.bottom = CoachStep.look(c);
+        m = CoachStep.next(r, c, 1080, 2300, r.mem, D23);
+        check("끝까지 봐도 빠진 것이 없으면 또 누르지 않고 어디인지 말함", m != null && m.kind.equals(CoachStep.ASK) && m.why.contains("'매장 유의사항' 쪽"), m == null ? "없음" : m.kind + " " + m.why);
+        r.ticks.add("베이비체어");
+        r.mem.agree.add("[필수] 개인정보 제3자 제공 동의");
+        m = CoachStep.next(r, c, 1080, 2300, r.mem, D23);
+        check("빠진 칸을 채웠으면 다시 여쭙고 신청", m != null && m.kind.equals(CoachStep.SIGN) && CoachBook.confirmText(r, "예약하기", "").contains("신청이 안 받아져서"), m == null ? "없음" : m.kind + " " + m.why);
+
+        // 기록 20:33:02 의 빈 예약 목록
+        c = cs(java.util.Arrays.asList("마이다이닝@40,100,300,150", "나의 예약@40,200,300,250*", "나의 알림@320,200,600,250*", "방문예정@40,300,250,350*", "방문완료@270,300,480,350*", "취소/노쇼@500,300,720,350*", "내 주변 맛집 찾기@300,900,780,980*"));
+        check("빈 예약 목록 = 예약이 안 들어감", CoachCancel.empty(c), "");
+        c = cs(java.util.Arrays.asList("방문예정@40,300,250,350*", "방문완료@270,300,480,350*", "취소/노쇼@500,300,720,350*", "D-1예약@40,400,300,450", "캘린더 추가@40,500,300,550*", "저녁에 가기 좋은 근처 맛집@40,900,700,950"));
+        check("예약이 있는 목록은 빈 목록이 아님", !CoachCancel.empty(c), "");
+    }
+
     static void v141hand() throws Exception {
         System.out.println("1.41 코치의 손짓과 코치의 단추");
         check("말풍선 안의 자리는 가려진 곳", CoachHand.covers(300, 1200, 700, 560, 470, 1660, 28), "");
@@ -3728,6 +3843,7 @@ public class CoachTests {
         v140book();
         v140files();
         v141hand();
+        v142box();
         v128();
         v129();
         v132();
