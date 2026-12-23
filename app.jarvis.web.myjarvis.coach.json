@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 39,
- "version_name": "1.39",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v39.bin",
- "sha256": "36ac865797d5f5eb5d4e6d07f92d4f4452206f751e8fc9d2910916de997c281d",
- "size": 829009,
- "notes": "화면 보기 개선, 대화 내용 보호 강화, 예약 중 막힘 줄임",
- "published_at": "2026-12-23 10:23",
+ "version_code": 40,
+ "version_name": "1.40",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v40.bin",
+ "sha256": "218c6680788a3cf849825c074c0937d01ef36c2f2b43a560bea77d95bc1ab988",
+ "size": 837201,
+ "notes": "말이 끝날 때까지 듣기, 식당 예약 말 더 잘 알아듣기, 긴 파일 목록 정리 고침",
+ "published_at": "2026-12-23 10:59",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "43a93fcb5bd82d427280ea91b4c904d6595d7ae7ff55f7d25eeb1040a6fcb73c"
+ "apk_sha256": "96b907a9f295f83709e60d18a0926640421665c694229de3dbae1a5d01fc7e2e"
 }
