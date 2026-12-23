@@ -1009,10 +1009,13 @@ public class CoachService extends AccessibilityService {
     private void gather(AccessibilityNodeInfo root, List<AccessibilityNodeInfo> all, List<Boolean> interactive, int most, int how) {
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         q.add(root);
+        ArrayDeque<int[]> clip = new ArrayDeque<>(); // 1.45 q 와 나란히: 옆으로 미는 줄의 왼쪽·오른쪽 끝
+        clip.add(new int[]{Integer.MIN_VALUE, Integer.MAX_VALUE});
         int seen = 0;
         Rect r = new Rect();
         while (!q.isEmpty() && seen < most) {
             AccessibilityNodeInfo n = q.poll();
+            int[] in = clip.poll();
             seen++;
             if (n == null) continue;
             boolean ok = n.isVisibleToUser();
@@ -1024,13 +1027,23 @@ public class CoachService extends AccessibilityService {
             boolean act = n.isClickable() || n.isEditable();
             boolean hasText = (n.getText() != null && n.getText().length() > 0)
                     || (n.getContentDescription() != null && n.getContentDescription().length() > 0);
+            if (ok && (act || hasText) && in[1] != Integer.MAX_VALUE) { // 줄 밖으로 넘쳐 안 보이는 칸은 PC 에도 보내지 않는다
+                n.getBoundsInScreen(r);
+                ok = r.isEmpty() || r.centerX() >= in[0] && r.centerX() <= in[1];
+            }
+            if (n.isScrollable()) {
+                n.getBoundsInScreen(r);
+                if (r.width() >= 48) in = new int[]{Math.max(in[0], r.left), Math.min(in[1], r.right)};
+            }
             if (ok && (act || hasText)) {
                 all.add(n);
                 interactive.add(act);
             }
             for (int i = 0; i < n.getChildCount(); i++) {
                 AccessibilityNodeInfo c = n.getChild(i);
-                if (c != null) q.add(c);
+                if (c == null) continue;
+                q.add(c);
+                clip.add(in);
             }
         }
     }
@@ -1657,6 +1670,12 @@ public class CoachService extends AccessibilityService {
         // 1.31 하던 일을 이어서 하는 말인지 ('다시 해 봐'·'아니 1.26은 남겨 둬'·'어제 것만')
         final CoachTalk.Task prev = task;
         Map<String, String> al = aliases(this);
+        if (!fromTip && CoachPolicy.ack(text) && (prev == null || !prev.end.matches(".*(\\?|까요|하세요|주세요).*"))) { // 1.45 (기록 23:17:22 '알겠어'에 보시던 메일을 닫음) 대답일 뿐 시키는 말이 아니다
+            log("길", "대답 — 할 일 없음");
+            endTalk();
+            ui(() -> showMessage("👋 네", "필요하실 때 불러 주세요.", true));
+            return;
+        }
         if (!fromTip && CoachPolicy.stopTalk(text)) {
             task = null;
             log("길", "그만하기");
@@ -2946,7 +2965,8 @@ public class CoachService extends AccessibilityService {
                 if (formStuck) { // 1.32 (기록 00:11:51~00:14:10) 고르는 창에서 PC 는 '검색어 입력'·'닫기'·'오늘'만 되풀이했다
                     formStuck = false;
                     String need = CoachStep.need(cmd.book, cmd.book.mem);
-                    String h = cmd.book.mem.title.isEmpty() ? selfHelp(cmd, s, need) : null; // 자리·메뉴가 여럿이면 AI 가 고르지 않고 찰스님께 묻는다
+                    if (cmd.book.mem.unread && !cmd.book.mem.time && eyeTried.add("고르는 창" + s.pkg + s.sig)) eye = look(cmd, s, "시간표가 글로 안 읽힘"); // 1.45 글로 묻는 15초를 건너뛴다
+                    String h = eye != null ? null : cmd.book.mem.title.isEmpty() ? selfHelp(cmd, s, need) : null; // 자리·메뉴가 여럿이면 AI 가 고르지 않고 찰스님께 묻는다
                     if (h == null && cmd.book.mem.title.isEmpty() && eyeTried.add("고르는 창" + s.pkg + s.sig)) eye = look(cmd, s, "고르는 창에서 막힘"); // 1.39 포기하기 전에 눈으로 한 번
                     if (h == null && eye == null) return CoachBook.CHOOSE_END + need;
                     if (h != null && !h.isEmpty()) return h;
@@ -3118,7 +3138,7 @@ public class CoachService extends AccessibilityService {
                 return CoachPolicy.messenger(s.pkg, s.label) ? "🔒 PC 자비스가 이 대화 앱 화면을 아직 막고 있어요 — 풀어 달라고 부탁해 뒀어요."
                         : "🔒 보호하는 화면이라 멈췄어요.";
             }
-            String say = o.optString("say", "");
+            String say = CoachPolicy.korean(o.optString("say", ""));
             if (!o.optBoolean("ok", true) && noAnswer.isEmpty()) return say.isEmpty() ? "이 일은 할 수 없다고 해요." : say;
             if (!say.isEmpty() && noAnswer.isEmpty()) progress(say);
             List<CoachPolicy.Action> acts = CoachPolicy.actions(o.optJSONArray("actions"));
@@ -4233,6 +4253,8 @@ public class CoachService extends AccessibilityService {
     private volatile CoachEye.Pic idle; // 1.44 계획을 묻던 때의 모습 (폰 안에서만 견주고 보내지 않는다)
     private volatile String ghostSig = ""; // 1.44 화면은 바뀌었는데 글은 옛 화면 그대로인 앱의 글 (그 글이면 사진만 믿는다)
     private boolean eyeTold; // 1.44 PC 가 화면 사진을 보고 고른 자리인지
+    private boolean thruSheet; // 1.45 고르는 창에서만 thru
+    private long bareFresh;
     private long blankAt; // 예약 화면이 비어 읽히기 시작한 때
 
     private List<CoachStep.Cell> cells(AccessibilityNodeInfo root, List<AccessibilityNodeInfo> refs) {
@@ -4275,14 +4297,24 @@ public class CoachService extends AccessibilityService {
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         ArrayDeque<int[]> ups = new ArrayDeque<>(); // q 와 나란히: {감싸는 칸의 차례}
         q.push(root);
-        ups.push(new int[]{-1});
+        ups.push(new int[]{-1, Integer.MIN_VALUE, Integer.MAX_VALUE, -1}); // 1.45 + 밀 수 있는 줄의 왼쪽·오른쪽 끝, 그 줄의 번호
+        List<int[]> rows = new ArrayList<>(); // 1.45 {그 줄에서 마지막으로 담은 칸, 오른쪽 밖에서 뺀 칸이 있는지}
         Rect r = new Rect();
         int tall = (int) (getResources().getDisplayMetrics().heightPixels * 0.35), wide = getResources().getDisplayMetrics().widthPixels;
         for (int seen = 0; !q.isEmpty() && seen < 1800; seen++) {
             AccessibilityNodeInfo n = q.pop();
-            int[] mine = {ups.pop()[0]}; // 이 칸을 담으면 아래에서 제 차례로 바뀐다 (자식들과 같이 쓰는 배열)
+            int[] from = ups.pop(), mine = from.clone(); // 이 칸을 담으면 아래에서 제 차례로 바뀐다 (자식들과 같이 쓰는 배열)
             boolean seenOk = n.isVisibleToUser();
             if (!seenOk && how == 0) continue;
+            if (n.isScrollable()) { // 1.45 (영상 23:19: 창 밖으로 넘친 시간 단추도 '보임'이라고 나와, 회색 배경 위의 6시를 눌렀다) 옆으로 미는 줄 밖의 칸은 안 보이는 칸
+                n.getBoundsInScreen(r);
+                if (r.width() >= 48) {
+                    mine[1] = Math.max(mine[1], r.left);
+                    mine[2] = Math.min(mine[2], r.right);
+                    mine[3] = rows.size();
+                    rows.add(new int[]{-1, 0});
+                }
+            }
             for (int pass = 0, got = 0; pass < 2 && got == 0; pass++) {
                 if (pass == 1 && (how == 0 || n.getChildCount() == 0 || !n.refresh())) break; // 자식이 있다는데 하나도 안 주면 옛 정보 → 새로 읽고 한 번 더
                 for (int i = n.getChildCount() - 1; i >= 0; i--) {
@@ -4309,6 +4341,11 @@ public class CoachService extends AccessibilityService {
             if (c.text.isEmpty() && c.desc.isEmpty() && !c.click && !c.edit) continue;
             n.getBoundsInScreen(r);
             if (r.isEmpty() || r.centerX() < 0 || r.centerX() >= wide) continue; // 옆으로 넘기는 달력의 앞뒤 달
+            if (r.centerX() < from[1] || r.centerX() > from[2]) {
+                if (r.centerX() > from[2] && from[3] >= 0) rows.get(from[3])[1] = 1;
+                continue;
+            }
+            if (from[3] >= 0) rows.get(from[3])[0] = out.size();
             c.l = r.left;
             c.t = r.top;
             c.r = r.right;
@@ -4336,6 +4373,7 @@ public class CoachService extends AccessibilityService {
             out.add(c);
             refs.add(n);
         }
+        for (int[] x : rows) if (x[1] > 0 && x[0] >= 0) out.get(x[0]).more = true;
         CoachStep.tidy(out); // 1.32 '4' + '명' → '4명', 이름 없는 라디오 단추에 옆 글을 이름으로
         return out;
     }
@@ -4495,6 +4533,41 @@ public class CoachService extends AccessibilityService {
         }
         if (!"catch".equals(r.kind) && r.pressed < 2 && !r.mem.label.isEmpty() && CoachStep.shell(c)) return ghost(cmd, s); // 1.44
         r.mem.ghost = false;
+        if (thruSheet && !CoachStep.choosing(c)) { // 고르는 창을 떠났으면 다시 보통 읽기로
+            thru = thruSheet = false;
+            c = cells(appRoot(), refs = new ArrayList<>());
+        }
+        if ("catch".equals(r.kind) && r.pressed < 2 && !r.mem.time && !r.mem.form && CoachStep.timeless(c)) { // 1.45 (기록 23:18:00~49: 시간표가 화면에는 떠 있는데 글로는 안 읽혀 49초) 기다리기만 하지 않고 새로 읽는다
+            long now = System.currentTimeMillis();
+            if (r.mem.bareAt == 0) r.mem.bareAt = now;
+            long dt = now - Math.max(r.mem.bareAt, r.mem.choseAt);
+            String how = "";
+            if (dt > 900 && now - bareFresh > 1200) {
+                bareFresh = now;
+                freshen();
+                c = cells(appRoot(), refs = new ArrayList<>());
+                how = "보관분을 비우고";
+            }
+            if (dt > 2400 && !thru && CoachStep.timeless(c)) {
+                thru = true;
+                List<AccessibilityNodeInfo> r2 = new ArrayList<>();
+                List<CoachStep.Cell> d = cells(appRoot(), r2);
+                if (CoachStep.choosing(d) && !CoachStep.timeless(d)) {
+                    c = d;
+                    refs = r2;
+                    thruSheet = true;
+                    how = "'안 보임' 표시까지";
+                } else thru = false;
+            }
+            if (!CoachStep.timeless(c)) log("화면", "시간표가 안 읽히다가 " + how + " 읽으니 나옴 (" + dt / 100 / 10.0 + "초)");
+            else if (dt > (r.mem.unreadOnce ? 2000 : 4500)) {
+                if (!r.mem.unreadOnce) log("화면", "시간표가 글로는 안 읽힘 → 인원·날짜를 고른 뒤 바로 화면 사진으로");
+                r.mem.unread = r.mem.unreadOnce = true;
+            } else r.mem.unread = false;
+        } else {
+            r.mem.bareAt = 0;
+            r.mem.unread = false;
+        }
         final String look = CoachStep.look(c);
         int[] z = screenSize();
         int asks = r.mem.lost.isEmpty() ? -1 : CoachStep.asking(c);
@@ -4723,6 +4796,10 @@ public class CoachService extends AccessibilityService {
                     moved = until(look, 60, 900);
                     if (moved && !planStop) sleep(180); // 손을 뗀 뒤 조금 더 미끄러진다
                     stillAt = 0;
+                }
+                if (!moved && !planStop) { // 1.45 줄은 넘어갔는데 글만 옛 자리일 수 있다 → 새로 읽어 보고 (두 번 넘기지 않게)
+                    freshen();
+                    moved = until(look, 60, 250);
                 }
                 if (!moved && !planStop && rowScroll(n, ft[1] > ft[0], z)) { // 1.43
                     if (until(look, 60, 900) && r.mem.tried.add("손가락으로 안 넘어감")) log("동작", "손가락으로는 줄이 안 넘어감 → 접근성으로 넘김");
@@ -6127,7 +6204,7 @@ public class CoachService extends AccessibilityService {
      */
     private void quick(boolean on) {
         stillAt = 0;
-        readAll = thru = altFirst = false; // 1.37
+        readAll = thru = thruSheet = altFirst = false; // 1.37
         altRoot = null;
         blankAt = 0;
         lastRefs = new ArrayList<>();

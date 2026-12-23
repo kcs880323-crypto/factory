@@ -40,10 +40,93 @@ public class CatchApp implements Phone {
     // 1.43 (영상·기록 2026-12-23 21:09: 시간 줄을 화면 끝에서 밀어 '뒤로 가기'로 먹히고 예약 창이 닫힘) row 실제처럼 인원·시간 줄이 화면보다 길다 · frozen 손가락으로는 줄이 안 넘어감
     public boolean row, frozen, slip; // slip 줄이 미끄러지는 중에 눌러 옆 사람 수가 골라짐 (영상 21:09:22)
     int timeOff, peopleOff;
+    // 1.45 (영상·기록 2026-12-23 23:19: 펼친 폰에서는 예약 창이 화면 가운데 좁은 칸으로 뜬다. 창 밖으로 넘친 시간 단추도 '보임'으로 읽혀, 회색 배경 위의 6시를 세 번 누르고 회색에서 줄을 밀었다)
+    // wing 가운데 좁은 창 · flat 줄이 밀 수 있는 칸이라고 안 나옴 · memo 시간표가 보관분을 비워야 읽힘 · unlisted 시간표가 끝내 안 읽힘(사진으로만)
+    public boolean wing, flat, memo, unlisted;
+    static final int SL = 300, SR = 948;
+    static final String WROW = "오전 11:30,오후 12:00,오후 12:30,오후 1:00,오후 1:30,오후 2:00,오후 2:30,오후 3:30,오후 4:00,오후 4:30,오후 5:00,오후 5:30,오후 6:00,오후 6:30,오후 7:00,오후 7:30";
+
+    boolean wslide(int y, int d) {
+        int was = timeOff + peopleOff * 10000;
+        if (y > 1140 && y < 1260) timeOff = Math.max(0, Math.min(WROW.split(",").length * 118 + 24 - (SR - SL), timeOff + d));
+        else if (y > 940 && y < 1080) peopleOff = Math.max(0, Math.min(12 * 73 + 24 - (SR - SL), peopleOff + d));
+        ev.add("줄 밀림 " + d);
+        event.run();
+        return was != timeOff + peopleOff * 10000;
+    }
+
+    void pickTime(String t) {
+        picked = t;
+        ev.add("시간 " + t);
+        go(rel().matches("오늘|내일") ? "visit" : "formload", 300 + net);
+    }
+
+    AccessibilityNodeInfo wingSheet(AccessibilityNodeInfo root) {
+        root.kids.clear();
+        AccessibilityNodeInfo back = btn(root, null, null, 0, 160, W, H, () -> { });
+        YearMonth ym = YearMonth.from(day);
+        btn(back, "오늘", null, 380, 200, 430, 260, () -> pickDay(LocalDate.now()));
+        btn(back, null, "Previous page", 490, 200, 540, 260, () -> { });
+        btn(back, ym.getYear() + "년 " + ym.getMonthValue() + "월", null, 550, 200, 700, 260, () -> { });
+        btn(back, null, "Next page", 720, 200, 770, 260, () -> { });
+        LocalDate d = ym.atDay(1);
+        d = d.minusDays(d.getDayOfWeek().getValue() % 7);
+        for (int i = 0; i < 42; i++, d = d.plusDays(1)) {
+            final LocalDate dd = d;
+            int l = 336 + i % 7 * 84, t = 300 + i / 7 * 100;
+            AccessibilityNodeInfo c = btn(back, "" + d.getDayOfMonth(), "월화수목금토일".charAt(d.getDayOfWeek().getValue() - 1) + "요일, " + d.getMonthValue() + "월 " + d.getDayOfMonth() + ", " + d.getYear(), l, t, l + 72, t + 80, () -> pickDay(dd));
+            c.sel = d.equals(day);
+            c.off = d.isBefore(LocalDate.now());
+            c.click = !c.off;
+        }
+        AccessibilityNodeInfo line = n(null, null, SL, 950, SR, 1070);
+        line.scroll = !flat;
+        line.on = a -> !flat && (a == 4096 || a == 8192) && wslide(1000, a == 4096 ? SR - SL : SL - SR);
+        back.add(line);
+        for (int k = 1; k <= 12; k++) {
+            final int kk = k;
+            int l = SL + 24 + (k - 1) * 73 - peopleOff;
+            if (l < 0 || l > W) continue;
+            AccessibilityNodeInfo r = btn(line, k + "명", null, l, 970, l + 66, 1036, () -> {
+                if (people != kk) timesAt = System.currentTimeMillis() + net / 2;
+                people = kk;
+                ev.add("인원 " + kk + "명");
+            });
+            r.cls = "android.widget.RadioButton";
+            r.checkable = true;
+            r.checked = people == k;
+        }
+        if (System.currentTimeMillis() >= timesAt && !unlisted && !memo) {
+            line = n(null, null, SL, 1150, SR, 1250);
+            line.scroll = !flat;
+            line.on = a -> !flat && (a == 4096 || a == 8192) && wslide(1200, a == 4096 ? SR - SL : SL - SR);
+            back.add(line);
+            int k = -1;
+            for (String t : WROW.split(",")) {
+                final int l = SL + 24 + ++k * 118 - timeOff;
+                if (full && t.equals("오후 6:00") || l < 0 || l > W) continue;
+                btn(line, t, null, l, 1160, l + 108, 1240, () -> {
+                    if (l + 54 > SR || l + 54 < SL) ev.add("⚠ 창 밖에 가려진 " + t + " — 안 눌림"); // 기록 23:19:32~39: 세 번 다 안 눌림
+                    else pickTime(t);
+                });
+            }
+        }
+        btn(back, "닫기", null, SL + 24, 1840, SR - 24, 1940, () -> {
+            ev.add("예약 창을 닫음");
+            go("shop", 300);
+        });
+        return root;
+    }
+
     static final int EDGE = 110;
 
     /** 화면 끝에서 시작한 옆 밀기 = 안드로이드의 뒤로 가기. */
     void sideways(int x0, int y0, int x1) {
+        if (wing && page.equals("sheet") && x0 >= EDGE && x0 <= W - EDGE) {
+            if (x0 < SL || x0 > SR) ev.add("창 밖 회색에서 줄을 밂 (" + x0 + ")");
+            else wslide(y0, x0 - x1);
+            return;
+        }
         if (x0 < EDGE || x0 > W - EDGE) {
             ev.add("⚠ 화면 끝에서 밀어 뒤로 가기가 됨 (" + x0 + ")");
             if (page.equals("sheet")) go("shop", 200);
@@ -82,6 +165,18 @@ public class CatchApp implements Phone {
             }
             g.setColor(new java.awt.Color(255, 130, 0));
             g.fillRect(X[0], X[1], X[2] - X[0], X[3] - X[1]);
+        } else if (page.equals("sheet") && wing) {
+            g.setColor(new java.awt.Color(120, 120, 120));
+            g.fillRect(0, 160, SL, H);
+            g.fillRect(SR, 160, W - SR, H);
+            g.setColor(new java.awt.Color(255, 61, 0));
+            g.fillOval(SL + 24 + (people - 1) * 73 - peopleOff, 970, 66, 66);
+            for (int k = 0; k < 16; k++) {
+                int l = SL + 24 + k * 118 - timeOff;
+                if (l < SL || l + 108 > SR) continue;
+                g.setColor(k == 12 ? new java.awt.Color(255, 130, 0) : new java.awt.Color(255, 61, 0)); // 6시만 사진을 보는 가짜 PC 가 알아보는 색
+                g.fillRect(l, 1160, 108, 80);
+            }
         } else if (page.equals("sheet") && row) { // 1.43 골라진 인원만 주황색으로 칠해진 동그라미
             for (int k = 1; k <= 12; k++) {
                 int l = 45 + (k - 1) * 142 - peopleOff;
@@ -128,6 +223,7 @@ public class CatchApp implements Phone {
 
     public synchronized void fresh() {
         if (hole.equals("stale")) holeFrom = 0;
+        if (page.equals("sheet") && System.currentTimeMillis() >= timesAt) memo = false;
     }
 
     public synchronized AccessibilityNodeInfo truth() {
@@ -218,7 +314,7 @@ public class CatchApp implements Phone {
             if (page.equals("form")) formAt = nextAt;
             if (page.equals("visit")) visitAt = nextAt;
             if (page.equals("sheet")) {
-                timeOff = 0;
+                timeOff = unlisted ? 12 * 118 : 0; // 주소에 시간이 있으면 그 시간이 맨 앞에 오게 떠 있다
                 peopleOff = row ? 284 : 0; // 3명부터 보임 (기록 21:09:08)
             }
             hole(page); // visit · sheet
@@ -606,6 +702,7 @@ public class CatchApp implements Phone {
     }
 
     AccessibilityNodeInfo sheet(AccessibilityNodeInfo root) {
+        if (wing) return wingSheet(root);
         root.kids.clear();
         AccessibilityNodeInfo back = btn(root, null, null, 0, 160, W, H, () -> { });
         YearMonth ym = YearMonth.from(day);
@@ -932,6 +1029,18 @@ public class CatchApp implements Phone {
             ev.add(x ? "그림 광고의 X 를 누름" : "⚠ 광고를 누름");
             event.run();
             return;
+        }
+        if (wing && page.equals("sheet")) {
+            if (x0 < SL || x0 > SR) {
+                ev.add("⚠ 창 밖 회색을 누름 (" + (int) x0 + ")");
+                return;
+            }
+            int at = ((int) x0 - SL - 24 + timeOff) / 118;
+            if (unlisted && y0 >= 1160 && y0 < 1240 && at >= 0 && at < WROW.split(",").length) {
+                pickTime(WROW.split(",")[at]);
+                event.run();
+                return;
+            }
         }
         AccessibilityNodeInfo hit = null;
         ArrayDeque<AccessibilityNodeInfo> st = new ArrayDeque<>();

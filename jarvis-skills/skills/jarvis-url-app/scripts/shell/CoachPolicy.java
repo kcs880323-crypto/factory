@@ -705,6 +705,16 @@ final class CoachPolicy {
         return !n.isEmpty() && (STOP_TALK.matcher(n).matches() || STOP_TALK.matcher(rnorm(t)).matches());
     }
 
+    /** 1.45 '알겠어'·'오케이'처럼 대답일 뿐인 말인지 (말 전체가 그 말일 때만). */
+    static boolean ack(String t) {
+        return rnorm(t).matches("(응|네|예|어|아|그래)?(알겠어|알았어|알겠다|알았다|알겠습니다|알았습니다|알겠네|오케이|오키|ㅇㅋ|확인했어|확인했습니다|그렇구나|그랬구나)(요)?(고마워|고마워요|땡큐)?");
+    }
+
+    /** 1.45 (기록 23:17:05 '진행 중等内容이 담겨') PC 의 AI 가 섞어 쓴 중국어 낱말을 우리말로. */
+    static String korean(String t) {
+        return t == null || !t.matches("(?s).*[\u4e00-\u9fff].*") ? t : t.replaceAll(" ?等(内容|內容)", " 등의 내용").replaceAll("(内容|內容)", "내용").replaceAll("(?<=[가-힣0-9]) ?等", " 등").replaceAll("邮件|郵件", "메일").replaceAll("重要", "중요");
+    }
+
     /** 이어서 대화가 다시 듣기까지 기다리는 시간: 결과 글 길이에 따라 1.2~4초. */
     static long followDelayMs(String result) {
         int n = result == null ? 0 : result.length();
@@ -886,7 +896,7 @@ final class CoachPolicy {
     /** 서버 답에서 {요약, 답장 초안}: summary(없으면 say), reply(없으면 첫 type_text 의 글). */
     static String[] summaryReply(JSONObject o) {
         if (o == null) return new String[]{"", ""};
-        String sum = o.optString("summary", "").trim();
+        String sum = korean(o.optString("summary", "").trim());
         if (sum.isEmpty()) sum = o.optString("say", "").trim();
         String reply = o.optString("reply", "").trim();
         if (reply.isEmpty()) {

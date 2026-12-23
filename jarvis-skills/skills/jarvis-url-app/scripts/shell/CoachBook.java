@@ -292,6 +292,7 @@ final class CoachBook {
             return;
         }
         boolean reco = RECO.matcher(t).find() && !NO_RECO.matcher(t).find();
+        rest = rest.replaceAll("(?<![가-힣])((검색|찾|들어|열|골|눌|고르)[가-힣]{0,2} ?)?(가지고|갖고)(서)?(?![가-힣])", " ").replaceAll("(?<![가-힣])(어느 ?|무슨 ?)?지점(이|은|을|도|들|들이|으로)?( ?중(에|에서)?)?(?![가-힣])", " "); // 1.45 (기록 23:16 '봉피양 가지고 지점'을 가게 이름으로 검색)
         rest = rest.replaceAll("(?<![가-힣])다른\\s?(데|곳|가게|식당)(으로|로|에서|에|도|를|을|좀)?(?![가-힣])", " ").replaceAll("(?<=[가-힣]{2})(이든지|이든|든지|이나)(?=\\s)", " "); // 1.44 '다른데 너가알아서'가 가게 이름이 되었다 · '고깃집이든 횟집이든'
         if (follow && !r.place.isEmpty()) rest = rest.replaceAll(Pattern.quote(r.place) + "\\s?(은|는)?\\s?말고", " ");
         rest = rest.replaceAll("\\S+\\s말고|\\S+말고", " ").replaceAll("[^\\p{L}\\p{N}&' ]", " ").replaceAll("(태국|베트남)\\s음식", "$1음식").replaceAll("\\s+", " ").trim();

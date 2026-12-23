@@ -143,6 +143,63 @@ public class CoachTests {
 
     private static final String SHELL = "지도@400,60,500,130*;;|지도 레이어@1130,150,1220,240*;;|저장 장소@1130,260,1220,350*;;|거리뷰 레이어 켜기@1130,370,1220,460*;;|내 위치로 이동@640,1700,730,1790*;;|거리뷰 상세 보기@1130,1700,1220,1790*";
 
+    /** 1.45 (영상·기록 2026-12-23 23:16~23:20) */
+    private static void v145() {
+        System.out.println("1.45 펼친 폰의 좁은 예약 창, 사진으로 고른 시간, 말 알아듣기");
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 23);
+        java.util.List<String> l = new java.util.ArrayList<>();
+        java.time.LocalDate d = java.time.LocalDate.of(2026, 11, 29);
+        for (int i = 0; i < 42; i++, d = d.plusDays(1)) { // 화면 너비 1240, 창은 300~940
+            int x = 336 + i % 7 * 84, y = 300 + i / 7 * 100;
+            l.add(d.getDayOfMonth() + "@" + x + "," + y + "," + (x + 72) + "," + (y + 80) + "*");
+        }
+        for (int k = 2; k <= 9; k++) l.add(k + "명@" + (324 + (k - 2) * 73) + ",970," + (390 + (k - 2) * 73) + ",1036*");
+        java.util.List<String> late = new java.util.ArrayList<>(l), early = new java.util.ArrayList<>(l);
+        String[] t = {"오후 2:00", "오후 2:30", "오후 3:30", "오후 4:00", "오후 4:30", "오후 5:00", "오후 5:30", "오후 6:00"};
+        for (int k = 0; k < t.length; k++) late.add(t[k] + "@" + (324 + k * 118) + ",1160," + (432 + k * 118) + ",1240*");
+        for (int k = 0; k < 5; k++) early.add(t[k + 3] + "@" + (324 + k * 118) + ",1160," + (432 + k * 118) + ",1240*");
+        CoachBook.Req r = req("문정송도갈비", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.people = r.mem.date = r.mem.sheet = true;
+        CoachStep.Move m = CoachStep.next(r, cs(late.toArray(new String[0])), 1240, 930, r.mem, today);
+        check("창 밖 회색에 있는 6시는 누르지 않고 줄을 넘김", m != null && m.kind.equals(CoachStep.SWIPE), (m == null ? "없음" : m.kind + " " + m.why));
+        check("미는 자리는 창 안", m != null && m.from > 300 && m.from < 940 && m.to > 300 && m.to < m.from, m == null ? "" : m.from + "→" + m.to);
+        m = CoachStep.next(r, cs(early.toArray(new String[0])), 1240, 930, r.mem, today);
+        check("창 안에 보이면 누름", m != null && m.kind.equals(CoachStep.CHOOSE) && m.why.contains("오후 6시"), (m == null ? "없음" : m.kind + " " + m.why));
+        r = req("문정송도갈비", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.people = r.mem.date = r.mem.sheet = true;
+        for (int k = 0; k < 12 && (m = CoachStep.next(r, cs(late.toArray(new String[0])), 1240, 930, r.mem, today)) != null && !m.kind.equals(CoachStep.END); k++) { }
+        check("줄이 안 넘어가도 '자리가 없어요'라고 하지 않음", m == null, (m == null ? "없음" : m.kind + " " + m.why));
+        check("시간표만 안 읽히는 창", CoachStep.timeless(cs(l.toArray(new String[0]))) && !CoachStep.timeless(cs(late.toArray(new String[0]))), "");
+        r = req("문정송도갈비", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.unread = true;
+        m = CoachStep.next(r, cs(l.toArray(new String[0])), 1240, 930, r.mem, today);
+        check("시간표가 안 읽히면 더 기다리지 않음", m == null || !m.kind.equals(CoachStep.WAIT), (m == null ? "없음" : m.kind + " " + m.why));
+
+        String[] form = {"닫기@900,20,940,60*", "문정송도갈비@400,20,700,60", "06@350,80,380,110", "59@390,80,420,110", "예약 정보@320,150,420,180", "내일 (목) · 오후 6시 · 2명@320,200,700,230", "다른 사람이 방문해요@420,250,640,290*",
+                "방문 목적 *복수 선택 가능@320,330,900,360", "매장 유의사항@320,500,480,530", "[필수] 확인해주세요.@320,540,900,570", "@320,590,345,615*#", "[필수] 베이비체어 필요하실 때에는 요청사항에 기재 부탁드립니다.@355,590,900,630", "예약하기@324,860,936,915*"};
+        r = req("문정송도갈비", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.people = r.mem.date = r.mem.sheet = true; // 시간은 사진을 보고 눌러 적히지 않았다
+        m = CoachStep.next(r, cs(form), 1240, 930, r.mem, today);
+        check("사진으로 6시를 고른 뒤의 신청서도 알아봄", m != null && r.mem.form && m.kind.equals(CoachStep.TICK), (m == null ? "없음" : m.kind + " " + m.why));
+        r = req("문정송도갈비", "2026-12-24", "18:30", 2);
+        r.kind = "catch";
+        r.mem.people = r.mem.date = r.mem.sheet = true;
+        m = CoachStep.next(r, cs(form), 1240, 930, r.mem, today);
+        check("그 신청서의 시간이 다르면 멈춤", m != null && m.kind.equals(CoachStep.END), (m == null ? "없음" : m.kind + " " + m.why));
+
+        CoachBook.Req b = say("봉피양 검색해 가지고 지점 중에 내일 6시 2명 예약해줘");
+        check("'봉피양 … 가지고 지점'의 가게 이름은 봉피양", b != null && b.place.equals("봉피양"), b == null ? "null" : b.place);
+        b = say("송도갈비 문정역점 내일 6시 두 명 예약해 줘");
+        check("지점 이름은 그대로", b != null && b.place.equals("송도갈비 문정역점"), b == null ? "null" : b.place);
+        check("'알겠어'는 대답", CoachPolicy.ack("알겠어") && CoachPolicy.ack("응 알겠어") && CoachPolicy.ack("오케이") && !CoachPolicy.ack("알겠어 메일 닫아줘") && !CoachPolicy.ack("응"), "");
+        check("섞인 중국어를 우리말로", CoachPolicy.korean("전수조사 1개 진행 중等内容이 담겨 있습니다.").equals("전수조사 1개 진행 중 등의 내용이 담겨 있습니다.") && CoachPolicy.korean("그대로").equals("그대로"), CoachPolicy.korean("전수조사 1개 진행 중等内容이 담겨 있습니다."));
+        check("'가장 중요한 거 찾아 줘'는 읽고 답할 말", CoachRead.wants("아웃룩 메일 열어 가지고 최근에 온 메일 중에 가장 중요한 거 찾아 줘") && !CoachRead.wants("중요한 메일 찾아서 삭제해 줘") && !CoachRead.wants("근처 약국 찾아 줘"), "");
+    }
+
     private static void v144() {
         System.out.println("1.44 추천해서 예약, 안 읽히는 예약 창, 예약 신청 창, 화면 읽고 답하기");
         java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 23);
@@ -4023,6 +4080,7 @@ public class CoachTests {
         v142box();
         v143();
         v144();
+        v145();
         v128();
         v129();
         v132();

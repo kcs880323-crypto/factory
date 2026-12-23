@@ -11,6 +11,7 @@
 #   row 화면보다 긴 인원·시간 줄(화면 끝에서 밀면 뒤로 가기, 1.43) · frozen 줄이 손가락으로 안 넘어감 · slip 옆 인원이 눌림
 #   추천해서 예약(1.44, 말에 가게 이름이 없을 때): row 와 함께 noslot 그 시간 자리 없음 · nodate 목록에 시간이 안 나옴 · liar 목록엔 있다는데 들어가면 없음 · empty 결과 없음 · applywin 시간을 고르면 '예약 신청' 창이 먼저
 #   네이버 예약 창(1.44, mapo-book-yes- 뒤에): bkok · bkstale 옛 화면이 읽힘 · bkveil '안 보임' 표시 · bknever 끝내 안 읽힘(사진을 보는 가짜 PC, -offby 다른 시간을 고르려 함) · -onestep 시간 다음이 바로 마지막 단추
+#   wing 펼친 폰처럼 가운데 좁은 창(1.45, 창 밖 단추도 읽히지만 안 눌림): 붙여 쓰기 flat 줄이 미는 칸이라고 안 나옴 · memo 시간표가 새로 읽어야 나옴 · unlisted 사진으로만 보임
 #   behind 실제 신청서 모양(이름 없는 체크 칸 위에 뒤 화면의 링크가 겹쳐 읽히고, 빠진 칸이 있으면 말없이 화면만 올라감) · nobox 칸이 글로 안 읽힘 · unsaid '[필수]' 글이 없음 · skip/skip2 체크 누르기가 사라짐
 #   1.39 poster@shop|sheet|form 글이 안 읽히는 그림 광고가 덮음 · seeing 사진을 보는 PC 를 켬 (press 를 붙이면 광고의 X 를 '예약하기'라고 답함 → 확인 카드가 떠야 함)
 # 예약 취소 (1.36, PC 꺼짐): bash run.sh undo <상황> "취소해줘" ["이어서 할 말"…]   예) bash run.sh undo log-cover "취소해줘"

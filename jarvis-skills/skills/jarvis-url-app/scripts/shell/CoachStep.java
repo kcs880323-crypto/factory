@@ -26,6 +26,7 @@ final class CoachStep {
         boolean click, edit, on, enabled = true; // click = 자기나 바로 바깥 작은 칸이 누를 수 있음, on = 이미 골라져 있음
         boolean box, radio; // 1.35 네모 칸(켜고 끄기) · 하나만 고르는 동그라미
         boolean own; // 1.36 (바깥 칸이 아니라) 제가 직접 누를 수 있는 칸인지
+        boolean more; // 1.45 이 줄은 오른쪽으로 더 있음 (줄 밖으로 넘친 칸을 뺐다)
         boolean eye; // 1.42 글로는 안 읽혀 화면 그림에서 본 네모 칸인지 (on 도 그림에서 본 것)
 
         String s() {
@@ -96,6 +97,8 @@ final class CoachStep {
         long hitAt; // 1.36 그때
         boolean mid; // 1.35 가게 줄을 가운데로 옮겨 봤는지
         String tapped = ""; // 1.34 가게 줄을 누를 때의 화면
+        long bareAt; // 1.45 달력·인원은 있는데 시간표만 안 읽히기 시작한 때
+        boolean unread, unreadOnce, over; // 1.45 새로 읽어도 시간표가 안 읽힘 · 한 번이라도 그랬는지 · 줄이 창 오른쪽 밖으로 더 있음
         int left, right; // 1.36 신청서의 너비 (신청 단추가 보일 때 본 것)
         boolean tabbed; // 1.34 가게 화면의 탭을 봤는지
         int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
@@ -1137,6 +1140,7 @@ final class CoachStep {
         }
         Move v = visit(r, c, m, key, today);
         if (v != null) return v == PC ? null : v;
+        if (!m.time && !m.form && m.sheet && "catch".equals(r.kind) && !r.time.isEmpty() && !r.date.isEmpty() && whenShown(c) && (inForm(c, H, m) || formLike(c, H))) m.time = true; // 1.45 (기록 23:18:51) 6시를 사진으로 누른 뒤의 신청서를 '모르는 화면'으로 보고 포기함. 적힌 날짜·시간·인원이 맞는지는 apply 가 본다
         if ((m.time || m.form) && (inForm(c, H, m) || "catch".equals(r.kind) && m.sheet && formLike(c, H))) return apply(r, c, W, H, m, today); // 1.35 예약 신청서 · 1.44 단추가 '예약 신청'인 신청서도 [필수]를 보고 나서
         Move k = pick(r, c, m, key);
         if (k != null) return k;
@@ -1305,6 +1309,7 @@ final class CoachStep {
             }
             m.oks++;
             m.pressAt = now;
+            if (!time.isEmpty() && !day.isEmpty() && !ppl.isEmpty()) m.people = m.date = m.time = m.sheet = true; // 1.45 확인 창에 다 맞게 적혀 있음 = 어느 길로 골랐든 고른 것
             Move y = new Move(PRESS, ok, "'" + c.get(ok).s() + "' (" + (m.lost.isEmpty() ? "날짜·시간·인원이 맞음" : "다른 것은 없고 " + m.lost + "은(는) 못 읽음 → 신청서에서 다시 봄") + (m.oks > 1 ? ", 안 눌려서 다시" : "") + ")");
             y.ask = other || !named && !m.shop; // 1.35 이름이 다르게 적혀 있으면 (가게 화면에서 본 곳이라도) 찰스님께 보여 드리고
             y.held = !y.ask;
@@ -1405,12 +1410,22 @@ final class CoachStep {
         List<String> hm = new ArrayList<>();
         List<Integer> ts = times(c, hm);
         boolean cal = days(c).size() >= 14;
+        m.over = false;
+        int[] pane = "catch".equals(r.kind) && cal ? pane(c) : null;
+        if (pane != null) { // 1.45 (영상 23:19) 넓은 화면의 가운데 창 밖으로 넘친 칸은 보이지 않는 칸이다 → 누르거나 거기서 밀지 않는다
+            for (int k = ts.size() - 1; k >= 0; k--) if (c.get(ts.get(k)).cx() < pane[0] || c.get(ts.get(k)).cx() > pane[1]) {
+                m.over |= c.get(ts.get(k)).cx() > pane[1];
+                ts.remove(k);
+                hm.remove(k);
+            }
+            for (int k = pc.size() - 1; k >= 0; k--) if (c.get(pc.get(k)).cx() < pane[0] || c.get(pc.get(k)).cx() > pane[1]) pc.remove(k);
+        }
         if (pc.size() < 2 && ts.isEmpty() && !cal) return null;
         m.reserve = m.sheet = true;
         m.opening = 0;
         m.gap |= m.choseAt > 0 && ts.isEmpty(); // 1.35 고르자마자 시간표가 비었다 = 새로 불러오는 중 (실제 사이트에서 재 보니 0.5초쯤 뒤에 새로 뜬다)
         if (!cal && ts.isEmpty() && pc.size() >= 2 && !m.date && m.settle++ < ("catch".equals(r.kind) ? 2 : 1)) return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림"); // 1.32 달력이 뜨기 전에 인원을 누르면 처음 값으로 되돌아간다
-        if (cal && ts.isEmpty() && !m.date && m.first3 < 3 && !asks(c)) { // 1.32 캐치테이블은 처음 날짜의 시간표가 뜨기 전에 누른 것이 사라진다
+        if (cal && ts.isEmpty() && !m.date && m.first3 < 3 && !m.unread && !asks(c)) { // 1.32 캐치테이블은 처음 날짜의 시간표가 뜨기 전에 누른 것이 사라진다
             m.first3++;
             return new Move(WAIT, -1, "예약 창이 다 뜨기를 기다림");
         }
@@ -1554,20 +1569,20 @@ final class CoachStep {
                     m.seen = seen;
                     if (below) return new Move(DOWN, ts.get(ts.size() - 1), why);
                     boolean back = line && want2 < first;
-                    return swipe(c, ts, ts.get(back ? 0 : ts.size() - 1), back, Math.max(1, ts.size() - 3), why);
+                    return swipe(c, ts, ts.get(back ? 0 : ts.size() - 1), back, Math.max(1, ts.size() - ((back ? first - want2 : want2 - end) > 90 ? 1 : 3)), why); // 1.45 멀리 있으면 한 번에 넉넉히
                 }
-                if (line && want2 > end && cut(c, ts)) return null; // 1.43 줄이 끝까지 안 넘어간 것뿐이다 → '자리가 없어요'라고 하지 않는다
+                if (line && want2 > end && (m.over || cut(c, ts))) return null; // 1.43 줄이 끝까지 안 넘어간 것뿐이다 → '자리가 없어요'라고 하지 않는다
                 return new Move(END, ts.get(0), CoachBook.clock(r.time) + " 자리가 화면에 없음" + left(m, r.time));
             }
         }
-        if (!m.time && ts.isEmpty() && (m.date || m.people) && m.first("기다림" + key + m.date + m.people)) return new Move(WAIT, -1, "시간표가 뜨길 기다림");
+        if (!m.time && ts.isEmpty() && !m.unread && (m.date || m.people) && m.first("기다림" + key + m.date + m.people)) return new Move(WAIT, -1, "시간표가 뜨길 기다림");
         if (!m.time && ts.isEmpty() && cal && m.date && m.people) { // 1.32 시간표 대신 까닭이 적혀 있으면 그대로 말한다 ('1인 예약은 전화로 확인해주세요')
             for (int i = 0; i < c.size(); i++) {
                 String s = c.get(i).s();
                 if (!NO_TIME.matcher(s).find() || s.length() > 60 || s.contains("당일") && !want.equals(today)) continue; // 앞 날짜의 안내가 아직 남은 것
                 return m.notice++ < 1 ? new Move(WAIT, -1, "안내 글이 그대로인지 한 번 더 봄") : new Move(END, i, "'" + s + "' 라고 나옴");
             }
-            if (m.notice++ < 3) return new Move(WAIT, -1, "시간표가 뜨길 기다림");
+            if (!m.unread && m.notice++ < 3) return new Move(WAIT, -1, "시간표가 뜨길 기다림");
         }
         // 다 고름 → 아래쪽 단추
         if ((m.time || ts.isEmpty()) && (m.date || m.people)) {
@@ -1661,6 +1676,27 @@ final class CoachStep {
 
     private static final Pattern FORM_WHEN = Pattern.compile("([^·|]{2,24})· ?(오전|오후) ?(\\d{1,2})시(?: ?(\\d{1,2})분)? ?· ?(\\d{1,2}) ?명"),
             CHOICE = Pattern.compile("선택|골라|고르|있으신가요|있나요|인가요|하시나요|하실|어떤|어느|\\?");
+
+    /** 1.45 신청서에 날짜·시간·인원이 한 줄로 적혀 있는지. */
+    private static boolean whenShown(List<Cell> c) {
+        for (Cell x : c) if (FORM_WHEN.matcher(x.s()).find()) return true;
+        return false;
+    }
+
+    /** 1.45 달력이 있는 고르는 창의 왼쪽·오른쪽 끝 (달력의 첫 칸·끝 칸에서 한 칸만큼 더). 달력이 아니면 null. */
+    static int[] pane(List<Cell> c) {
+        int l = Integer.MAX_VALUE, r = 0;
+        for (int i : days(c)) {
+            l = Math.min(l, c.get(i).cx());
+            r = Math.max(r, c.get(i).cx());
+        }
+        return r - l < 60 ? null : new int[]{l - (r - l) * 95 / 600, r + (r - l) * 95 / 600};
+    }
+
+    /** 1.45 달력과 인원은 있는데 시간표가 하나도 안 읽히는 창인지 (까닭이 적혀 있으면 아님). */
+    static boolean timeless(List<Cell> c) {
+        return days(c).size() >= 14 && peopleChips(c).size() >= 2 && times(c, new ArrayList<>()).isEmpty() && !asks(c);
+    }
 
     /** 신청서에 적힌 '내일 (목) · 오후 1시 · 4명'이 부탁과 다르면 그 글, 맞거나 안 보이면 빈 글. 맞으면 m.whenOk. */
     private static String wrongWhen(CoachBook.Req r, List<Cell> c, Mem m, LocalDate today) {
@@ -2104,7 +2140,10 @@ final class CoachStep {
     private static boolean cut(List<Cell> c, List<Integer> row) {
         Cell z = c.get(row.get(row.size() - 1));
         int w = 0, r = 0;
-        for (Cell x : c) r = Math.max(r, x.r);
+        for (Cell x : c) {
+            if (x.more && Math.abs(x.cy() - z.cy()) < 40) return true; // 1.45
+            r = Math.max(r, x.r);
+        }
         for (int i : row) w = Math.max(w, c.get(i).w());
         return z.r >= r - 3 || z.w() < w * 0.8;
     }

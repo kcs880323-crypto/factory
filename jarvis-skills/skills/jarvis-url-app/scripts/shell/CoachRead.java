@@ -18,13 +18,15 @@ final class CoachRead {
 
     private static final Pattern ASK = Pattern.compile("요약|간추려|읽어 ?(줘|봐|줄)|정리해서 ?(알려|말해)|(중요한|급한|볼 ?만한).{0,14}(뭐|무엇|알려|말해|골라|있)|(뭐|무슨 ?(내용|말|메일|글|소식)|어떤 ?(내용|메일|글)).{0,8}(왔|있|야|이야|인지|래|라고)|몇 ?(개|통|건)|내용.{0,6}(알려|말해)"),
             DO = Pattern.compile("보내|답장|삭제|지워|예약|주문|결제|구매|켜 ?줘|꺼 ?줘|눌러|재생|틀어|저장|옮겨|등록|신청|취소|전화|검색해|찾아"),
+            PICK = Pattern.compile("(중요한|중요해 ?보이는|급한|볼 ?만한) ?(거|것|걸|게|메일|편지|글|소식|내용|알림)?[가-힣 ]{0,6}(찾아|골라|추려|뽑아|보여) ?(줘|봐|줄래|주세요)[가-힣]*"),
             HERE = Pattern.compile("현재|지금 ?(화면|보이|열|이 )|이 ?(화면|메일|글|페이지|기사|목록|중)|여기|방금|(메일|목록|글|기사|것|거) ?중(에|에서)?( |$)"),
             GO = Pattern.compile("열어|들어가|켜서|가서|앱에서|접속|이동");
 
     /** 화면의 글을 읽고 답하면 되는 말인지 (무엇을 하라는 말이 섞이면 아님). */
     static boolean wants(String said) {
         String s = said == null ? "" : said.trim();
-        return !s.isEmpty() && s.length() <= 120 && ASK.matcher(s).find() && !DO.matcher(s).find();
+        String d = PICK.matcher(s).replaceAll(" "); // 1.45 (기록 23:16:43 '최근에 온 메일 중에 가장 중요한 거 찾아 줘') 목록에서 골라 알려 달라는 말
+        return !s.isEmpty() && s.length() <= 120 && (ASK.matcher(s).find() || !d.equals(s)) && !DO.matcher(d).find();
     }
 
     /** 지금 보이는 화면에 대한 물음인지 (어디로 가라는 말이 없음). */
