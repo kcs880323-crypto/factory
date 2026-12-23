@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 46,
- "version_name": "1.46",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v46.bin",
- "sha256": "cb93e626f28368ebf677ada465ec1f81a7c395285c8458894efa6a5536249459",
- "size": 869969,
- "notes": "날짜·시간·가게 이름을 여러 말로 알아듣기 개선",
- "published_at": "2026-12-23 15:05",
+ "version_code": 47,
+ "version_name": "1.47",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v47.bin",
+ "sha256": "9364565b0b42df6e99797cc42852aa8499ff65b0c38caa2bb8f38543e9426bd2",
+ "size": 878161,
+ "notes": "네이버 예약 화면에서 멈추던 것 고침, 예약 상품을 읽고 고르기, 기록 보기 정리",
+ "published_at": "2026-12-23 15:38",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "828a70f621128e1093ca1060a323a2241ce07a18c37636fb7825b29bcdf418ad"
+ "apk_sha256": "ee25c88cebde2ff127d0274ab756e76740c3142db5efdb6c4cd9f845b3746a5c"
 }
