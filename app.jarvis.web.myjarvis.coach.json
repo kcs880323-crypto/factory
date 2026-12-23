@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 43,
- "version_name": "1.43",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v43.bin",
- "sha256": "e9e12eeffa9bb23646c868459c302af2bc8aee99e929e374f00efc1fb7022988",
- "size": 849489,
- "notes": "예약 화면에서 시간·인원 줄을 넘기는 방법 개선, 화면 제안 응답 속도 개선",
- "published_at": "2026-12-23 13:22",
+ "version_code": 44,
+ "version_name": "1.44",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v44.bin",
+ "sha256": "16fda003dced227bad81047f0462d9df9f042682e2eadcbc3c688629238761eb",
+ "size": 865873,
+ "notes": "식당 추천 예약, 안 읽히는 예약 창, 화면 읽고 답하기, 예약 취소 개선",
+ "published_at": "2026-12-23 14:07",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "40e874796073b57d5060b9c8922d23e8162b9d7fc90c7b1a489c96e60ef759c7"
+ "apk_sha256": "55dfc584c39502860733a861eedffba587bf4039050ab68d4a1b005eff415590"
 }
