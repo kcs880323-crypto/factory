@@ -38,7 +38,7 @@ class CatchMine {
     // 상황: on 예약이 끝나면 목록으로 (찰스님 폰) · cover 그 위를 '예약을 완료했습니다' 창이 덮음 · stuck '예약을 진행 중입니다'가 남아 손가락을 받음(앱을 새로 띄워야 없어짐)
     //   nolist 목록 주소를 안 받고 홈 · dead 카드가 코치의 누르기에 안 먹힘(9초 뒤 찰스님이 직접 누름) · far 목록 주소로 열면 카드가 화면 아래쪽 · split 카드의 글이 따로따로 읽힘
     //   fee 수수료 결제 · loss 환불 일부만 · fail 취소 기한 지남 · logout 로그인 안 됨 · ring 까닭의 동그라미만 눌림 · noring 까닭이 코치의 누르기로는 안 골라짐(찰스님이 고름) · stale 취소된 뒤에도 상세가 그대로 · late 목록이 늦게 뜸 · nodock 상세에 [취소]가 없음
-    boolean on, cover, stuck, nolist, dead, far, split, fee, loss, fail, logout, ring, noring, stale, late, nodock;
+    boolean on, cover, stuck, nolist, dead, far, split, fee, loss, fail, logout, ring, noring, slide, dot, stale, late, nodock;
     boolean covered, busy; // 지금 덮여 있는지
     Res cur;
     String why = "";
@@ -231,10 +231,22 @@ class CatchMine {
 
     static final String[] WHY = {"다른 레스토랑을 예약했어요.", "예약 날짜나 시간을 변경하고 싶어요.", "단순히 마음이 바뀌었어요.", "레스토랑에서 예약을 취소했어요."};
 
+    long slideAt;
+    final java.util.TreeMap<Integer, Runnable> dots = new java.util.TreeMap<>();
+
+    /** dot: 손가락이 그려진 동그라미에 닿았는지. */
+    boolean dotAt(float x, float y) {
+        java.util.Map.Entry<Integer, Runnable> e = dots.floorEntry((int) y);
+        if (!dot || !a.page.equals("undo2") || e == null || y > e.getKey() + 60 || x < 60 || x > 150) return false;
+        e.getValue().run();
+        return true;
+    }
+
     private void reason(AccessibilityNodeInfo root) {
         AccessibilityNodeInfo b = a.btn(root, null, null, 0, 0, a.W, a.H, () -> { });
         b.add(a.n("취소 사유를 선택해주세요.", null, 60, 900, 900, 970));
-        int y = 1040;
+        if (slide && slideAt == 0) slideAt = System.currentTimeMillis();
+        int y = 1040 + (slide ? (int) Math.max(0, 130 - (System.currentTimeMillis() - slideAt) / 4) : 0); // slide: 창이 0.5초 동안 올라옴
         for (String w : WHY) {
             Runnable pick = () -> {
                 if (noring) {
@@ -245,6 +257,12 @@ class CatchMine {
                 why = w;
                 a.ev.add("까닭 '" + w + "'");
             };
+            if (dot) { // 글만 읽히고, 그 왼쪽의 그려진 동그라미를 손가락으로 눌러야 골라짐
+                b.add(a.n(w, null, 150, y, 1100, y + 60));
+                dots.put(y, pick);
+                y += 120;
+                continue;
+            }
             AccessibilityNodeInfo c = a.btn(b, null, null, 60, y, 120, y + 60, pick);
             c.cls = "android.widget.RadioButton";
             c.checkable = true;
@@ -254,9 +272,13 @@ class CatchMine {
             y += 120;
         }
         a.btn(b, "뒤로가기", null, 60, 1820, 600, 1920, () -> a.go("undo1", 300));
-        AccessibilityNodeInfo go = a.btn(b, "선택 완료", null, 640, 1820, 1180, 1920, () -> {
+        AccessibilityNodeInfo go = a.btn(b, why.equals(WHY[3]) ? "다음" : "선택 완료", null, 640, 1820, 1180, 1920, () -> {
             if (why.isEmpty()) {
                 a.ev.add("꺼진 [선택 완료] 누름");
+                return;
+            }
+            if (why.equals(WHY[3])) {
+                a.ev.add("⚠ 엉뚱한 까닭으로 [다음] 누름");
                 return;
             }
             a.ev.add("[선택 완료] 누름 → " + (fail ? "취소 안 됨" : "취소됨: " + cur.name + " " + cur.day));

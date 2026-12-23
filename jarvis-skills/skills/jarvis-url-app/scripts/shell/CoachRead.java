@@ -46,6 +46,13 @@ final class CoachRead {
         return n;
     }
 
+    /** 읽을 만한 화면인지: 글다운 줄(12자 이상)이 넷 이상. 메뉴·홈 화면은 아니다. */
+    static boolean worth(List<String> lines) {
+        int n = 0;
+        for (String x : lines) if (x.length() >= 12) n++;
+        return n >= 4 && size(lines) >= 100;
+    }
+
     static int size(List<String> lines) {
         int n = 0;
         for (String x : lines) n += x.length() + 1;

@@ -69,7 +69,8 @@ final class CoachCancel {
 
     /** 앱 하나에서 취소하는 동안의 기억. */
     static final class Mem {
-        int opens, fresh, hits, downs, backs, asks, finals, helps, covers, tabs, checks, picks; // picks 취소 사유를 고른 횟수
+        int opens, fresh, hits, downs, backs, asks, finals, helps, covers, tabs, checks, picks;
+        int optY = -1, moves, redo; // 1.44 까닭 칸의 자리(창이 멈췄는지) · 기다린 번 · 엉뚱한 까닭을 다시 고른 번 // picks 취소 사유를 고른 횟수
         boolean ok;     // 확인 카드에서 승인받음
         boolean listed, detail, filled, scrolled;
         String code = "", text = "", note = "", warn = "", line = "", waitWhy = "", bottom = "", before = "", ref = "", reason = "", tel = "", tapped = "";
@@ -785,12 +786,30 @@ final class CoachCancel {
             int o = option(c, m.reason, from);
             if (o < 0) o = firstOption(c, from, go);
             if (o >= 0 && m.picks == 0) {
+                if (m.optY != c.get(o).cy() && m.moves++ < 8) { // 1.44 창이 올라오는 중에 읽은 자리를 누르면 한 칸 아래 까닭('레스토랑에서 취소' → 단추가 '다음')이 골라졌다 → 멈출 때까지
+                    m.optY = c.get(o).cy();
+                    return new Move(WAIT, -1, "취소 사유 창이 멈추기를 기다림");
+                }
                 m.picks++;
                 return new Move(PICK, o, c.get(o).s());
             }
+            if (o >= 0 && m.picks > 0 && m.redo < 2 && c.get(go).s().equals("다음") && !m.reason.contains("레스토랑에서 예약을 취소")) { // 1.44 엉뚱한 까닭이 골라짐 → 다시
+                m.redo++;
+                Move v = new Move(TAP, o, c.get(o).s() + " (다른 까닭이 골라져서 다시)");
+                v.fx = m.redo == 1 ? 0.3 : 0.6;
+                return v;
+            }
             if (!CoachStep.live(c, go)) {
-                Move w = hold(m, "'" + c.get(go).s() + "'가 켜지기를 기다림", m.picks < 3 ? 900 : 1500, now);
+                Move w = hold(m, "'" + c.get(go).s() + "'가 켜지기를 기다림", m.picks < 4 ? 700 : 1500, now);
                 if (w != null) return w;
+                if (o >= 0 && m.picks == 3) { // 1.44 글의 왼쪽(동그라미가 그려진 자리)을 손가락으로
+                    m.picks++;
+                    m.waitWhy = "";
+                    Cell x = c.get(o);
+                    Move v = new Move(TAP, o, x.s() + " (왼쪽 동그라미 자리)");
+                    v.fx = -Math.max(24, x.h() * 0.8) / Math.max(1, x.w());
+                    return v;
+                }
                 if (o >= 0 && m.picks < 3) { // 글을 눌러 안 골라졌으면 그 앞의 동그라미를, 그래도 안 되면 다른 까닭을
                     m.picks++;
                     int ring = m.picks == 2 ? ring(c, o, from) : -1;

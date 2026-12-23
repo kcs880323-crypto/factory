@@ -136,6 +136,121 @@ public class CoachTests {
         return cs(o);
     }
 
+    private static CoachBook.Req say(String s) {
+        CoachBook.Req r = CoachBook.parse(s, null, java.time.LocalDate.of(2026, 12, 23));
+        return r;
+    }
+
+    private static final String SHELL = "지도@400,60,500,130*;;|지도 레이어@1130,150,1220,240*;;|저장 장소@1130,260,1220,350*;;|거리뷰 레이어 켜기@1130,370,1220,460*;;|내 위치로 이동@640,1700,730,1790*;;|거리뷰 상세 보기@1130,1700,1220,1790*";
+
+    private static void v144() {
+        System.out.println("1.44 추천해서 예약, 안 읽히는 예약 창, 예약 신청 창, 화면 읽고 답하기");
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 23);
+        // 말 알아듣기
+        CoachBook.Req r = say("고짓집이든 고기집이든 너가 추천해서 내일 6시 4명 예약해줘");
+        check("'고짓집이든 고기집이든 너가 추천해서'", r != null && r.reco && r.place.isEmpty() && r.people == 4 && r.time.equals("18:00") && CoachBook.missing(r).startsWith("지역"), r == null ? "null" : r.place + "|" + r.food + "|" + r.reco);
+        r = say("문정역 고짓집 너가 추천해서 내일 6시 4명 예약해줘");
+        check("잘못 들린 '고짓집'은 고깃집", r != null && r.food.equals("고깃집") && r.area.equals("문정역") && r.place.isEmpty() && CoachFind.wanted(r), r == null ? "null" : r.area + "|" + r.food);
+        r = say("내일 6시 2명 잘하는 소고기집 예약해줘");
+        check("'소고기집'은 가게 이름이 아니라 음식", r.place.isEmpty() && r.food.startsWith("소고기"), r.place + "|" + r.food);
+        r = say("송도갈비 문정점 내일 6시 4명 예약해줘");
+        check("가게를 말하면 추천하지 않음", !r.reco && r.place.contains("송도갈비") && !CoachFind.wanted(r), r.place);
+        String[] two = CoachCancel.split("예약 취소하고 문정역 고깃집 내일 6시 4명 예약해줘");
+        check("'취소하고 … 예약해줘'는 두 가지 일", two != null && two[0].contains("취소") && two[1].startsWith("문정역"), two == null ? "null" : two[0] + "|" + two[1]);
+        check("취소 하나면 나누지 않음", CoachCancel.split("내일 예약 취소해줘") == null, "");
+        CoachBook.Req old = req("백마김씨네 도곡점", "2026-12-24", "18:00", 2), x = say("다른 데로 너가 알아서 예약해줘");
+        if (x == null) x = new CoachBook.Req();
+        String did = CoachBook.carry(x, old, "다른 데로 너가 알아서 예약해줘", today, true);
+        check("앞의 날짜·시간·인원·동네를 이어 씀", x.date.equals("2026-12-24") && x.time.equals("18:00") && x.people == 2 && x.area.equals("도곡"), x.area + " " + did);
+
+        // 실제 목록 읽기
+        java.util.List<CoachFind.Shop> a = CoachFind.read(real(CoachScreens.CT_ROWS1), 750, today.plusDays(1), today), b = CoachFind.read(real(CoachScreens.CT_ROWS2), 750, today.plusDays(1), today);
+        StringBuilder n = new StringBuilder();
+        for (CoachFind.Shop s : a) n.append(s.name).append('/').append(s.region).append('/').append(s.rate).append('/').append(s.count).append('/').append(s.max).append(' ');
+        check("실제 목록에서 가게·동네·별점", n.toString().contains("문정송도갈비/문정/4.5/275") && n.toString().contains("송도갈비 송파가락점/송파/5.0/1"), n.toString());
+        n.setLength(0);
+        for (CoachFind.Shop s : b) n.append(s.name).append(' ');
+        check("'이런 맛집은 어때요?' 아래의 가게는 세지 않음", !n.toString().contains("가상고기") && !n.toString().contains("지어낸갈비"), n.toString());
+
+        // 고르기
+        r = say("문정역 고깃집 내일 6시 4명 너가 추천해서 예약해줘");
+        java.util.List<CoachStep.Cell> rows = new java.util.ArrayList<>();
+        String[][] f = {{"먼데고기방", "4.9", "(900)", "강남 · 육류,고기요리"}, {"가까운숯불", "4.5", "(200)", "문정 · 육류,고기요리"}, {"만석숯불", "4.9", "(500)", "문정 · 육류,고기요리"}, {"바다가상횟집", "4.9", "(500)", "문정 · 해물,생선요리"}};
+        int y = 300;
+        for (String[] s : f) {
+            rows.addAll(cs(s[0] + "@20," + y + ",220," + (y + 30), s[1] + "@36," + (y + 32) + ",58," + (y + 53), s[2] + "@60," + (y + 32) + ",93," + (y + 53), s[3] + "@105," + (y + 32) + ",300," + (y + 53),
+                    "오후 5:30@30," + (y + 80) + ",130," + (y + 110) + "*", "오후 6:00@140," + (y + 80) + ",240," + (y + 110) + "*" + (s[0].startsWith("만석") ? "!" : ""), "오후 6:30@250," + (y + 80) + ",350," + (y + 110) + "*"));
+            y += 300;
+        }
+        java.util.List<CoachFind.Shop> late = new java.util.ArrayList<>(), good = CoachFind.best(r, CoachFind.read(rows, 2300, today.plusDays(1), today), true, late);
+        check("가까운 곳이 먼 곳의 높은 별점보다 먼저", !good.isEmpty() && good.get(0).name.equals("가까운숯불"), good.isEmpty() ? "없음" : good.get(0).name);
+        boolean fish = false;
+        for (CoachFind.Shop s : good) fish |= s.name.contains("횟집") || s.name.startsWith("만석");
+        check("다른 음식·그 시간이 찬 곳은 빠짐", !fish && late.size() == 1 && late.get(0).name.startsWith("만석"), good.size() + " " + late.size());
+
+        // 안 읽히는 네이버 예약 창
+        java.util.List<CoachStep.Cell> sh = real(SHELL);
+        check("뒤의 지도만 읽힘을 알아챔", CoachStep.shell(sh), "");
+        check("지도 단추를 닫기(✕)로 보지 않음", CoachStep.popup(sh, 1248, 1972, true) == null, "");
+        check("가게 정보가 읽히면 아님", !CoachStep.shell(real(SHELL + ";;예약@700,1500,900,1600*;;길찾기@100,1500,300,1600*")), "");
+        check("예약 창이 읽히면 아님", !CoachStep.shell(real(SHELL + ";;인원@40,560,140,600;;2명@120,650,210,740*;;일정@40,800,140,840")), "");
+        r = req("송도갈비 문정역점", "2026-12-24", "18:00", 2);
+        String w = "";
+        for (String s : new String[]{"2명", "12. 24. (목)", "오후 6:00", "6:00", "18:00", "오후 6시", "다음"}) w += CoachStep.eyeWrong(r, s);
+        check("부탁하신 날짜·인원·시간은 눌러도 됨", w.isEmpty(), w);
+        w = "";
+        for (String s : new String[]{"3명", "12. 25. (금)", "오후 6:30", "오전 6:00", "5:30"}) if (CoachStep.eyeWrong(r, s).isEmpty()) w += s + " ";
+        check("다른 것은 누르지 않음", w.isEmpty(), w);
+        CoachStep.Mem g = new CoachStep.Mem();
+        CoachStep.eyeDid(r, g, "다음");
+        check("시간을 고르기 전의 '다음'은 신청서로 넘어간 것이 아님", !g.gWent, "");
+        for (String s : new String[]{"12. 24. (목)", "2명", "오후 6:00"}) CoachStep.eyeDid(r, g, s);
+        check("다 고르면 '다음'을 누르라고", g.gDate && g.gPeople && g.gTime && CoachStep.eyeNeed(r, g).contains("다 골랐으니"), CoachStep.eyeNeed(r, g));
+        CoachStep.eyeDid(r, g, "다음");
+        check("그 다음은 신청서", g.gWent, "");
+
+        // '예약 신청'이 든 창 (22:29:13)
+        java.util.List<CoachStep.Cell> ap = cs("문정 가상식당@60,300,600,360", "예약하기@60,1000,600,1080*", "레스토랑의 확인이 필요한 예약이에요@60,1500,900,1560", "닫기@60,1840,600,1940*", "예약 신청@640,1840,1180,1940*");
+        r = req("가상식당", "2026-12-24", "18:00", 2);
+        r.kind = "catch";
+        r.mem.shop = r.mem.reserve = r.mem.sheet = r.mem.people = r.mem.date = r.mem.time = true;
+        CoachStep.Move v = CoachStep.next(r, ap, 1248, 1972, r.mem, today);
+        check("'예약 신청' 창에서 기다리지 않고 누름", v != null && v.cell >= 0 && ap.get(v.cell).s().equals("예약 신청"), v == null ? "null" : v.kind + " " + v.why);
+        check("그 창의 [닫기]는 누르지 않음", CoachStep.popup(ap, 1248, 1972, true) == null, "");
+
+        // 제 안의 글에 깔렸다고 보던 것 (22:24:49)
+        java.util.List<CoachStep.Cell> tile = cs("99+ 메일@60,1500,300,1740*", "메일@110,1680,250,1730*", "쇼핑@360,1500,600,1740*");
+        check("단추 안의 제 이름은 덮은 것이 아님", !CoachStep.covered(tile, 0) && !CoachStep.barred(tile, 0), "");
+        check("정말 덮은 다른 단추는 그대로 알아챔", CoachStep.covered(cs("예약하기@60,1840,600,1940*", "상담하기@200,1800,900,1950*"), 0) || CoachStep.barred(cs("예약하기@60,1840,600,1940*", "상담하기@200,1800,900,1950*"), 0), "");
+
+        // 화면 읽고 답하기
+        w = "";
+        for (String s : new String[]{"최근 메일 요약해줘", "현재 화면에서 가장 중요한 메일이 뭐야", "이 중에서 급한 거 알려줘", "이 화면 내용 읽어줘"}) if (!CoachRead.wants(s)) w += s + " / ";
+        for (String s : new String[]{"메일 보내줘", "캡처 사진 다 지워", "유튜브에서 뉴스 틀어줘", "내일 6시 예약해줘", "다크 모드 켜줘"}) if (CoachRead.wants(s)) w += s + " / ";
+        check("읽어 달라는 말만 읽기로", w.isEmpty(), w);
+        check("지금 화면 물음과 어디로 가라는 말", CoachRead.here("이 중에서 가장 중요한 메일이 뭐야") && !CoachRead.here("메일 들어가서 최근 메일 요약해줘"), "");
+        java.util.List<String> l = new java.util.ArrayList<>();
+        CoachRead.add(l, java.util.Arrays.asList("총무팀 회의실이 바뀌었습니다", "총무팀 회의실이 바뀌었습니다", "연락 010-1234-5678 로", "a.b@example.com 에서 보냄", "12"));
+        check("겹친 줄·숫자만은 빼고 번호·주소는 가림", l.size() == 3 && !String.join("", l).contains("1234") && !String.join("", l).contains("example"), l.toString());
+        for (int i = 0; i < 200; i++) l.add("긴 목록의 " + i + "번째 줄이에요 — 자리를 채우는 글");
+        check("서버 한도(2000자) 안", CoachRead.prompt("요약해줘", "포털", l).length() <= 2000, "" + CoachRead.prompt("요약해줘", "포털", l).length());
+        check("메뉴뿐인 화면은 읽지 않음", !CoachRead.worth(java.util.Arrays.asList("쇼핑", "뉴스", "사전", "지도", "가계부", "99+ 메일")), "");
+        check("'화면에 없음'은 답이 아님", CoachRead.answer("화면에 없음").isEmpty() && !CoachRead.answer("1. 회의실 변경").isEmpty(), "");
+
+        // 취소 사유: 엉뚱한 까닭이 골라지면(단추가 '다음') 다시
+        CoachCancel.Mem m = new CoachCancel.Mem();
+        m.ok = m.sure = m.detail = true;
+        m.picks = 1;
+        m.finals = 1;
+        CoachBook.Req q = new CoachBook.Req();
+        q.cancel = true;
+        q.kind = "catch";
+        q.said = "예약 취소해줘";
+        java.util.List<CoachStep.Cell> why = cs("취소 사유를 선택해주세요.@60,900,900,970", "단순히 마음이 바뀌었어요.@140,1050,900,1100*", "레스토랑에서 예약을 취소했어요.@140,1150,900,1200*", "뒤로가기@60,1820,500,1920*", "다음@560,1820,1020,1920*");
+        CoachCancel.Move z = CoachCancel.next(q, why, 1080, 2300, m, today, 9000);
+        check("엉뚱한 사유면 [다음] 대신 다시 고름", z != null && z.cell >= 0 && why.get(z.cell).s().startsWith("단순히"), z == null ? "null" : z.kind + " " + z.why);
+    }
+
     private static void v143() {
         System.out.println("1.43 옆으로 밀기와 뒤로 가기 (찰스님 영상 21:09), 여는 앱, 제안 간격");
         int[] a = CoachStep.inner(1070, 270, 1080, 168), b = CoachStep.inner(5, 400, 1080, 168), c = CoachStep.inner(700, 400, 1080, 168), d = CoachStep.inner(300, 20, 320, 168);
@@ -1502,6 +1617,8 @@ public class CoachTests {
         r.pressed = 1;
         String[] w2 = {"취소 사유를 선택해주세요.@60,900,900,970", "단순히 마음이 바뀌었어요.@140,1050,900,1100*", "다른 레스토랑을 예약했어요.@140,1150,900,1200*", "예약 날짜나 시간을 변경하고 싶어요.@140,1250,900,1300*", "뒤로가기@60,1820,500,1920*", "선택 완료@560,1820,1020,1920*"};
         java.util.List<CoachStep.Cell> why = cs(w2);
+        v = CoachCancel.next(r, why, 1080, 2300, m, D23, 4900);
+        check("1.44 사유 창이 멈췄는지 한 번 더 보고", v.kind.equals(CoachCancel.WAIT), v.kind);
         v = CoachCancel.next(r, why, 1080, 2300, m, D23, 5000);
         check("까닭을 고르고", v.kind.equals(CoachCancel.PICK) && why.get(v.cell).s().startsWith("단순히"), v.kind + " " + v.why);
         v = CoachCancel.next(r, why, 1080, 2300, m, D23, 6000);
@@ -3905,6 +4022,7 @@ public class CoachTests {
         v141hand();
         v142box();
         v143();
+        v144();
         v128();
         v129();
         v132();

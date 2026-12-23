@@ -38,6 +38,13 @@ public class GoalMain {
         JSONArray a = new JSONArray();
         JSONObject o = new JSONObject().put("ok", true).put("actions", a).put("source", "nvidia");
         if (goal.contains("리뷰")) return picmap(b, t, o, a);
+        if (goal.contains("편지")) { // 진짜 기록처럼: 목록에서 요약하지 않고 먼저 아래로 넘긴다
+            boolean pic = !b.optString("screenshot_b64").isEmpty();
+            if (!pkg.equals(AppsApp.MAIL)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.MAIL).put("app_name", "포털")));
+            if (t.contains("99+ 편지함")) return o.put("actions", a.put(act("click", "99+ 편지함", "")));
+            if (t.isEmpty() || !t.contains("받은편지함")) return o.put("done", true).put("used_vision", pic).put("say", pic ? "사진으로 읽음: 보안 로그인 알림, 회의실 변경" : "편지함을 못 읽었어요.");
+            return o.put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
+        }
         if (goal.contains("날씨")) {
             if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));
             if (t.contains("습도 40%")) return o.put("done", true).put("say", "부산은 지금 9도예요.");
@@ -214,6 +221,7 @@ public class GoalMain {
     }
 
     static boolean done;
+    static volatile boolean finished;
     static final Map<String, Integer> same = new HashMap<>();
 
     static void set(Object o, String n, Object v) throws Exception {
@@ -257,6 +265,11 @@ public class GoalMain {
         ap.put(AppsApp.MEMO, "메모");
         ap.put(AppsApp.SKY, "날씨");
         ap.put(AppsApp.PIX, "그림지도");
+        ap.put(AppsApp.MAIL, "포털");
+        if (mode.contains("mail")) {
+            f.mail = mode.replaceAll("-.*", "");
+            f.app = AppsApp.MAIL;
+        }
         ap.put("com.kakao.talk", "카카오톡");
         ap.put("com.kbstar.kbbank", "KB스타뱅킹");
         HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -280,8 +293,15 @@ public class GoalMain {
                 } else if (p.endsWith("/command")) commands++;
                 else if (p.endsWith("/ask")) { // 스스로 판단(AI) 은 오래 걸린다 (찰스님 기록 08:55: 32초)
                     asks++;
-                    Thread.sleep(8000);
-                    out = "{\"text\":\"\"}";
+                    String ask = new JSONObject(new String(in, StandardCharsets.UTF_8)).optString("text");
+                    if (ask.contains("화면을 보며 물으신 것")) {
+                        Thread.sleep(3000);
+                        f.ev.add("PC 가 읽은 글 " + ask.split("---")[1].trim().split("\n").length + "줄 (" + ask.length() + "자, 첫 줄 '" + ask.split("---")[1].trim().split("\n")[0] + "')");
+                        out = new JSONObject().put("text", ask.contains("회의실") ? "1. 회의실이 3층으로 바뀜 2. 새 기기 로그인 확인" : "화면에 없음").toString();
+                    } else {
+                        Thread.sleep(8000);
+                        out = "{\"text\":\"\"}";
+                    }
                 } else if (p.endsWith("/status")) out = "{\"mobile_coach\":{\"enabled\":true" + (mode.contains("safe") ? ",\"chat_no_external_ai\":true" : "") + "}}";
             } catch (Exception e) {
                 e.printStackTrace();
@@ -364,6 +384,16 @@ public class GoalMain {
             me.setDaemon(true);
             me.start();
         }
+        if (System.getProperty("log") != null) Runtime.getRuntime().addShutdownHook(new Thread(() -> { // 시간이 다 되어 꺼질 때도 기록은 보여 준다
+            try {
+                if (finished) return;
+                Method l = Class.forName("app.jarvis.urlapp.CoachLog").getDeclaredMethod("all", android.content.Context.class);
+                l.setAccessible(true);
+                System.out.println("⚠ 끝나기 전에 꺼짐 — " + String.join(" · ", new ArrayList<>(f.ev)));
+                for (Object s : (List<?>) l.invoke(null, svc)) System.out.println("   " + s);
+            } catch (Exception ignored) {
+            }
+        }));
         Method go = cs.getDeclaredMethod("runGoal", String.class, boolean.class);
         go.setAccessible(true);
         for (int k = 1; k < a.length; k++) {
@@ -395,6 +425,7 @@ public class GoalMain {
             System.out.println("“" + s + "” " + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초 · PC에 물음 " + (plans - p0) + "번(읽기 " + (commands - c0) + (asks > q0 ? ", 스스로 판단 " + (asks - q0) : "") + ") → " + (task == null ? "(없음)" : String.valueOf(get(task, "end")).replace("\n", " / "))
                     + "\n     " + String.join(" · ", new ArrayList<>(f.ev).subList(e0, f.ev.size())) + (f.dark ? " · [다크 켜짐]" : ""));
         }
+        finished = true;
         Method all = Class.forName("app.jarvis.urlapp.CoachLog").getDeclaredMethod("all", android.content.Context.class);
         all.setAccessible(true);
         if (System.getProperty("log") != null) for (Object s : (List<?>) all.invoke(null, svc)) System.out.println("   " + s);

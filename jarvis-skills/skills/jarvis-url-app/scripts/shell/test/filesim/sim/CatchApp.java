@@ -921,6 +921,7 @@ public class CatchApp implements Phone {
             event.run();
             return;
         }
+        if (mine.dotAt(x0, y0)) return;
         if (next != null) { // 화면이 넘어가는 중에 누른 것은 사라진다
             ev.add("넘어가는 중에 누름 (사라짐)");
             return;

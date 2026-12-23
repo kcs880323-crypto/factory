@@ -13,6 +13,50 @@ public class AppsApp implements Phone {
     static final String PIX = Boolean.getBoolean("pixchat") ? "org.telegram.messenger" : "com.example.pixmap"; // 1.39 같은 그림 화면을 대화 앱으로
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
+    /**
+     * 1.44 (기록 2026-12-23 22:24~22:26) 편지함이 든 포털 앱: 첫 화면의 '99+ 편지함' 그림 단추(안에 '편지함' 글이 따로 있음) → 편지 목록 → 편지.
+     * mailstale 목록으로 넘어가도 보관분을 비우기 전에는 옛 화면(메뉴)의 글이 읽힘 · maildead 비워도 계속 옛 화면
+     */
+    static final String MAIL = "com.example.portal";
+    public String mail = "";
+    boolean mailOld;
+    int letters; // 목록을 넘긴 만큼
+    static final String[][] LETTERS = {{"가짜은행 보안팀", "새 기기에서 로그인했어요"}, {"총무팀 김가상", "내일 10시 회의실이 3층으로 바뀌었습니다"}, {"가짜쇼핑", "(광고) 겨울 세일 마지막 날"}, {"가짜협회", "교육 신청 마감 안내: 12월 26일까지"}, {"가짜영화", "이번 주 새로 나온 영화"},
+            {"가짜신문", "오늘의 뉴스 모음"}, {"가짜여행", "(광고) 겨울 바다 특가"}, {"가짜은행", "이용약관이 바뀝니다"}, {"가짜서점", "주문하신 책이 출발했어요"}, {"가짜카드", "12월 명세서가 도착했어요"}, {"가짜학원", "(광고) 새해 영어"}, {"가짜전자", "설문에 참여해 주세요"}};
+
+    public synchronized void fresh() {
+        if (!mail.contains("dead")) mailOld = false;
+    }
+
+    private void portal(String p) {
+        if (p.equals("main")) {
+            for (String s : new String[]{"검색어를 입력해 주세요", "쇼핑", "뉴스", "사전", "가계부", "지도"}) row(s, "menu", () -> { });
+            AccessibilityNodeInfo t = node("99+ 편지함", null, "tile", 60, 1500, 300, 1740);
+            t.click = true;
+            Runnable open = () -> {
+                mailOld = !mail.equals("mail");
+                go(MAIL, "list", 500);
+            };
+            t.on = a -> press(a, "편지함", open);
+            AccessibilityNodeInfo in = node("편지함", null, "name", 110, 1680, 250, 1730);
+            in.click = true;
+            in.on = t.on;
+            t.add(in);
+            top.add(t);
+            return;
+        }
+        if (p.equals("list")) {
+            y = 260 - letters;
+            for (String[] s : LETTERS) {
+                AccessibilityNodeInfo r = row(s[0] + " " + s[1], "letter", () -> go(MAIL, "letter", 400));
+                if (r.b.bottom < 240 || r.b.top > H - 60) top.kids.remove(r);
+            }
+            top.add(node("받은편지함", null, "title", 60, 110, 500, 200));
+            return;
+        }
+        top.add(node("이용약관이 바뀝니다", null, "title", 60, 110, 900, 200));
+    }
+
     public String app = HOME, typed = "", next;
     public boolean busy; // 결과 화면의 글이 계속 바뀜
     public boolean told = true, link = true; // told 영상 줄에 '… 동영상 재생' 설명이 있음 · link 검색 주소를 받음
@@ -39,6 +83,7 @@ public class AppsApp implements Phone {
         at.put(MEMO, "main");
         at.put(SKY, "main");
         at.put(PIX, "main");
+        at.put(MAIL, "main");
     }
 
     /**
@@ -64,7 +109,9 @@ public class AppsApp implements Phone {
             g.fillRect(0, 0, W, H);
             g.setColor(java.awt.Color.DARK_GRAY);
             ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+            drawing = true; // 사진에는 진짜 화면이 찍힌다
             q.add(build());
+            drawing = false;
             while (!q.isEmpty()) {
                 AccessibilityNodeInfo n = q.poll();
                 if (n.text != null || n.desc != null) for (int x = n.b.left; x < n.b.right; x += 30) g.fillRect(x, n.b.top + 10, 18, Math.max(1, n.b.bottom - n.b.top - 20));
@@ -220,10 +267,11 @@ public class AppsApp implements Phone {
     }
 
     String name() {
-        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : app.equals(PIX) ? "그림지도" : "설정";
+        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : app.equals(PIX) ? "그림지도" : app.equals(MAIL) ? "포털" : "설정";
     }
 
     int y;
+    boolean drawing;
     AccessibilityNodeInfo top;
 
     AccessibilityNodeInfo node(String text, String desc, String id, int l, int t, int r, int b) {
@@ -266,7 +314,8 @@ public class AppsApp implements Phone {
         top = node(null, null, null, 0, 0, W, H);
         y = 260;
         String p = at.get(app);
-        if (app.equals(HOME)) {
+        if (app.equals(MAIL)) portal(!drawing && mailOld ? "main" : p);
+        else if (app.equals(HOME)) {
             for (String s : new String[]{"전화", "메시지", "카메라", "갤러리", "유튜브", "설정"}) {
                 String pk = s.equals("유튜브") ? TUBE : s.equals("설정") ? SET : null;
                 row(s, "icon", () -> {
@@ -427,6 +476,7 @@ public class AppsApp implements Phone {
         deaf = false;
         try {
             if (Math.abs(y1 - y0) > 20) {
+                if (app.equals(MAIL)) letters = Math.max(0, Math.min(700, letters - Math.round(y1 - y0)));
                 if (app.equals(SKY)) sky = Math.max(0, Math.min(1200, sky - Math.round(y1 - y0)));
                 event.run();
                 return;
@@ -440,7 +490,10 @@ public class AppsApp implements Phone {
                 return;
             }
             if (app.equals(PIX)) return;
-            tap(build(), (int) x0, (int) y0);
+            drawing = true; // 손가락은 진짜 화면에 닿는다
+            AccessibilityNodeInfo real = build();
+            drawing = false;
+            tap(real, (int) x0, (int) y0);
         } finally {
             deaf = was;
             fingerMs = -1;

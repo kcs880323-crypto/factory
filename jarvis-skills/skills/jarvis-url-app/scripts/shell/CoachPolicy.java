@@ -404,7 +404,7 @@ final class CoachPolicy {
     /** 말·채팅 명령 (/api/mobile_coach/command 의 command, 또는 사이트가 urlappMobileControl 로 넘긴 것). */
     static final class Command {
         String kind = "", pkg = "", appName = "", goal = "", say = "", confirmSummary = "", recipient = "", message = "";
-        boolean read; // 1.44 화면을 읽고 답해 봤는지
+        int read; // 1.44 화면을 읽고 답해 본 횟수
         String said = "";  // 1.26: 찰스님이 한 말 그대로 — 요약한 목표와 같이 계획에 보낸다 (팁·배운 방법이면 빈 글)
         String heard = ""; // 1.7: 시키기 창에서 찰스님이 직접 한 말 (막혔을 때 '들은 말'로 보여 준다)
         boolean blocked, explicit, confirmRequired;

@@ -2893,19 +2893,18 @@ public class CoachService extends AccessibilityService {
             pickNeed = "";
             if (cmd.book != null || cmd.fileWanted && !cmd.fileTried) eye = null;
             else { // 1.38 글자만으로 모자라면 화면 사진도 (예약·파일 정리는 폰이 하는 일이라 찍지 않는다)
-                CoachEye.Pic was = eye;
+                CoachEye.Pic was = eye, base = was != null ? was : idle;
                 boolean few = few(s);
                 eye = look(cmd, s, s.sig.equals(ghostSig) ? "글이 옛 화면" : CoachEye.want(eyeHelp, sameNow, few, s.nodes.length(), step == 1, cmd.said, cmd.hit == null && CoachEye.hidden(cmd.said.isEmpty() ? cmd.goal : cmd.said, s.label, s.nodes, screenSize()[0], screenSize()[1])));
                 eyeHelp = "";
                 boolean kept = was != null && eye != null && CoachEye.same(was, eye, eyeAt);
-                if (was != null && eye != null && !kept) {
-                    if (sameNow && !few && s.nodes.length() >= 6 && CoachEye.share(was, eye) > 0.4 && !s.sig.equals(ghostSig)) { // 1.44 새로 읽어도 글은 옛 화면 → 이 글은 믿지 않는다
-                        ghostSig = s.sig;
-                        log("화면", "화면은 바뀌었는데 글은 옛 화면 그대로 → 사진만 보고 함 · " + windowLog());
-                        kick();
-                    }
-                    sameNow = false; // 글은 그대로여도 그림이 바뀌었다
+                if (sameNow && !few && s.nodes.length() >= 6 && base != null && eye != null && !s.sig.equals(ghostSig) && CoachEye.share(base, eye) > 0.12) { // 1.44 새로 읽어도 글은 옛 화면 → 이 글은 믿지 않는다
+                    ghostSig = s.sig;
+                    log("화면", "화면은 바뀌었는데 글은 옛 화면 그대로 → 사진만 보고 함 (그림 " + Math.round(CoachEye.share(base, eye) * 100) + "% 바뀜) · " + windowLog());
+                    kick();
+                    sameNow = false;
                 }
+                if (was != null && eye != null && !kept) sameNow = false; // 글은 그대로여도 그림이 바뀌었다
                 if (!few || eye == null) eyeKey = "";
                 else if (!kept) eyeKey = "사진" + step;
                 eyeAt = null;
@@ -3023,6 +3022,12 @@ public class CoachService extends AccessibilityService {
                 return "여러 번 해 봤지만 예약 화면을 끝까지 가지 못했어요.";
             }
             long askAt = System.currentTimeMillis();
+            idle = null;
+            final String nowPkg = s.pkg;
+            if (cmd.book == null && eye == null && !s.own && !s.blocked && android.os.Build.VERSION.SDK_INT >= 34 && !CoachPolicy.messenger(s.pkg, s.label) && eyeNo(s).isEmpty()) new Thread(() -> { // 1.44 답을 기다리는 동안 지금 모습을 폰 안에만 담아 둔다 (보내지 않음) — 누른 뒤 화면이 정말 바뀌었는지 견줄 것
+                CoachEye.Pic p = shot(nowPkg);
+                if (p.ok()) idle = p;
+            }).start();
             CoachApi.Res r = postRetry("/api/mobile_coach/plan", body, 45_000);
             String took = (System.currentTimeMillis() - askAt) / 100 / 10.0 + "초"; // 1.36 PC 답이 느린지 기록에서 보이게
             if (planStop) return "■ 멈췄어요.";
@@ -3327,19 +3332,25 @@ public class CoachService extends AccessibilityService {
 
     /** 1.44 화면의 글을 세 쪽까지 모아 한 번에 묻고 답을 돌려준다. 읽을 것이 없거나 답이 없으면 null (하던 대로). 대화·파일 앱과 보호하는 앱에서는 하지 않는다. */
     private String readOut(CoachPolicy.Command cmd, Screen s) {
-        if (s.blocked || s.own || cmd.read || s.pkg.equals(homePkg()) || CoachPolicy.messenger(s.pkg, s.label) || CoachPolicy.fileApp(s.pkg) || s.sig.equals(ghostSig)) return null;
-        cmd.read = true;
+        if (s.blocked || s.own || cmd.read >= 2 || s.pkg.equals(homePkg()) || CoachPolicy.messenger(s.pkg, s.label) || CoachPolicy.fileApp(s.pkg) || s.sig.equals(ghostSig)) return null;
         List<String> lines = new ArrayList<>();
         CoachRead.add(lines, CoachRead.texts(cells(appRoot(), new ArrayList<>())));
-        if (lines.size() < 8 || CoachRead.size(lines) < 120) return null;
+        if (!CoachRead.worth(lines)) return null; // 메뉴처럼 짧은 이름뿐인 화면
+        cmd.read++;
         progress("📖 화면을 읽는 중…");
-        int page = 1;
+        int page = 1, down = 0;
         for (; page < 3 && CoachRead.size(lines) < 1300; page++) {
             String was = lookNowText();
             scroll("down");
             if (!until(was, 60, 900)) break;
+            down++;
             freshen();
             if (!s.pkg.equals(currentPkg()) || CoachRead.add(lines, CoachRead.texts(cells(appRoot(), new ArrayList<>()))) == 0) break;
+        }
+        for (; down > 0 && !planStop && s.pkg.equals(currentPkg()); down--) { // 보시던 자리로 되돌려 놓는다
+            String was = lookNowText();
+            scroll("up");
+            until(was, 60, 600);
         }
         if (planStop) return "■ 멈췄어요.";
         long t0 = System.currentTimeMillis();
@@ -4214,6 +4225,7 @@ public class CoachService extends AccessibilityService {
     private volatile long freshAt;
     private volatile boolean thru; // 1.44 '안 보임' 표시까지 늘 읽는다 (예약 창이 그렇게만 읽힐 때)
     private volatile boolean altFirst; // 1.44 맨 위 창 대신 altRoot 를 읽는다
+    private volatile CoachEye.Pic idle; // 1.44 계획을 묻던 때의 모습 (폰 안에서만 견주고 보내지 않는다)
     private volatile String ghostSig = ""; // 1.44 화면은 바뀌었는데 글은 옛 화면 그대로인 앱의 글 (그 글이면 사진만 믿는다)
     private boolean eyeTold; // 1.44 PC 가 화면 사진을 보고 고른 자리인지
     private long blankAt; // 예약 화면이 비어 읽히기 시작한 때
