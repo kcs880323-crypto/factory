@@ -24,6 +24,7 @@ final class CoachStep {
         String text = "", desc = "", id = "", kind = ""; // kind = 1.34 이름에 붙어 있던 업종
         int l, t, r, b, up = -1; // up = 감싸는 칸의 차례 (없으면 -1)
         boolean click, edit, on, enabled = true; // click = 자기나 바로 바깥 작은 칸이 누를 수 있음, on = 이미 골라져 있음
+        boolean box, radio; // 1.35 네모 칸(켜고 끄기) · 하나만 고르는 동그라미
 
         String s() {
             return (text.isEmpty() ? desc : text).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("[\\s\\u00a0\\u202f\\u3000]+", " ").trim(); // 1.32 캐치테이블 달력은 '29' 뒤에 안 보이는 빈칸(nbsp)이 붙는다
@@ -46,6 +47,7 @@ final class CoachStep {
         }
     }
 
+    static final String ASK = "ask", TICK = "tick", FILL = "fill", SIGN = "sign", UP = "up"; // 1.35 신청서: 찰스님께 묻기 · 네모 칸 체크 · 답을 적기 · 확인 카드 한 장 · 위로 올리기
     static final String CLOSE = "close", TAP = "tap", PRESS = "press", CHOOSE = "choose", SWIPE = "swipe", DOWN = "down", WAIT = "wait", END = "end";
 
     /** 다음에 할 일. CHOOSE = 인원·날짜·시간 고르기(한 번만), TAP = 들어가기, PRESS = 예약·다음 단추(확인 카드를 거칠 수 있음), SWIPE = cell 줄을 왼쪽으로 밀기. */
@@ -81,6 +83,33 @@ final class CoachStep {
         boolean tabbed; // 1.34 가게 화면의 탭을 봤는지
         int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
         boolean repress; // 1.32 그 단추를 한 번 다시 눌렀는지
+        boolean form, wasOff, whenOk; // 1.35 신청서를 봤는지 · 신청 단추가 꺼져 있었는지 · 신청서의 날짜·시간·인원이 맞는지
+        int scans, retime, words, ups; // 1.35 신청서를 밀어 올린 횟수 · 시간을 다시 누른 횟수 · 최근 검색어를 누른 횟수 · 약관을 찾아 올린 횟수
+        final List<String> agree = new ArrayList<>(); // 1.35 신청서에서 본, 꼭 동의해야 하는 약관 (승인받은 뒤에만 체크)
+        final Set<String> signedBox = new HashSet<>(); // 1.35 승인받고 체크한 약관
+        String sec = "", ask = "", bottom = "", old2 = ""; // 1.35 신청서에서 지금 보는 묶음 · 그 묶음의 질문 · 맨 아래까지 봤는지 보려고 · 날짜·인원을 고르기 전의 시간표
+        long choseAt; // 1.35 날짜·인원을 고른 때 (그 뒤에 뜬 시간표만 믿는다)
+        final java.util.Map<String, String> secOf = new java.util.HashMap<>(); // 1.35 신청서 글 → 묶음
+
+        /** 1.35 기다리기 횟수들. 화면이 바뀌자마자 다시 보므로, 실제로 기다린 시간이 모일 때만 횟수가 늘게 되돌린다. */
+        int[] counts() {
+            return new int[]{waits, stale, nones, boots, opening, after, grey, settle, coming, notice, fresh, first3};
+        }
+
+        void restore(int[] n) {
+            waits = n[0];
+            stale = n[1];
+            nones = n[2];
+            boots = n[3];
+            opening = n[4];
+            after = n[5];
+            grey = n[6];
+            settle = n[7];
+            coming = n[8];
+            notice = n[9];
+            fresh = n[10];
+            first3 = n[11];
+        }
 
         /** 같은 화면에서 같은 일은 한 번만 (처음이면 true). */
         boolean first(String key) {
@@ -226,7 +255,7 @@ final class CoachStep {
      */
     static Move popup(List<Cell> c, int W, int H, boolean hard) {
         for (int i = c.size() - 1; i >= 0; i--) if (c.get(i).enabled && NEVER.matcher(c.get(i).s()).matches()) return new Move(CLOSE, i, "안내 창 '" + c.get(i).s() + "'");
-        if (formish(c)) return null;
+        if (formish(c) || applying(c)) return null; // 1.35 신청서의 '닫기'는 예약을 버리는 단추다
         for (int i = layer(c, W, H); i < c.size(); i++) if (GATE.matcher(c.get(i).s()).find() && c.get(i).s().length() < 40 && !chip(c, i) && !(FREE.matcher(c.get(i).s()).matches() && !lastPage(c))) return null;
         boolean thin = sparse(c);
         for (int i = c.size() - 1; i >= 0; i--) {
@@ -292,8 +321,25 @@ final class CoachStep {
         return Integer.toHexString(b.toString().hashCode());
     }
 
+    private static final Pattern[] SHEET_WORDS = {Pattern.compile("^예약 ?정보$"), Pattern.compile("^방문 ?목적"), Pattern.compile("매장 ?유의 ?사항"), Pattern.compile("^\\[필수\\]"), Pattern.compile("^다른 ?사람이 ?방문"),
+            Pattern.compile("예약 ?찜|시간 ?내 ?예약을 ?완료"), Pattern.compile("^고객 ?요청 ?사항|^요청 ?사항"), Pattern.compile("^(오늘|내일|모레|\\d{1,2}월 ?\\d{1,2}일).{0,8}· ?(오전|오후) ?\\d{1,2}시.{0,6}· ?\\d+ ?명")};
+
+    /**
+     * 1.35 (기록 08:56:18: 예약 신청서가 떴는데 코치가 '닫기'를 눌러 스스로 닫음) 캐치테이블의 예약 신청서인지 — '예약 정보·방문 목적·매장 유의사항·[필수]' 가운데 둘 이상.
+     * 이 화면의 '닫기'는 절대 누르지 않는다.
+     */
+    static boolean applying(List<Cell> c) {
+        int n = 0;
+        for (Pattern p : SHEET_WORDS) for (Cell x : c) if (x.s().length() <= 80 && p.matcher(x.s()).find()) {
+            n++;
+            break;
+        }
+        return n >= 2;
+    }
+
     /** 예약자·약관을 보는 마지막 화면인지 (가게 화면 맨 아래의 '이용약관'은 아님). */
     static boolean lastPage(List<Cell> c) {
+        if (applying(c)) return true;
         StringBuilder b = new StringBuilder();
         for (Cell x : c) b.append(x.s()).append('\n');
         return FINAL_PAGE.matcher(b.toString().replaceAll("이용 ?약관|개인 ?정보 ?처리 ?방침", "")).find();
@@ -310,6 +356,19 @@ final class CoachStep {
         for (Cell x : c) b.append(x.s()).append(x.l / 6).append(',').append(x.t / 6).append('\n');
         return Integer.toHexString(b.toString().hashCode());
     }
+
+    /** 1.35 자리에 더해 골라짐·꺼짐까지 넣은 화면 표시. 초·분이 줄어드는 숫자와 '몇 명이 보고 있어요'는 빼서 멈춘 화면을 멈췄다고 본다. */
+    static String look(List<Cell> c) {
+        StringBuilder b = new StringBuilder();
+        for (Cell x : c) {
+            String t = x.s();
+            if (TICKER.matcher(t).matches()) t = "#";
+            b.append(t).append(x.l / 6).append(',').append(x.t / 6).append(x.on ? "+" : "").append(x.enabled ? "" : "!").append('\n');
+        }
+        return Integer.toHexString(b.toString().hashCode());
+    }
+
+    private static final Pattern TICKER = Pattern.compile("[0-5]\\d|\\d{1,2}:[0-5]\\d(:[0-5]\\d)?|.{0,12}\\d+ ?명이 .{0,10}(보고|찾고|예약).{0,8}|\\d+분간 예약 찜.*");
 
     static boolean choice(String label) {
         String s = label == null ? "" : label.trim();
@@ -328,6 +387,21 @@ final class CoachStep {
             b.append(n++ == 0 ? "" : " / ").append(s.replaceAll("\\d{3,4}[- ]\\d{4}", "****"));
         }
         return "글·칸 " + c.size() + " · 누를 곳 " + hit + " · 글자 없는 단추 " + blank + " · " + b;
+    }
+
+    /** 1.35 신청서에서 막혔을 때 남길 기록: 단추와 물음 글 (사람 이름·전화가 적힌 줄은 뺀다). 다음에 고칠 수 있게 네모 칸이 어떻게 읽히는지도. */
+    static String formLog(List<Cell> c) {
+        StringBuilder b = new StringBuilder();
+        int n = 0, box = 0, radio = 0, blank = 0;
+        for (Cell x : c) {
+            String s = x.s();
+            box += x.box ? 1 : 0;
+            radio += x.radio ? 1 : 0;
+            blank += x.click && s.isEmpty() ? 1 : 0;
+            if (s.length() < 2 || n >= 40 || x.edit || s.matches(".*(\\d{3,4}[- ]?\\d{4}|@).*") || s.matches("(예약자|방문자|이름).*|[가-힣]{2,4} ?\\(.*")) continue;
+            b.append(n++ == 0 ? "" : " / ").append(x.box ? (x.on ? "☑" : "☐") : x.radio ? (x.on ? "◉" : "○") : x.click ? (x.enabled ? "▷" : "▷꺼짐 ") : "").append(CoachPolicy.cut(s, 40));
+        }
+        return "신청서 — 칸 " + c.size() + " · 네모 " + box + " · 동그라미 " + radio + " · 이름 없는 단추 " + blank + " · " + b;
     }
 
     private static boolean icon(Cell x, int W) {
@@ -723,8 +797,29 @@ final class CoachStep {
 
     /** 이름·전화번호가 적힌 예약자 화면 (AI 에게 보내지 않는다). */
     static boolean personal(List<Cell> c) {
+        if (applying(c)) return true;
         for (Cell x : c) if (FINAL_PAGE.matcher(x.s().replaceAll("이용 ?약관|개인 ?정보 ?처리 ?방침", "")).find()) return true;
         return false;
+    }
+
+    private static final Pattern WORDS = Pattern.compile("^(최근|인기|추천|연관|급상승|지난) ?검색(어|한 ?매장)?$|검색어 ?(전체 ?)?삭제|^(전체|모두) ?삭제$|^자동 ?저장");
+
+    /** 1.35 검색어를 넣는 화면(글 쓰는 칸이 위에 있거나 '최근 검색어'가 보임)인지. */
+    static boolean typing(List<Cell> c, int H) {
+        boolean ed = false, list = false;
+        for (Cell x : c) {
+            ed |= x.edit && x.cy() < H * 0.2;
+            list |= WORDS.matcher(x.s()).find();
+        }
+        return (ed || list) && !resultPage(c) && !listed(c, H);
+    }
+
+    /** 1.35 그 화면에서 찾은 말과 똑같은 글 = 최근 검색어·추천 검색어 (가게가 아니다 — 기록 08:52~08:53: 이것을 가게로 알고 다섯 번 눌렀다). 없으면 -1. */
+    static int word(CoachBook.Req r, List<Cell> c, int H) {
+        String q = flat(r.query);
+        if (q.length() < 2 || !typing(c, H)) return -1;
+        for (int i = 0; i < c.size(); i++) if (!c.get(i).edit && c.get(i).cy() > H * 0.1 && flat(c.get(i).s()).equals(q) && !covered(c, i)) return i;
+        return -1;
     }
 
     /** 결과 목록이 보이는지: 화면 아래 3/4 에 이름·평점·거리 같은 글이 여러 줄. */
@@ -752,7 +847,12 @@ final class CoachStep {
      */
     static Move seek(CoachBook.Req r, List<Cell> c, String q, int H, Mem m) {
         if (r.cancel || r.pressed > 0 || m.shop || m.reserve || q.isEmpty() || detail(c, H) && !(m.hits == 0 && card(c, base(CoachBook.brand(r)), H)) || formish(c)) return null;
-        if (FINAL_PAGE.matcher(digest(c)).find()) return null;
+        if (lastPage(c) && !listed(c, H) || FINAL_PAGE.matcher(digest(c)).find()) return null;
+        int wd = m.words < 3 ? word(r, c, H) : -1;
+        if (wd >= 0 && (r.searched || m.entered)) { // 1.35 검색어를 넣는 화면으로 와 버림 (기록 08:52:38) → 그 검색어를 눌러 결과로
+            m.words++;
+            return new Move(TAP, wd, "검색어 '" + CoachPolicy.cut(c.get(wd).s(), 24) + "'(으)로 결과 보기");
+        }
         boolean page = resultPage(c), sh = shows(c, q, H);
         if (none(c) && (sh || r.searched)) { // 1.31 정말 없음 → 말을 줄여 다시 찾기 (처음 한 번은 아직 뜨는 중일 수 있어 다시 본다)
             if (m.nones++ < 1) return new Move(WAIT, -1, "'맞는 매장이 없어요' — 한 번 더 확인");
@@ -806,6 +906,11 @@ final class CoachStep {
             m.label = c.get(mv.cell).s();
             m.from = Integer.toHexString(b.toString().hashCode());
         }
+        if (mv != null && CHOOSE.equals(mv.kind) && (mv.why.startsWith("인원 ") || mv.why.startsWith("날짜 "))) { // 1.35
+            List<String> hm = new ArrayList<>();
+            times(c, hm);
+            m.old2 = hm.toString();
+        }
         return mv;
     }
 
@@ -838,6 +943,7 @@ final class CoachStep {
         }
         Move v = visit(r, c, m, key, today);
         if (v != null) return v == PC ? null : v;
+        if ((m.time || m.form) && inForm(c, H, m)) return apply(r, c, W, H, m, today); // 1.35 예약 신청서
         Move k = pick(r, c, m, key);
         if (k != null) return k;
         if (m.time && m.sheet && m.after > 0 && pickTitle(c).isEmpty() && days(c).size() < 14 && peopleChips(c).size() < 4 && !lastPage(c)) { // 1.32 시간을 누르면 고르는 창이 닫히고 1~3초 뒤 '방문이 맞으신가요' 창이나 다음 화면이 뜬다
@@ -877,7 +983,7 @@ final class CoachStep {
             m.coming--;
             return new Move(WAIT, -1, "누른 가게가 열리기를 기다림");
         }
-        List<Integer> cells = shopCells(c, name, H);
+        List<Integer> cells = word(r, c, H) >= 0 ? new ArrayList<>() : shopCells(c, name, H); // 1.35 최근 검색어는 가게가 아니다
         for (int i : cells) {
             boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
             if (!CoachBook.fits(r, c.get(i).s())) continue; // 1.34 말하지 않은 지점은 누르지 않는다 (문정역을 부탁했는데 '송파가락점'을 눌렀다)
@@ -931,7 +1037,19 @@ final class CoachStep {
         }
         if (day.isEmpty() || time.isEmpty() || ppl.isEmpty() || ok < 0) return null;
         boolean pOk = Integer.parseInt(ppl) == r.people, tOk = time.equals(r.time);
-        if (dayOk && pOk && tOk) return titled(own, CoachBook.brand(r)) && m.first("방문확인" + key) ? new Move(PRESS, ok, "'" + c.get(ok).s() + "' (날짜·시간·인원이 맞음)") : PC;
+        if (dayOk && pOk && tOk) {
+            boolean named = titled(own, CoachBook.brand(r)) || !r.place.isEmpty() && titled(own, r.place);
+            if (!m.first("방문확인" + key)) return PC;
+            if (!named) for (int i = at + 1; i < ok; i++) { // 1.35 창에 적힌 가게 이름을 확인 카드에 보여 드린다
+                String x = c.get(i).s();
+                if (x.length() < 2 || x.length() > 30 || VISIT.matcher(x).find() || x.matches(".*(방문|일정|확인).*|[\\d.:/ ]+")) continue;
+                r.note = "⚠ 확인 창에 적힌 가게는 '" + x + "'이에요.";
+                break;
+            }
+            Move y = new Move(PRESS, ok, "'" + c.get(ok).s() + "' (날짜·시간·인원이 맞음)");
+            y.ask = !named; // 1.35 이름이 다르게 적혀 있으면 (가게 화면에서 본 곳이라도) 찰스님께 보여 드리고
+            return y;
+        }
         String what = !pOk ? "인원이 " + r.people + "명이 아니라 " + ppl + "명" : !tOk ? "시간이 " + CoachBook.clock(r.time) + "가 아니라 " + CoachBook.clock(time) : "날짜가 '" + day + "'";
         if (no < 0 || m.redo++ >= 2) return new Move(END, at, "확인 창에 " + what + "으로 나와서 멈춤 (누르지 않음)");
         m.people = m.date = m.time = false;
@@ -1041,6 +1159,10 @@ final class CoachStep {
                 return new Move(CHOOSE, d[0], "날짜 " + want.getMonthValue() + "월 " + want.getDayOfMonth() + "일 (시간표가 그대로라 다시)");
             }
         }
+        if (m.choseAt > 0 && !m.time) { // 1.35 빨리 누르게 되어, 날짜·인원을 고른 뒤 시간표가 새로 뜬 것을 보고 시간을 고른다 (그대로면 1.5초까지만 기다림)
+            if (!ts.isEmpty() && hm.toString().equals(m.old2) && System.currentTimeMillis() - m.choseAt < 1500) return new Move(WAIT, -1, "고른 것에 맞는 시간표로 바뀌기를 기다림");
+            m.choseAt = 0;
+        }
         // 시간 — 날짜와 인원이 맞는 화면에서만 (다른 날의 시간을 고르지 않게)
         if (!m.time && !ts.isEmpty()) {
             boolean dateOk = m.date, peopleOk = m.people || Pattern.compile("(?<!\\d)" + r.people + " ?(명|인)(?![가-힣])").matcher(all).find();
@@ -1109,6 +1231,12 @@ final class CoachStep {
             }
             if (go >= 0 && m.first("다음" + key + m.people + m.date + m.time)) return new Move(PRESS, go, "'" + c.get(go).s() + "'");
             if (go < 0 && m.time && m.first("고른 뒤" + key)) return new Move(WAIT, -1, "다음 창이 뜨길 기다림");
+            if (go < 0 && m.time && !ts.isEmpty() && m.retime < 2) for (int k = 0; k < ts.size(); k++) { // 1.35 시간표가 바뀌는 순간에 눌러 사라졌으면 한 번 더
+                if (!hm.get(k).equals(r.time) || c.get(ts.get(k)).on || covered(c, ts.get(k)) || !live(c, ts.get(k))) continue;
+                m.retime++;
+                m.after = 7;
+                return new Move(CHOOSE, ts.get(k), "시간 " + CoachBook.clock(r.time) + " (안 눌려서 다시)");
+            }
         }
         return null;
     }
@@ -1148,6 +1276,269 @@ final class CoachStep {
             }
         }
         return live(c, go) && m.first("마지막" + key) ? new Move(PRESS, go, "'" + c.get(go).s() + "' (마지막 단추)") : null;
+    }
+
+    // ---------- 1.35 예약 신청서 (캐치테이블) ----------
+
+    private static boolean sured(List<Cell> c) {
+        for (Cell x : c) if (SURE.matcher(x.s()).find()) return true;
+        return false;
+    }
+
+    /** 글 하나가 새 묶음의 제목이면 그 묶음, 아니면 빈 글. */
+    private static String section(String s) {
+        if (s.length() > 40) return "";
+        if (s.matches("예약 ?정보.{0,4}")) return "정보";
+        if (s.matches("(방문|구매) ?목적.*")) return "목적";
+        if (s.matches("(\\[필수\\] ?|\\[선택\\] ?)?(매장 ?)?(이용 ?|예약 ?)?유의 ?사항.{0,4}")) return "유의";
+        if (s.matches("(고객 ?|매장에 ?)?(추가 ?)?요청 ?사항.*")) return "요청";
+        if (s.matches("(예약|취소|환불|노쇼|위약금)[·/및 ]*(취소|환불|노쇼|위약금)?[·/및 ]*(규정|정책|안내).{0,4}|(결제|할인) ?(수단|금액|방법|정보).{0,4}|(예약금|쿠폰|포인트).{0,6}")) return "규정";
+        if (s.matches("(이용 ?|서비스 ?)?약관.{0,10}")) return "약관";
+        return "";
+    }
+
+    private static final Pattern FORM_WHEN = Pattern.compile("([^·|]{2,24})· ?(오전|오후) ?(\\d{1,2})시(?: ?(\\d{1,2})분)? ?· ?(\\d{1,2}) ?명"),
+            CHOICE = Pattern.compile("선택|골라|고르|있으신가요|있나요|인가요|하시나요|하실|어떤|어느|\\?");
+
+    /** 신청서에 적힌 '내일 (목) · 오후 1시 · 4명'이 부탁과 다르면 그 글, 맞거나 안 보이면 빈 글. 맞으면 m.whenOk. */
+    private static String wrongWhen(CoachBook.Req r, List<Cell> c, Mem m, LocalDate today) {
+        LocalDate want = LocalDate.parse(r.date);
+        for (Cell x : c) {
+            Matcher w = FORM_WHEN.matcher(x.s());
+            if (!w.find()) continue;
+            int h = Integer.parseInt(w.group(3)) % 12 + (w.group(2).equals("오후") ? 12 : 0), mi = w.group(4) == null ? 0 : Integer.parseInt(w.group(4));
+            String day = w.group(1).trim();
+            boolean known = day.matches("^(오늘|내일|모레).*") || FULL.matcher(day).find();
+            if (min(r.time) != h * 60 + mi || Integer.parseInt(w.group(5)) != r.people || known && !sameDate(day, want, today)) return x.s();
+            m.whenOk |= known;
+        }
+        return "";
+    }
+
+    /** 네모 칸의 글: 제 이름, 없으면 같은 줄 바로 오른쪽 글, 그것도 없으면 바로 다음 글. */
+    static String boxText(List<Cell> c, int i) {
+        Cell x = c.get(i);
+        if (!x.s().isEmpty()) return x.s();
+        int best = -1;
+        for (int k = 0; k < c.size(); k++) {
+            Cell y = c.get(k);
+            if (k == i || y.s().isEmpty() || y.edit || y.box || y.cx() <= x.cx() || Math.abs(y.cy() - x.cy()) > Math.max(x.h(), y.h()) / 2 + 8) continue;
+            if (best < 0 || y.l < c.get(best).l) best = k;
+        }
+        for (int k = i + 1; best < 0 && k < c.size() && k <= i + 3; k++) if (!c.get(k).s().isEmpty() && !c.get(k).box && !c.get(k).edit) best = k;
+        return best < 0 ? "" : c.get(best).s();
+    }
+
+    /** 1.35 글 칸에 이미 적혀 있는지 ('내용을 입력해주세요' 같은 안내 글은 빈 칸). */
+    private static boolean filled(Cell x) {
+        String t = x.text.trim();
+        return !t.isEmpty() && !t.equals(x.desc.trim()) && !t.matches(".*(입력|작성|적어|써).{0,6}(주세요|주십시오|하세요).*");
+    }
+
+    /** 1.35 그 글이 달린 네모 칸·동그라미가 몇 번째인지 (없으면 -1). */
+    static int boxAt(List<Cell> c, String text) {
+        for (int i = 0; i < c.size(); i++) if ((c.get(i).box || c.get(i).radio) && boxText(c, i).equals(text)) return i;
+        return -1;
+    }
+
+    /** 1.35 그 네모 칸이 켜졌는지: 1 켜짐, -1 꺼짐, 0 못 찾음. */
+    static int boxState(List<Cell> c, String text) {
+        int i = boxAt(c, text);
+        return i < 0 ? 0 : c.get(i).on ? 1 : -1;
+    }
+
+    private static boolean said(CoachBook.Req r, String group, String option) {
+        String a = r.answers.get(group), o = flat(option);
+        if (o.isEmpty()) return false;
+        if (a != null) return flat(a).contains(o) || flat(a).length() >= 2 && o.contains(flat(a));
+        return o.length() >= 2 && flat(r.said).contains(o);
+    }
+
+    /** 신청서의 맨 아래 예약 단추 (없으면 -1). 꺼진 단추도 찾는다. */
+    static int applyGo(List<Cell> c) {
+        int go = -1;
+        for (int i = 0; i < c.size(); i++) if ((c.get(i).click || !c.get(i).enabled) && LAST_GO.matcher(c.get(i).s()).matches() && (go < 0 || c.get(i).t >= c.get(go).t)) go = i;
+        return go;
+    }
+
+    /** 신청서 안인지: 밀어 올려 제목들이 안 보여도, 앞에서 본 신청서 글과 맨 아래 예약 단추가 그대로 있으면 신청서. */
+    static boolean inForm(List<Cell> c, int H, Mem m) {
+        if (sured(c)) return false;
+        if (applying(c)) return true;
+        if (!m.form || detail(c, H) || resultPage(c) || days(c).size() >= 14) return false;
+        int n = 0;
+        for (Cell x : c) if (x.s().length() >= 4 && m.secOf.containsKey(x.s())) n++;
+        return n >= 1 && applyGo(c) >= 0;
+    }
+
+    /** 동의하는 글인지 ('[필수] 개인정보 제3자 제공 동의'·'모두 동의합니다.'). */
+    private static final Pattern CONSENT = Pattern.compile("동의|약관");
+
+    /** 확인 카드에서 이 신청서의 마지막 단추까지 승인받았는지 (90초). */
+    static boolean signed(CoachBook.Req r) {
+        return r.okAt > 0 && System.currentTimeMillis() - r.okAt < 90_000;
+    }
+
+    /**
+     * 신청서 한 화면에서 할 일 하나: ① 적힌 날짜·시간·인원이 맞는지 ② '[필수]'라고 적힌 확인 칸에 체크(무엇에 체크했는지 r.ticks 에 적어 확인 카드에 보임)
+     * ③ 꼭 골라야 하거나 적어야 하는 질문은 묻기 ④ 끝까지 내려 보며 꼭 필요한 약관을 r.agree 에 적기 ⑤ 확인 카드 한 장(SIGN) ⑥ 승인받았으면 그 약관에 체크하고 맨 아래 예약 단추.
+     * '다른 사람이 방문해요'·방문 목적·'[선택]'은 건드리지 않는다. 약관은 승인받기 전에는 체크하지 않는다.
+     */
+    private static Move apply(CoachBook.Req r, List<Cell> c, int W, int H, Mem m, LocalDate today) {
+        if (r.date.isEmpty() || r.time.isEmpty() || r.people <= 0) return null;
+        m.form = m.time = m.sheet = true;
+        m.opening = m.after = 0;
+        for (Cell x : c) if (x.s().length() > 1 && !x.edit && r.sheet.length() < 6000 && !(" | " + r.sheet + " | ").contains(" | " + x.s() + " | ")) r.sheet += (r.sheet.isEmpty() ? "" : " | ") + x.s();
+        String off = wrongWhen(r, c, m, today);
+        if (off.isEmpty()) off = otherDay(r, c);
+        if (!off.isEmpty()) return new Move(END, -1, "신청서에 '" + CoachPolicy.cut(off, 40) + "'(으)로 나와서 멈춤 (예약하지 않음)");
+        int go = applyGo(c);
+        boolean lit = go >= 0 && live(c, go);
+        if (go >= 0 && !lit) m.wasOff = true;
+        // 묶음 나누기: 밀어 올려 제목이 안 보여도 앞에서 본 글로 어느 묶음인지 안다
+        String sec = m.sec, ask = m.ask;
+        boolean need = sec.endsWith("!"), first = true;
+        String[] secs = new String[c.size()], asks = new String[c.size()];
+        for (int i = 0; i < c.size(); i++) {
+            String t = c.get(i).s();
+            if (first && m.secOf.containsKey(t)) {
+                String[] was = m.secOf.get(t).split("\\|", 2);
+                sec = was[0];
+                ask = was[1];
+                need = sec.endsWith("!");
+                first = false;
+            }
+            String now = c.get(i).box ? "" : section(t);
+            if (!now.isEmpty()) {
+                sec = now;
+                need = t.startsWith("[필수]");
+                ask = "";
+            }
+            boolean must = t.startsWith("[필수]"), may = t.startsWith("[선택]");
+            if (must || may) {
+                need = must;
+                String q = t.substring(4).trim();
+                boolean item = c.get(i).box || c.get(i).l > 0 && boxLeft(c, i, W) >= 0; // 네모 칸이 달린 줄이면 제목이 아니라 확인할 글
+                if (!item) ask = q.isEmpty() && i + 1 < c.size() ? c.get(i + 1).s() : q;
+            }
+            sec = sec.replace("!", "") + (need ? "!" : "");
+            secs[i] = sec;
+            asks[i] = ask;
+            if (t.length() > 1 && !LAST_GO.matcher(t).matches()) m.secOf.put(t, sec + "|" + ask);
+        }
+        // 네모 칸들
+        java.util.LinkedHashMap<String, List<Integer>> choose = new java.util.LinkedHashMap<>();
+        int sign = -1, all = -1; // 체크할 약관 · '모두 동의'
+        for (int i = 0; i < c.size(); i++) {
+            Cell x = c.get(i);
+            if (x.edit || covered(c, i)) continue;
+            boolean square = x.click && x.s().isEmpty() && x.w() <= W * 0.12 && x.h() <= W * 0.12;
+            if (!x.box && !x.radio && !square) continue;
+            String t = boxText(c, i), g = asks[i];
+            if (t.isEmpty() || t.startsWith("[선택]") || t.matches("다른 ?사람이 ?방문.*") || t.equals("[필수]")) continue;
+            boolean must = secs[i].endsWith("!") || t.startsWith("[필수]");
+            if (AGREE.matcher(t).matches()) {
+                all = i;
+                continue;
+            }
+            if (CONSENT.matcher(t).find() && t.length() <= 60 && !secs[i].startsWith("유의") && !secs[i].startsWith("목적")) { // 약관
+                if (!must && !(m.agree.isEmpty() && t.matches("개인 ?정보 ?제 ?3자 ?제공 ?동의"))) continue;
+                if (!CoachBook.pay(t) && !m.agree.contains(t)) m.agree.add(t);
+                if (sign < 0 && !x.on && !m.signedBox.contains(t) && !CoachBook.pay(t)) sign = i;
+                continue;
+            }
+            if (!must || secs[i].startsWith("목적") || secs[i].startsWith("약관") || secs[i].startsWith("규정") || section(t).length() > 0) continue;
+            boolean pickOne = x.radio || CHOICE.matcher(g).find() && !t.matches(".*(다|요|니다)[.!]?$"); // '확인해주세요'는 모두 체크, '골라 주세요'·물음은 고르기
+            if (pickOne) {
+                if (!choose.containsKey(g)) choose.put(g, new ArrayList<>());
+                choose.get(g).add(i);
+                continue;
+            }
+            if (x.on || r.ticks.contains(t)) continue;
+            return new Move(TICK, i, t);
+        }
+        for (java.util.Map.Entry<String, List<Integer>> e : choose.entrySet()) {
+            boolean on = false;
+            for (int i : e.getValue()) on |= c.get(i).on || r.ticks.contains(e.getKey() + " → " + boxText(c, i));
+            if (on) continue;
+            List<String> l = new ArrayList<>();
+            r.formOpts.clear();
+            for (int i : e.getValue()) {
+                String t = boxText(c, i);
+                r.formOpts.add(t);
+                if (said(r, e.getKey(), t)) return new Move(TICK, i, e.getKey() + " → " + t);
+                l.add(t);
+            }
+            r.formAsk = e.getKey().isEmpty() ? "고를 것" : e.getKey();
+            return new Move(ASK, -1, "'" + r.formAsk + "' — " + String.join(" · ", l) + " 중에서 어떤 걸로 할까요?");
+        }
+        for (int i = 0; i < c.size(); i++) { // 꼭 적어야 하는 칸
+            if (!c.get(i).edit || !secs[i].endsWith("!") || !secs[i].startsWith("유의") || asks[i].isEmpty() || filled(c.get(i)) || m.tried.contains("적음" + asks[i])) continue;
+            if (r.answers.get(asks[i]) != null && m.first("적음" + asks[i])) return new Move(FILL, i, asks[i]);
+            r.formOpts.clear();
+            r.formAsk = asks[i];
+            return new Move(ASK, -1, "'" + asks[i] + "' — 뭐라고 적을까요?");
+        }
+        m.sec = sec;
+        m.ask = ask;
+        boolean ok = signed(r);
+        if (ok && sign >= 0) return new Move(TICK, sign, boxText(c, sign)); // 승인받은 약관
+        String view = look(c);
+        if (!ok) {
+            boolean end = view.equals(m.bottom) || m.scans >= 8;
+            if (!(lit && m.wasOff && !r.redo) && !end) { // 단추가 꺼져 있다가 켜졌으면 꼭 할 것은 다 한 것 — 더 내려가지 않는다
+                m.bottom = view;
+                m.scans++;
+                return new Move(DOWN, -2, "신청서 아래쪽 확인");
+            }
+            if (all >= 0 && !c.get(all).on && m.agree.isEmpty() && !CoachBook.pay(boxText(c, all))) m.agree.add(boxText(c, all)); // 낱낱의 약관이 안 보일 때만 '모두 동의'
+            if (go < 0) return new Move(ASK, -1, "신청서의 마지막 단추를 못 찾았어요. 화면을 봐 주세요.");
+            if (r.redo && m.agree.isEmpty()) return new Move(ASK, -1, "'" + c.get(go).s() + "'를 눌렀는데 신청서가 그대로예요. 화면에서 빠진 것이 있는지 봐 주신 뒤 '이어서 해 줘'라고 해 주세요.");
+            if (CoachBook.pay(c.get(go).s())) return new Move(PRESS, go, "'" + c.get(go).s() + "' (결제 단추)"); // click() 이 누르지 않고 멈춘다
+            if (!lit && m.agree.isEmpty()) return new Move(ASK, -1, "신청서에 더 채울 것이 있어서 '" + c.get(go).s() + "' 단추가 아직 꺼져 있어요. 열어 둔 화면에서 채워 주신 뒤 '이어서 해 줘'라고 해 주세요.");
+            return new Move(SIGN, go, c.get(go).s());
+        }
+        if (all >= 0 && !c.get(all).on && m.agree.contains(boxText(c, all)) && !m.signedBox.contains(boxText(c, all))) return new Move(TICK, all, boxText(c, all));
+        for (String t : m.agree) if (!m.signedBox.contains(t) && m.ups < 8) { // 체크할 약관이 위쪽에 있음
+            boolean on = false;
+            for (int i = 0; i < c.size(); i++) on |= c.get(i).on && boxText(c, i).equals(t);
+            if (on) continue;
+            m.ups++;
+            return new Move(UP, -1, "동의할 약관을 찾아 올려 보기");
+        }
+        if (go < 0) return new Move(ASK, -1, "신청서의 마지막 단추를 못 찾았어요. 화면을 봐 주세요.");
+        if (!lit && m.grey++ < 3) return new Move(WAIT, -1, "예약 단추가 켜지기를 기다림");
+        if (!lit) return new Move(ASK, -1, "신청서에 더 채울 것이 있어서 '" + c.get(go).s() + "' 단추가 아직 꺼져 있어요. 열어 둔 화면에서 채워 주신 뒤 '이어서 해 줘'라고 해 주세요.");
+        return m.first("신청") ? new Move(PRESS, go, "'" + c.get(go).s() + "' (신청서의 마지막 단추)") : null;
+    }
+
+    /** 그 글의 바로 왼쪽에 네모 칸이 있는지. */
+    private static int boxLeft(List<Cell> c, int i, int W) {
+        Cell t = c.get(i);
+        for (int k = 0; k < c.size(); k++) {
+            Cell x = c.get(k);
+            if (k == i || x.edit || !(x.box || x.click && x.s().isEmpty() && x.w() <= W * 0.12 && x.h() <= W * 0.12)) continue;
+            if (x.cx() < t.l + 12 && t.l - x.r < W * 0.12 && Math.abs(x.cy() - t.cy()) <= Math.max(x.h(), t.h()) / 2 + 8) return k;
+        }
+        return -1;
+    }
+
+    private static final Pattern FAILED = Pattern.compile("예약이 ?완료되지 ?않|예약을? ?(다시 ?시도|할 ?수 ?없|실패)|예약에 ?실패|이미 ?(예약|마감)된|마감되었|시간이 ?(만료|초과)|(동의|선택|입력|확인)해 ?주(세요|십시오)");
+
+    /** 1.35 신청 단추를 누른 뒤에 뜬 '안 됐다'는 글 (신청서에 전부터 있던 글은 뺀다). 없으면 빈 글. */
+    static String failed(CoachBook.Req r, List<Cell> c) {
+        for (Cell x : c) if (x.s().length() <= 80 && FAILED.matcher(x.s()).find() && !r.sheet.contains(x.s()) && !x.edit) return x.s();
+        return "";
+    }
+
+    /**
+     * 1.35 신청 단추를 누른 뒤 (같은 승인 안에서): '예약을 최종 확정하시겠어요?' 창이면 '예약 확정'. 결제 단추는 고르지 않는다. 할 것이 없으면 null (완료 화면을 기다린다).
+     */
+    static Move after(CoachBook.Req r, List<Cell> c, Mem m) {
+        if (r.cancel || !signed(r) || !sured(c) || !otherDay(r, c).isEmpty()) return null;
+        for (int i = c.size() - 1; i >= 0; i--) if (c.get(i).click && live(c, i) && c.get(i).s().matches("(예약 ?)?(확정|신청|진행)( ?하기)?|확인|네|예") && !covered(c, i))
+            return m.first("최종확정") ? new Move(PRESS, i, "'" + c.get(i).s() + "' (마지막 확인 창)") : null;
+        return null;
     }
 
     private static final Pattern NO_TIME = Pattern.compile("예약.{0,8}전화로|전화로 ?(만 ?)?(확인|문의|예약)해|(가능한|예약 ?가능) ?(시간|자리|좌석)(이|가)? ?없|예약(이|은|을)? ?(모두 ?)?(마감되|마감됐|불가능|불가합|받지 ?않)|만석(입니다|이에요)|(이 ?날|선택한 ?날|해당 ?(날짜|일)).{0,8}휴무|빈자리 ?알림 ?(신청|받기)");

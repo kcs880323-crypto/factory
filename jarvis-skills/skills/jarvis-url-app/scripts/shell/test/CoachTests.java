@@ -920,7 +920,9 @@ public class CoachTests {
         a = go(req("문정송도갈비", d, t, 2), CoachScreens.CT_VISIT, 2);
         check("확인 창이 다 맞으면 확인 (한 번만)", a.equals("press:확인@682 > 모름"), a);
         check("시간·날짜가 다르면 확인 안 누름", go(req("문정송도갈비", d, "18:00", 2), CoachScreens.CT_VISIT, 1).startsWith("tap:취소") && go(req("문정송도갈비", "2026-12-24", t, 2), CoachScreens.CT_VISIT, 1).startsWith("tap:취소"), "");
-        check("다른 가게의 확인 창은 안 누름", go(req(mj, d, t, 2), CoachScreens.CT_VISIT, 1).equals("모름"), "");
+        CoachBook.Req ov = req("강남면옥", d, t, 2);
+        CoachStep.Move om = CoachStep.next(ov, real(CoachScreens.CT_VISIT), W, H, ov.mem, java.time.LocalDate.of(2026, 12, 22));
+        check("창에 적힌 가게 이름이 다르면 확인 카드에 보여 드리고 누름 (1.35 — 전에는 못 알아봄)", om != null && om.kind.equals("press") && om.ask && ov.note.contains("문정송도갈비"), om == null ? "모름" : om.kind + om.ask + ov.note);
         String vs = "내일 방문이 맞으신가요? | 방문 일정을 다시 한번 확인해 주세요. | 문정송도갈비 | 12.23(수) | 오후 1:00 | 2 명 | 취소 | 확인";
         check("그 확인도 확인 카드를 거침", CoachBook.finalPress(req("문정송도갈비", d, t, 2), "확인", vs) && CoachBook.pressLevel("확인", vs) == 1 && CoachBook.pressLevel("확인", "예약을 신청하시겠어요?") == 2 && !CoachBook.finalPress(req("문정송도갈비", d, t, 2), "확인", "위치 정보를 허용해 주세요"), "");
 

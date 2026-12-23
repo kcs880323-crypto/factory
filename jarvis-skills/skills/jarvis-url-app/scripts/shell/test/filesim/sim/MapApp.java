@@ -2,15 +2,15 @@ package sim;
 import android.view.accessibility.*; import java.util.*;
 /** 가짜 네이버 지도·네이버·캐치테이블: 2026-12-23 실제 네이버 화면에서 폰이 읽는 글 그대로 (이름과 업종이 붙은 '송도갈비 문정역점육류,고기요리'). */
 public class MapApp implements Phone {
-  static final int W=1248,H=1972; public final List<String> events=Collections.synchronizedList(new ArrayList<>());
+  static final int W=1248,H=1972; public final long t0=System.currentTimeMillis(); public boolean timed; /* timed = 몇 초에 있었던 일인지 뒤에 붙인다 */ public final List<String> events=Collections.synchronizedList(new ArrayList<String>(){ public boolean add(String e){ return super.add(timed?e+" @"+(System.currentTimeMillis()-t0)/100/10.0:e); } });
   // 설정: miss = 말한 지점이 첫 검색에 안 나옴, none = 아무리 찾아도 없음, dead = 눌러도 안 열림, half = 반쪽 창이 카드와 같은 글로 열림, book = 온라인 예약 단추가 있음, sep = 이름과 업종이 떨어져 읽힘
   public boolean miss, none, dead, half, book, sep, direct, catchBook; public int openMs=2200;
-  String app="", page="home", q="", next; long nextAt; int off; boolean full; public String catchScreen="";
+  String app="", page="home", q="", next; long nextAt; int off; boolean full; public String catchScreen=""; public CatchApp ct; // 1.35 ct 가 있으면 캐치테이블은 그 가짜 앱이 맡는다
   static final String[][] SHOPS={{"송도갈비 문정역점","육류,고기요리","서울 송파구 문정동","1,415","서울 송파구 법원로 128 A동 2층 201호","02-000-6628"},{"송도갈비 송파가락점","육류,고기요리","서울 송파구 가락동","2,557","서울 송파구 송이로 151","02-000-3007"}};
   synchronized void tick(){ if(next!=null&&System.currentTimeMillis()>=nextAt){ page=next; next=null; off=0; full=false; events.add(app+" 화면: "+page); } }
   void go(String p,int ms){ next=p; nextAt=System.currentTimeMillis()+ms; }
   public synchronized void open(android.content.Intent i){ String u=i.data==null?"":i.data.toString(); try { u=java.net.URLDecoder.decode(java.net.URLDecoder.decode(u,"UTF-8"),"UTF-8"); } catch(Exception e){} 
-    if(u.startsWith("tel:")){ events.add("전화 창 "+u); return; } String k=u.contains("nmap:")?"com.nhn.android.nmap":u.contains("catchtable")?"co.kr.catchtable.android.catchtable_app":u.contains("naver")?"com.nhn.android.search":i.pkg; app=k; page="loading"; off=0; full=false; events.add("앱 "+k);
+    if(u.startsWith("tel:")){ events.add("전화 창 "+u); return; } if(ct!=null&&(u.contains("catchtable")||u.isEmpty()&&i.pkg.contains("catchtable"))){ ct.open(i); return; } String k=u.contains("nmap:")?"com.nhn.android.nmap":u.contains("catchtable")?"co.kr.catchtable.android.catchtable_app":u.contains("naver")?"com.nhn.android.search":i.pkg; app=k; page="loading"; off=0; full=false; events.add("앱 "+k);
     java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:query|keyword)=([^&]*)").matcher(u); q=m.find()?m.group(1):""; events.add("검색 '"+q+"'"); go(k.contains("catchtable")?"catch":direct&&q.contains("문정역점")?"shop0":"list",1200); }
   List<Integer> hits(){ List<Integer> l=new ArrayList<>(); if(!none&&(!miss||q.contains("문정역점"))) l.add(0); if(!q.contains("문정역점")||none) l.add(1); return l; }
   AccessibilityNodeInfo n(String t,String d,int l,int tp,int r,int b){ AccessibilityNodeInfo x=new AccessibilityNodeInfo(); x.pkg=app; x.text=t; x.desc=d; x.b.set(l,tp,r,b); return x; }

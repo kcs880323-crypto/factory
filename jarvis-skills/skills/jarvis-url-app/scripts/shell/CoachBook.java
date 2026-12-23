@@ -50,6 +50,20 @@ final class CoachBook {
         boolean areaTried;  // 1.34 이 앱에서 '이름 + 지역점'으로 한 번 더 찾아봤는지
         String tel = "";    // 1.31 가게 전화 (말로 '전화해 줘')
         String openAt = "", openPkg = "", openWhat = ""; // 1.32 예약 창을 열어 둔 가게와 앱 ('이어서 해 줘'에 거기서부터)
+        String kind = "", ref = ""; // 1.35 지금 앱의 종류(catch·map·naver·web) · 캐치테이블 가게 번호 (알면 검색 없이 그 가게로 바로)
+        String note = "";   // 1.35 찾은 가게에 대해 알릴 것 ("캐치테이블에는 '문정송도갈비'로 나와요")
+        String sheet = "";  // 1.35 신청서에서 읽은 글 (밀어 올리며 본 것 모두 — 확인 카드가 이것으로 맞춰 본다)
+        final List<String> ticks = new ArrayList<>(); // 1.35 신청서에서 체크한 '[필수]' 글 (확인 카드에 그대로 보인다)
+        final java.util.Map<String, String> answers = new java.util.LinkedHashMap<>(); // 1.35 신청서 질문 → 찰스님 답
+        String formAsk = ""; // 1.35 지금 물어본 신청서 질문
+        boolean here;       // 1.35 이 앱에서 찾을 이름이 정해졌는지 ('송도갈비 문정역점' → 캐치테이블의 '문정송도갈비'). 다른 앱에서는 처음 이름으로 다시
+        int plans;          // 1.35 이 앱에서 PC 에 계획을 물은 횟수
+        String okFor = "", nowAt = ""; // 1.35 승인받은 마지막 단추의 글 · 이어서 할 때 쓸, 이 앱에서 정한 가게 이름
+        final List<String> formOpts = new ArrayList<>(); // 1.35 그 물음에서 고를 수 있는 것들 (글로 답할 물음이면 비어 있음)
+        String offer = "";  // 1.35 '몇 시로 할까요?'에서 가장 가까운 시간 ('응'이면 이 시간으로)
+        boolean redo;       // 1.35 신청 단추를 눌렀는데 앱이 더 할 것이 있다고 해서 신청서를 끝까지 다시 보는 중
+        long okAt;          // 1.35 확인 카드에서 '약관 동의·예약하기·예약 확정'까지 한 번에 승인받은 때
+        boolean fast;       // 1.35 기억해 둔 가게로 바로 연 것인지
         CoachStep.Mem mem = new CoachStep.Mem(); // 1.28 이 앱에서 어디까지 했는지 (앱을 열 때마다 새로)
 
         /** 읽어 주는 가게: 문정동 「송도갈비」. */
@@ -159,6 +173,9 @@ final class CoachBook {
         return r;
     }
 
+    /** 1.35 가게 이름보다 먼저 말한 지점 (기록 08:52: '문정역점 송도갈비'를 그대로 검색해 못 찾음). '백화점·음식점'은 아님. */
+    private static final Pattern LEAD = Pattern.compile("본점|직영점|[가-힣0-9]{2,8}(역|동|구|사거리|입구|타운|타워|몰|시장)점|(" + KNOWN_AREA.pattern() + ")[가-힣0-9]{0,5}점");
+
     /** 앞 글자의 받침: 0 없음, 1 ㄹ, 2 그 밖. */
     private static int batchim(char c) {
         if (c < '가' || c > '힣') return 0;
@@ -258,6 +275,7 @@ final class CoachBook {
             strong |= sh || raw.length() > w.length();
             name.add(w);
         }
+        if (name.size() >= 2 && LEAD.matcher(name.get(0)).matches() && !HAS_BRANCH.matcher(name.get(name.size() - 1)).find()) name.add(name.remove(0)); // 1.35 '문정역점 송도갈비' → '송도갈비 문정역점'
         String nm = String.join(" ", name);
         if (nm.length() < 2 || nm.length() > 24) nm = "";
         String area0 = r.area, food0 = r.food, place0 = r.place;
@@ -509,7 +527,7 @@ final class CoachBook {
     /** 가게 이름만 말하고 지점은 아직 안 정해졌는지. 추천해 달라고 한 것은 고르는 것까지 맡긴 것이라 묻지 않는다. */
     static boolean needBranch(Req r) {
         String b = brand(r);
-        return !r.cancel && !r.picked && !r.reco && b.length() >= 2 && !HAS_BRANCH.matcher(b).find();
+        return !r.cancel && !r.picked && !r.here && !r.reco && b.length() >= 2 && !HAS_BRANCH.matcher(b).find();
     }
 
     private static String region(String line) {
@@ -616,7 +634,7 @@ final class CoachBook {
         return b.replaceAll("\\s+\\S*(점|본관|신관|별관|직영)$", "").trim();
     }
 
-    private static String stem(String w) {
+    static String stem(String w) {
         String s = w.replaceAll("(직영점|지점|점)$", "");
         return s.length() >= 3 ? s.replaceAll("(역|동|구|읍|면|시|군)$", "") : s;
     }
@@ -713,6 +731,48 @@ final class CoachBook {
         int n = 0;
         for (String s : k) if (s.length() >= 2 && (b.name + " " + b.region).contains(s)) n++;
         return n;
+    }
+
+    /** 찾는 지점·지역의 줄기 말: '송도갈비 문정역점' → 문정. */
+    private static List<String> keys(Req r) {
+        List<String> k = new ArrayList<>();
+        String n = r.now.isEmpty() ? r.place : r.now;
+        if (HAS_BRANCH.matcher(n).find() && n.contains(" ")) k.add(stem(n.replaceAll("^.*\\s", "")));
+        for (String a : areas(r)) k.add(stem(a));
+        k.removeIf(x -> x.length() < 2 || x.matches("본|직영|본관|신관|별관"));
+        return k;
+    }
+
+    /**
+     * 1.35 (기록 08:53:00: 찾던 '문정송도갈비'가 보이는데 4분을 헤맴) 이름이 비슷한 곳들 가운데 말한 동네의 그 가게가 딱 하나면 그곳.
+     * '송도갈비 문정역점' ↔ '문정송도갈비'처럼 가게 이름에 동네 말만 더 붙었을 때만. 둘 이상이거나 애매하면 null (묻는다). 고른 이름은 확인 카드에 보인다.
+     */
+    static Branch sure(Req r, List<Branch> l) {
+        String b = base(r).replace(" ", "");
+        List<String> k = keys(r);
+        if (b.length() < 3 || k.isEmpty()) return null;
+        Branch hit = null;
+        for (Branch x : l) {
+            String n = x.name.replaceAll("[\\s·()\\[\\]]", ""), rest = n.replace(b, "");
+            if (!n.contains(b)) continue;
+            boolean in = false, only = rest.isEmpty();
+            for (String s : k) {
+                in |= rest.contains(s) || x.region.contains(s);
+                only |= rest.matches(Pattern.quote(s) + "(역|동|구|로|시장|법조타운)?(직영|본)?점?");
+            }
+            if (!in || !only) continue;
+            if (hit != null) return null;
+            hit = x;
+        }
+        return hit;
+    }
+
+    /** 1.35 비슷한 이름의 그 가게로 정한다. 찰스님이 말한 이름(place)은 그대로 두고 지금 앱에서 찾을 이름만 바꾼다 (다른 앱에서는 처음 이름으로 찾게). */
+    static void settle(Req r, Branch b, String app) {
+        r.note = b.name.replace(" ", "").equals(brand(r).replace(" ", "")) ? "" : "말씀하신 '" + brand(r) + "'은(는) " + app + "에 '" + b.name + "'" + (b.region.isEmpty() ? "" : " (" + b.region + ")") + "(으)로 나와 있어요.";
+        r.now = b.name;
+        r.here = true;
+        r.asked.clear();
     }
 
     /** 확인한 것 적기·읽기. */
@@ -873,12 +933,22 @@ final class CoachBook {
             return OK_BTN.matcher(b).matches() && Pattern.compile("취소\\s?(하시겠|할까|됩니다|수수료)|취소를\\s?진행").matcher(s).find();
         }
         if (Pattern.compile("예약\\s?취소").matcher(b).find()) return true;
+        if (heldOnly(r, b, s)) return false;
         if (FINAL_BTN.matcher(b).find()) {
             boolean open = b.replace(" ", "").matches("(바로|지금)?예약(하기)?");
             return !open || FORM.matcher(s).find() || slots(s);
         }
         return OK_BTN.matcher(b).matches() && (VISIT_OK.matcher(s).find() || Pattern.compile("예약\\s?(을\\s?)?(하시겠|신청하|진행하|확정하)").matcher(s).find()
                 || !b.equals("다음") && Pattern.compile("예약자|약관|환불\\s?규정").matcher(s).find());
+    }
+
+    /**
+     * 1.35 캐치테이블의 '내일 방문이 맞으신가요?' 창의 [확인]은 자리를 몇 분 잡아 두고 신청서를 여는 단추다 (사이트 코드와 찰스님 기록 08:56:18 로 확인).
+     * 가게·날짜·시간·인원이 모두 맞을 때는 카드 없이 누르고, 확인 카드는 신청서의 '예약하기'에서 한 번만.
+     */
+    static boolean heldOnly(Req r, String button, String screen) {
+        if (r.cancel || !"catch".equals(r.kind) || r.date.isEmpty() || r.time.isEmpty() || r.people <= 0 || r.now.isEmpty()) return false;
+        return VISIT_OK.matcher(screen).find() && OK_BTN.matcher(button).matches() && !Pattern.compile("결제|예약금|최종").matcher(screen).find() && !seen(r, screen).contains("❓");
     }
 
     /** 확인 카드에 보일 '화면에서 확인' 줄: 부탁한 날짜·시간·인원이 화면 글에 있는지. */
@@ -888,7 +958,10 @@ final class CoachBook {
         if (!r.date.isEmpty()) {
             LocalDate d = LocalDate.parse(r.date);
             int m = d.getMonthValue(), k = d.getDayOfMonth();
-            b.append("날짜 ").append(Pattern.compile("(?<!\\d)0?" + m + "\\s?(월|[./-])\\s?0?" + k + "(?!\\d)").matcher(s).find() ? "✅" : "❓");
+            long gap = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), d); // 1.35 신청서에는 '내일 (목) · 오후 1시 · 4명'으로 적혀 있다
+            String rel = gap == 0 ? "오늘" : gap == 1 ? "내일" : gap == 2 ? "모레" : "";
+            boolean near = !rel.isEmpty() && Pattern.compile(rel + "\\s?\\(" + "월화수목금토일".charAt(d.getDayOfWeek().getValue() - 1) + "\\)").matcher(s).find();
+            b.append("날짜 ").append(near || Pattern.compile("(?<!\\d)0?" + m + "\\s?(월|[./-])\\s?0?" + k + "(?!\\d)").matcher(s).find() ? "✅" : "❓");
         }
         if (!r.time.isEmpty()) {
             int h = Integer.parseInt(r.time.substring(0, 2));
@@ -924,10 +997,24 @@ final class CoachBook {
         }
         if (r.now.isEmpty() && r.place.isEmpty()) // 이름을 말하지 않아 앱에서 고른 곳: 어느 가게인지 화면 글을 같이 보인다
             b.append("⚠ 가게는 앱에서 골랐어요 — 이름을 꼭 확인해 주세요.\n화면: ").append(CoachPolicy.cut(screen == null ? "" : screen, 90)).append("\n");
-        String ob = otherBranch(r, screen);
+        String all = r.sheet.isEmpty() ? screen : screen + " | " + r.sheet; // 1.35 신청서는 밀어 올리며 본 글까지
+        String ob = otherBranch(r, all);
         if (!ob.isEmpty()) b.append("⚠ 화면의 가게는 '").append(ob).append("'이에요 — 이 지점이 맞는지 봐 주세요.\n");
-        return b.append("🍽 ").append(label(r)).append("\n").append(r.appLabel).append("에서 '").append(CoachPolicy.cut(button, 30)).append("'을(를) 누르려고 해요.\n화면에서 확인: ")
-                .append(seen(r, screen)).append(seen(r, screen).contains("❓") ? "\n❓는 화면에서 못 찾은 것 — 뒤 화면을 봐 주세요." : "").toString();
+        b.append("🍽 ").append(label(r)).append("\n");
+        if (!r.note.isEmpty()) b.append(r.note).append("\n");
+        b.append(r.appLabel).append("에서 '").append(CoachPolicy.cut(button, 30)).append("'을(를) 누르려고 해요.\n화면에서 확인: ")
+                .append(seen(r, all)).append(seen(r, all).contains("❓") ? "\n❓는 화면에서 못 찾은 것 — 뒤 화면을 봐 주세요." : "");
+        if (!r.ticks.isEmpty()) {
+            b.append("\n꼭 확인할 것에 체크해 뒀어요:");
+            for (int i = 0; i < r.ticks.size() && i < 8; i++) b.append("\n· ").append(CoachPolicy.cut(r.ticks.get(i), 70));
+            if (r.ticks.size() > 8) b.append("\n· … 그 밖에 ").append(r.ticks.size() - 8).append("개");
+        }
+        if (!r.mem.agree.isEmpty()) {
+            b.append("\n승인하시면 동의하고 신청해요:");
+            for (String x : r.mem.agree) b.append("\n· ").append(CoachPolicy.cut(x, 70));
+        }
+        if (r.mem.form) b.append("\n누르면 바로 예약돼요 ('예약 확정' 창이 또 뜨면 그것까지 눌러요).");
+        return b.toString();
     }
 
     private static final Pattern USEFUL = Pattern.compile("예약|인원|날짜|시간표|\\d ?명|오전|오후|\\d{1,2}:\\d{2}|다음|확인|닫기|검색|취소|웨이팅|전화");
@@ -954,6 +1041,9 @@ final class CoachBook {
             + "예약\\s?확정(?!\\s?(후|시|되면|이|을|까지|안내|하기|대기))"),
             CANCELLED = Pattern.compile("취소\\s?(가\\s?)?(완료|처리)?\\s?(되었습니다|됐습니다|됐어요|되었어요)|취소\\s?완료(?!\\s?(후|시|되면))|예약\\s?취소됨");
 
+    /** 아직 묻는 중이거나 처리 중인 창 (끝난 화면이 아님). */
+    private static final Pattern STILL_ASKING = Pattern.compile("(예약|취소|신청|확정)\\s?(을|를)?\\s?(최종\\s?)?(확정|신청|취소|진행|접수)?\\s?(하시겠|할까요|하실래요)|계속\\s?진행하시겠|진행\\s?중입니다.{0,4}잠시만");
+
     private static int count(Pattern p, String s) {
         Matcher m = p.matcher(s == null ? "" : s);
         int n = 0;
@@ -963,14 +1053,72 @@ final class CoachBook {
 
     /** 마지막 누르기 뒤 화면에 완료 글이 새로 생겼는지 (예약 내역에 있던 옛 '취소 완료'는 세지 않는다). */
     static boolean doneScreen(Req r, String screen) {
+        if (STILL_ASKING.matcher(screen).find()) return false; // 1.35 '예약을 최종 확정하시겠어요?' 창의 '예약 확정' 단추를 보고 끝난 줄 알았다
         Pattern p = r.cancel ? CANCELLED : DONE;
         return count(p, screen) > count(p, r.before);
+    }
+
+    /**
+     * 1.35 신청서 물음('어떤 걸로 할까요?'·'뭐라고 적을까요?')의 답으로 볼 말인지. 답이면 그 글, 손으로 하셨으면('이어서 해 줘'·'다 골랐어') 빈 글, 다른 이야기면 null.
+     */
+    static String formAnswer(Req r, String text) {
+        String t = text == null ? "" : text.trim().replaceAll("[.!?~]+$", "");
+        if (t.isEmpty() || t.matches("(예약 ?)?(그만|취소|하지 ?마|안 ?할래|안 ?해|멈춰).*")) return null;
+        if (r.formOpts.isEmpty() && t.matches("((딱히|특별히|그냥|전혀|그런 ?거) ?)?없(어|어요|음|습니다|다)( ?(라고|고).{0,8})?")) return "없음";
+        if (t.matches(".*(다|이제) ?(했|골랐|채웠|눌렀|적었|체크했)(어|어요|습니다)?") || CoachTalk.core(t).isEmpty()) return "";
+        if (!r.formOpts.isEmpty()) {
+            String f = t.replaceAll("\\s", "");
+            for (String o : r.formOpts) if (f.contains(o.replaceAll("\\s", ""))) return o;
+            Matcher n = Pattern.compile("(첫|두|세|네|다섯|[1-9])\\s?(번째|번)").matcher(t);
+            int k = n.find() ? "첫두세네다".indexOf(n.group(1).charAt(0)) : t.contains("마지막") ? r.formOpts.size() - 1 : -1;
+            if (k < 0 && n.reset().find() && Character.isDigit(n.group(1).charAt(0))) k = n.group(1).charAt(0) - '1';
+            if (k >= 0 && k < r.formOpts.size()) return r.formOpts.get(k);
+        }
+        if (CoachPc.phoneTalk(t)) return null;
+        if (!r.formOpts.isEmpty()) return t;
+        t = t.replaceAll("\\s?(적어|써|입력해|입력 해|전해|말해|부탁해|부탁 해)\\s?(줘|줘요|주세요|줄래|드려)?$|\\s?(해|부탁)\\s?(줘|줘요|주세요|드려요|드립니다|합니다)$", "").trim();
+        return t.replaceAll("있다고$", "있음").replaceAll("없다고$", "없음").replaceAll("(이?라고|다고)$", "").trim();
+    }
+
+    /** 1.35 가게는 되는데 그 시간만 없다는 끝 글인지. */
+    static boolean noTime(String end) {
+        return end != null && Pattern.compile("(오전|오후) ?\\d{1,2}시.{0,8}(마감|자리가 화면에 없음)").matcher(end).find();
+    }
+
+    /** 1.35 되는 시간 가운데 원하신 시간과 가장 가까운 것 (r.offer 에도 적는다). */
+    static String offer(Req r) {
+        r.offer = "";
+        int best = 9999;
+        for (String t : r.mem.times) {
+            int d = Math.abs(minutes(t) - minutes(r.time));
+            if (d < best) {
+                best = d;
+                r.offer = t;
+            }
+        }
+        return r.offer;
+    }
+
+    private static int minutes(String hm) {
+        return Integer.parseInt(hm.substring(0, 2)) * 60 + Integer.parseInt(hm.substring(3));
+    }
+
+    /** 1.35 '1시는 자리가 없어요. 12시·2시는 돼요. 몇 시로 할까요?' */
+    static String askTime(Req r, String label) {
+        List<String> l = new ArrayList<>(r.mem.times);
+        l.sort((a, b) -> Math.abs(minutes(a) - minutes(r.time)) - Math.abs(minutes(b) - minutes(r.time)));
+        l = new ArrayList<>(new java.util.TreeSet<>(l.subList(0, Math.min(6, l.size()))));
+        StringBuilder b = new StringBuilder();
+        for (String t : l) b.append(b.length() == 0 ? "" : " · ").append(clock(t));
+        return label + "\n" + clock(r.time) + "는 자리가 없어요. 되는 시간: " + b + "\n"
+                + (l.size() == 1 ? clock(l.get(0)) + "로 할까요?" : "몇 시로 할까요? ('응'이라고 하시면 가장 가까운 " + clock(r.offer) + ")") + "\n예약 창은 열어 뒀어요 — 말씀하시면 바로 이어서 할게요.";
     }
 
     // ---------- 결과 가르기 ----------
 
     static final String OK = "ok", UNSURE = "unsure", NEXT = "next", DECLINED = "declined", STOP = "stop", LOGIN = "login", PAYMENT = "pay", OFFLINE = "offline";
     static final String PAY_END = "💳 결제(예약금) 화면이에요", NO_END = "취소했어요 — 누르지 않았어요.";
+    static final String FORM_END = "❓ 신청서: "; // 1.35 신청서까지 왔는데 찰스님이 정하거나 적을 것이 있음
     static final String CHOOSE_END = "❓ 고르는 중: "; // 1.32 예약 창은 열렸는데 다 고르지 못함 (다른 가게로 넘어가지 않는다)
 
     /**

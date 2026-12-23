@@ -103,6 +103,11 @@ final class CoachPc {
             + "([\\s,]*(응|네|그래|좋아|그렇게|그대로|이대로|바로|진행|예약|해|해줘|해\\s?줘|해\\s?주세요|줘|부탁해|부탁해요|할게|하자))*[\\s,.!~요]*$", Pattern.CASE_INSENSITIVE);
     private static final Pattern NO = Pattern.compile("^(아니(야|요|오)?|아냐|싫어|안\\s?돼|하지\\s?마|취소(해|해\\s?줘|할게)?|그만|됐어|괜찮아|나중에|말고|예약\\s?하지\\s?마|안\\s?할래|안\\s?할게)[\\s,.!~요]*$");
 
+    /** 폰에 새 일을 시키는 말인지 ('유튜브 열어 줘'). */
+    static boolean phoneTalk(String t) {
+        return PHONE_VERB.matcher(t).find();
+    }
+
     static boolean yes(String t) {
         return t != null && t.trim().length() <= 24 && YES.matcher(t.trim()).matches();
     }

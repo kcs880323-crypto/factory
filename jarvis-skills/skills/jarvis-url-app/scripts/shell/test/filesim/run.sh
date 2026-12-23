@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd); shell=$here/../..; TC=${URL_APP_TC:-$(ls -d
 mkdir -p $W/app $W/st $W/m $W/data
 J="javac -nowarn -encoding UTF-8"
 $J -cp "$JSON_JAR:$TC/android.jar:$TC/core-lambda-stubs.jar" -d $W/app $shell/*.java 2>&1 | grep -v "^Note:\|Picked up" || true
-$J -cp "$TC/android.jar" -d $W/st $(find $here/android $here/sim/Phone.java $here/sim/FilesApp.java $here/sim/MapApp.java -name '*.java') 2>&1 | grep -v "^Note:\|Picked up" || true
+$J -cp "$TC/android.jar" -d $W/st $(find $here/android $here/sim/Phone.java $here/sim/FilesApp.java $here/sim/MapApp.java $here/sim/CatchApp.java -name '*.java') 2>&1 | grep -v "^Note:\|Picked up" || true
 $J -cp "$W/st:$W/app:$TC/android.jar" -d $W/m $here/sim/Main.java $here/sim/BookMain.java 2>/dev/null || true
 main=sim.Main; if [ "$1" = book ]; then main=sim.BookMain; shift; $J -cp "$W/app" -d $W/app $shell/test/CoachScreens.java 2>&1 | grep -v "^Note:\|Picked up" || true; fi
 export LC_ALL=C.UTF-8 TZ=Asia/Seoul

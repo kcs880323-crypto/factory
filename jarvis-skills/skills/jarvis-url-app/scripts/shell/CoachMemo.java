@@ -1,0 +1,549 @@
+package app.jarvis.urlapp;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 1.35 한 번 한 일 기억하기 (찰스님 "정말 센스있는, 한 번 한 건 기억해서 또 할 때는 엄청 빠른 학습형 비서").
+ * ① 식당: 부른 이름 → 앱에 적힌 진짜 이름·가게 번호·전화·지난번 인원과 시간. 다음에는 검색하지 않고 그 가게의 예약 창을 바로 연다.
+ * ② 길: 시킨 일을 끝까지 하면서 누른 차례. 같은 말을 또 하면 PC 에 묻지 않고 그대로 한다.
+ * 모두 폰 안에만 두고 서버에 보내지 않는다. 안드로이드 없이 시험할 수 있는 순수 규칙만 여기 둔다.
+ */
+final class CoachMemo {
+    private CoachMemo() { }
+
+    static final int SPOTS = 40, ROUTES = 40, STEPS = 12;
+    static final long PHONE_ONLY_MS = 30L * 86_400_000L;
+
+    // ---------- ① 식당 ----------
+
+    static final class Spot {
+        String name = "", app = "", ref = "", area = "", tel = "", time = "";
+        int people, times; // 지난번 인원 · 예약까지 끝낸 횟수
+        long at;
+        final List<String> says = new ArrayList<>(); // 찰스님이 부른 이름들
+        final Map<String, Long> phoneOnly = new LinkedHashMap<>(); // 이 앱에서는 전화로만 받음 (언제 봤는지)
+        final Map<String, String> answers = new LinkedHashMap<>(); // 신청서 물음에 답하신 것
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                JSONObject p = new JSONObject(), a = new JSONObject();
+                for (Map.Entry<String, Long> e : phoneOnly.entrySet()) p.put(e.getKey(), e.getValue());
+                for (Map.Entry<String, String> e : answers.entrySet()) a.put(e.getKey(), e.getValue());
+                o.put("name", name).put("app", app).put("ref", ref).put("area", area).put("tel", tel).put("time", time).put("people", people).put("times", times).put("at", at)
+                        .put("says", new JSONArray(says)).put("phone", p).put("answers", a);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            return o;
+        }
+
+        static Spot of(JSONObject o) {
+            if (o == null || o.optString("name", "").isEmpty()) return null;
+            Spot s = new Spot();
+            s.name = CoachPolicy.cut(o.optString("name", ""), 40);
+            s.app = o.optString("app", "");
+            s.ref = o.optString("ref", "").matches("[A-Za-z0-9_-]{22}") ? o.optString("ref", "") : "";
+            s.area = CoachPolicy.cut(o.optString("area", ""), 20);
+            s.tel = CoachPolicy.cut(o.optString("tel", ""), 20);
+            s.time = o.optString("time", "").matches("\\d{2}:\\d{2}") ? o.optString("time", "") : "";
+            s.people = o.optInt("people", 0);
+            s.times = o.optInt("times", 0);
+            s.at = o.optLong("at", 0);
+            JSONArray a = o.optJSONArray("says");
+            for (int i = 0; a != null && i < a.length() && i < 8; i++) if (!a.optString(i, "").isEmpty()) s.says.add(CoachPolicy.cut(a.optString(i, ""), 40));
+            JSONObject p = o.optJSONObject("phone"), w = o.optJSONObject("answers");
+            if (p != null) for (java.util.Iterator<String> k = p.keys(); k.hasNext(); ) {
+                String x = k.next();
+                s.phoneOnly.put(x, p.optLong(x, 0));
+            }
+            if (w != null) for (java.util.Iterator<String> k = w.keys(); k.hasNext(); ) {
+                String x = k.next();
+                s.answers.put(x, w.optString(x, ""));
+            }
+            return s;
+        }
+
+        /** 목록에 보일 한 줄. */
+        String line() {
+            return name + (area.isEmpty() || name.contains(area) ? "" : " (" + area + ")") + " · " + appName(app) + (people > 0 && !time.isEmpty() ? " · 지난번 " + CoachBook.clock(time) + " " + people + "명" : "")
+                    + (says.isEmpty() || says.size() == 1 && flat(says.get(0)).equals(flat(name)) ? "" : " · 부르신 이름: " + String.join(", ", says));
+        }
+    }
+
+    static String appName(String kind) {
+        return "catch".equals(kind) ? "캐치테이블" : "map".equals(kind) ? "네이버 지도" : "네이버";
+    }
+
+    static List<Spot> spots(String json) {
+        List<Spot> l = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(json == null || json.isEmpty() ? "[]" : json);
+            for (int i = 0; i < a.length() && l.size() < SPOTS; i++) {
+                Spot s = Spot.of(a.optJSONObject(i));
+                if (s != null) l.add(s);
+            }
+        } catch (Exception ignored) {
+            // 깨진 저장분은 버린다
+        }
+        return l;
+    }
+
+    static String spotsJson(List<Spot> l) {
+        JSONArray a = new JSONArray();
+        for (Spot s : l) a.put(s.json());
+        return a.toString();
+    }
+
+    private static String flat(String s) {
+        return s == null ? "" : s.replaceAll("[\\s·()\\[\\]'\"「」]", "");
+    }
+
+    /** 이름을 이루는 말의 줄기: '송도갈비 문정역점' → {문정, 송도갈비}. */
+    private static TreeSet<String> stems(String s) {
+        TreeSet<String> t = new TreeSet<>();
+        for (String w : (s == null ? "" : s.trim()).split("[\\s·()]+")) if (!w.isEmpty() && !w.matches("본점|직영점|지점")) t.add(CoachBook.stem(w));
+        return t;
+    }
+
+    /** 두 이름이 같은 말로 되어 있는지: '문정송도갈비' = '송도갈비 문정역점' = '문정 송도갈비'. */
+    static boolean same(String a, String b) {
+        if (flat(a).isEmpty() || flat(b).isEmpty()) return false;
+        return flat(a).equals(flat(b)) || stems(a).equals(stems(b)) || glued(a, b) || glued(b, a);
+    }
+
+    /** 붙여 쓴 이름 one 이, 띄어 쓴 이름 many 의 말들로만 되어 있는지. */
+    static boolean glued(String one, String many) {
+        String[] ws = many.trim().split("\\s+");
+        if (one.trim().contains(" ") || ws.length < 2) return false;
+        String rest = flat(one);
+        for (String w : ws) {
+            String s = CoachBook.stem(flat(w));
+            if (s.length() < 2 || !rest.contains(s)) return false;
+            rest = rest.replaceFirst(Pattern.quote(s), "|");
+        }
+        return rest.replace("|", "").isEmpty();
+    }
+
+    private static final Pattern AGAIN = Pattern.compile("(지난 ?번|저번|전번|요전|전에|예전에|그때|늘|항상|맨날|자주|단골).{0,10}?(거기|그곳|곳|데|집|가게|식당|처럼|대로|그대로|똑같이|같이)|지난 ?번 ?(예약|식당|가게)|또 ?거기");
+    private static final Pattern LIKE = Pattern.compile("(지난 ?번|저번|전번|그때|늘|항상).{0,14}?(처럼|대로|그대로|똑같이|같이)");
+
+    /** '지난번 거기'·'늘 가던 데'라고 하셨는지. */
+    static boolean recalls(String text) {
+        return text != null && AGAIN.matcher(text).find();
+    }
+
+    /** '지난번처럼'이라 시간·인원까지 같은 것으로 해도 되는지. */
+    static boolean likeLast(String text) {
+        return text != null && LIKE.matcher(text).find();
+    }
+
+    /** 말한 가게와 같은 기억 (없으면 null). 지점을 말하지 않았으면('송도갈비') 예약까지 해 본 곳이 하나뿐일 때만. */
+    static Spot find(List<Spot> l, String place, String area) {
+        if (l == null || flat(place).length() < 2) return null;
+        String full = (area == null || area.isEmpty() || place.contains(area) ? "" : area + " ") + place;
+        Spot hit = null;
+        for (Spot s : l) {
+            boolean ok = same(s.name, full) || full.equals(place) && same(s.name, place);
+            for (String x : s.says) ok |= same(x, full);
+            if (!ok) continue;
+            if (hit == null || s.at > hit.at) hit = s;
+        }
+        if (hit != null || !full.equals(place) || stems(place).size() > 1) return hit;
+        for (Spot s : l) { // '송도갈비'만 말함 → 지난번에 예약까지 한 그 지점
+            boolean in = s.times > 0 && (flat(s.name).contains(flat(place)));
+            for (String x : s.says) in |= s.times > 0 && stems(x).contains(CoachBook.stem(flat(place)));
+            if (!in) continue;
+            if (hit != null) return null; // 여러 곳이면 묻는다
+            hit = s;
+        }
+        return hit;
+    }
+
+    /** '지난번 거기'가 가리키는 곳: 말 속에 이름이 있으면 그곳, 없으면 가장 최근에 예약한 곳. */
+    static Spot last(List<Spot> l, String text) {
+        Spot hit = null;
+        String t = flat(text);
+        for (Spot s : l) if (t.contains(flat(s.name)) && (hit == null || s.at > hit.at)) hit = s;
+        if (hit != null) return hit;
+        for (Spot s : l) if (s.times > 0 && (hit == null || s.at > hit.at)) hit = s;
+        if (hit == null) for (Spot s : l) if (hit == null || s.at > hit.at) hit = s;
+        return hit;
+    }
+
+    /** 앱에서 확인한 가게를 기억한다 (이미 있으면 고친다). done = 예약까지 끝남. */
+    static Spot learn(List<Spot> l, String name, String app, String ref, String said, String area, String time, int people, String tel, Map<String, String> answers, boolean done, long now) {
+        if (flat(name).length() < 2) return null;
+        Spot s = null;
+        for (Spot x : l) if (x.app.equals(app) && (flat(x.name).equals(flat(name)) || !ref.isEmpty() && ref.equals(x.ref))) s = x;
+        if (s == null) {
+            s = new Spot();
+            l.add(s);
+        }
+        s.name = name;
+        s.app = app;
+        if (ref.matches("[A-Za-z0-9_-]{22}")) s.ref = ref;
+        if (!area.isEmpty()) s.area = area;
+        if (!tel.isEmpty()) s.tel = tel;
+        if (done || s.times == 0) {
+            s.time = time;
+            s.people = people;
+        }
+        if (answers != null) s.answers.putAll(answers);
+        if (done) s.times++;
+        s.at = now;
+        if (!said.isEmpty()) {
+            boolean had = false;
+            for (String x : s.says) had |= flat(x).equals(flat(said));
+            if (!had) s.says.add(said);
+            while (s.says.size() > 6) s.says.remove(0);
+        }
+        l.sort((a, b) -> Long.compare(b.at, a.at));
+        while (l.size() > SPOTS) l.remove(l.size() - 1);
+        return s;
+    }
+
+    /** 그 앱에서는 전화로만 받는 곳이라고 30일 안에 봤는지. */
+    static boolean phoneOnly(Spot s, String app, long now) {
+        Long at = s == null ? null : s.phoneOnly.get(app);
+        return at != null && now - at < PHONE_ONLY_MS && now >= at;
+    }
+
+    /** 가게의 예약 창을 그날·그 시간으로 여는 캐치테이블 주소 (가게 번호를 알 때). */
+    static String shopUrl(String ref, String date, String time) {
+        if (!ref.matches("[A-Za-z0-9_-]{22}")) return "";
+        String d = date.replaceAll("\\D", ""), t = time.replaceAll("\\D", "");
+        return "https://app.catchtable.co.kr/ct/shop/" + ref + "?type=DINING" + (d.length() == 8 ? "&date=" + d.substring(2) : "") + (t.length() == 4 ? "&time=" + t : "");
+    }
+
+    private static final Pattern REF = Pattern.compile("/(?:shopinfo|rv)/s([A-Za-z0-9_-]{22})/");
+
+    /** 가게 화면의 사진 주소에서 가게 번호 (없으면 빈 글). */
+    static String refIn(String url) {
+        Matcher m = REF.matcher(url == null ? "" : url);
+        return m.find() ? m.group(1) : "";
+    }
+
+    // ---------- ② 길 ----------
+
+    /** 한 동작. type: open(앱 열기)·click·long_click·type(글 넣기)·scroll·back. */
+    static final class Act {
+        String type = "click", pkg = "", label = "", text = "", desc = "", id = "", dir = "";
+        int was; // 켜고 끄는 단추: 누르기 전에 1 켜져 있었음, -1 꺼져 있었음, 0 그런 단추가 아님
+        int slot; // 1 = text 가 시킨 말 속의 바뀔 수 있는 말
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("t", type).put("p", pkg).put("l", label).put("x", text).put("d", desc).put("i", id).put("w", was).put("s", slot).put("r", dir);
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            return o;
+        }
+
+        static Act of(JSONObject o) {
+            if (o == null) return null;
+            Act a = new Act();
+            a.type = o.optString("t", "");
+            if (!Arrays.asList("open", "click", "long_click", "type", "scroll", "back").contains(a.type)) return null;
+            a.pkg = CoachPolicy.cut(o.optString("p", ""), 120);
+            a.label = CoachPolicy.cut(o.optString("l", ""), 40);
+            a.text = CoachPolicy.cut(o.optString("x", ""), 80);
+            a.desc = CoachPolicy.cut(o.optString("d", ""), 80);
+            a.id = CoachPolicy.cut(o.optString("i", ""), 60);
+            a.dir = o.optString("r", "");
+            a.was = o.optInt("w", 0);
+            a.slot = o.optInt("s", 0);
+            return a;
+        }
+
+        String target() {
+            return !text.isEmpty() ? text : !desc.isEmpty() ? desc : id;
+        }
+
+        String show() {
+            switch (type) {
+                case "open":
+                    return (label.isEmpty() ? pkg : label) + " 열기";
+                case "type":
+                    return "'" + text + "' 넣기";
+                case "scroll":
+                    return "넘기기";
+                case "back":
+                    return "뒤로";
+                default:
+                    return ("long_click".equals(type) ? "길게 누름 '" : "누름 '") + CoachPolicy.cut(target(), 20) + "'";
+            }
+        }
+    }
+
+    static final class Route {
+        String said = "", start = ""; // 시킨 말 · 시작할 때의 앱
+        long at, ms; // 언제 · 처음에 걸린 시간
+        int used, bad; // 이 길로 한 횟수 · 이어서 못 간 횟수
+        boolean ask; // 화면을 보고 답해야 하는 일 ('날씨 알려 줘') — 마지막에 PC 가 한 번 읽는다
+        final List<Act> acts = new ArrayList<>();
+        final List<Integer> end = new ArrayList<>(); // 끝난 화면의 글들 (글 자체가 아니라 셈한 값만)
+
+        JSONObject json() {
+            JSONObject o = new JSONObject();
+            try {
+                JSONArray a = new JSONArray();
+                for (Act x : acts) a.put(x.json());
+                o.put("said", said).put("start", start).put("at", at).put("ms", ms).put("used", used).put("bad", bad).put("ask", ask).put("acts", a).put("end", new JSONArray(end));
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+            return o;
+        }
+
+        static Route of(JSONObject o) {
+            if (o == null || o.optString("said", "").isEmpty()) return null;
+            Route r = new Route();
+            r.said = CoachPolicy.cut(o.optString("said", ""), 200);
+            r.start = o.optString("start", "");
+            r.at = o.optLong("at", 0);
+            r.ms = o.optLong("ms", 0);
+            r.used = o.optInt("used", 0);
+            r.bad = o.optInt("bad", 0);
+            r.ask = o.optBoolean("ask", false);
+            JSONArray a = o.optJSONArray("acts"), e = o.optJSONArray("end");
+            for (int i = 0; a != null && i < a.length() && i < STEPS; i++) {
+                Act x = Act.of(a.optJSONObject(i));
+                if (x == null) return null;
+                r.acts.add(x);
+            }
+            for (int i = 0; e != null && i < e.length() && i < 40; i++) r.end.add(e.optInt(i, 0));
+            return r.acts.isEmpty() ? null : r;
+        }
+
+        String line() {
+            StringBuilder b = new StringBuilder("“" + CoachPolicy.cut(said, 40) + "” — ");
+            for (int i = 0; i < acts.size(); i++) b.append(i == 0 ? "" : " → ").append(acts.get(i).show());
+            return CoachPolicy.cut(b.toString(), 160);
+        }
+    }
+
+    static List<Route> routes(String json) {
+        List<Route> l = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(json == null || json.isEmpty() ? "[]" : json);
+            for (int i = 0; i < a.length() && l.size() < ROUTES; i++) {
+                Route r = Route.of(a.optJSONObject(i));
+                if (r != null) l.add(r);
+            }
+        } catch (Exception ignored) {
+            // 깨진 저장분은 버린다
+        }
+        return l;
+    }
+
+    static String routesJson(List<Route> l) {
+        JSONArray a = new JSONArray();
+        for (Route r : l) a.put(r.json());
+        return a.toString();
+    }
+
+    private static final Pattern POLITE = Pattern.compile("(해|좀|한번|다시|빨리|얼른|지금|자비스|코치|야|제발|그냥|바로)");
+    private static final Pattern HERE = Pattern.compile("^(이|그|저)(거|것|게|걸|건|기|화면|글|사람|방|번호|사진|영상|노래|파일)?$|^(여기|거기|저기|지금|방금|아까|이걸|그걸|요거|이번|다음|첫|두|세|마지막|맨)$");
+
+    /** 말의 알맹이 낱말들 (토씨·부탁하는 끝말을 뗀 것, 차례는 무시). '유튜브에서 뉴스 틀어 줘' = '뉴스 유튜브에서 좀 틀어줄래'. */
+    static List<String> words(String text) {
+        String t = (text == null ? "" : text).toLowerCase().replaceAll("[,.!?~…'\"“”]+", " ").replaceAll("\\s+", " ").trim();
+        t = t.replaceAll("([가-힣])\\s?(줘요|줘봐|줘|주세요|주라|줄래요?|줄 수 있어|달라고|봐줘|보세요|봐)(?=\\s|$)", "$1");
+        List<String> out = new ArrayList<>();
+        for (String w : t.split(" ")) {
+            if (w.isEmpty() || POLITE.matcher(w).matches()) continue;
+            String s = w.length() >= 3 ? w.replaceAll("(에서|에다가|에다|에게|한테|으로|이랑|하고|까지|부터|에|을|를|은|는|이|가|로|랑|도|의)$", "") : w.length() == 2 ? w.replaceAll("(을|를|은|는)$", "") : w;
+            out.add(s.isEmpty() ? w : s);
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    /** '이거'·'여기'처럼 그때 화면을 가리키는 말이 있으면 기억하지 않는다. */
+    static boolean pointing(String text) {
+        for (String w : (text == null ? "" : text.replaceAll("[,.!?~]+", " ")).split("\\s+")) if (HERE.matcher(w).matches() || w.matches("(이거|이것|그거|그것|저거|여기|거기|이 ?화면|이 ?글|이 ?사람|이 ?방)(을|를|은|는|도|만|에|에서|로)?")) return true;
+        return false;
+    }
+
+    private static final Pattern RISK = Pattern.compile("삭제|지워|지우|탈퇴|결제|구매|주문|송금|이체|보내|전송|답장|예약|취소|비밀번호|인증|로그 ?아웃|초기화|차단|신고|가입|동의|업로드|올려|게시|댓글|전화|통화");
+    private static final Pattern READ = Pattern.compile("알려|뭐|무슨|몇|얼마|언제|어디|누구|읽어|요약|확인|보여|있는지|있어\\??$|어때|궁금|찾아|검색해서");
+    private static final Pattern NOW = Pattern.compile("오늘|내일|어제|모레|이번 ?주|다음 ?주|\\d+ ?(시|분|일|월|명|개|번|원|층)");
+
+    /** 이 말을 기억해도 되는지: 위험한 일·그때 화면을 가리키는 일은 늘 새로 본다. */
+    static boolean keepable(String said) {
+        String t = said == null ? "" : said.trim();
+        return t.length() >= 3 && t.length() <= 80 && !RISK.matcher(t).find() && !pointing(t) && !words(t).isEmpty();
+    }
+
+    /** 화면을 보고 답해야 하는 일인지. */
+    static boolean reads(String said) {
+        return READ.matcher(said == null ? "" : said).find();
+    }
+
+    /**
+     * 끝까지 한 차례를 기억할 길로: 갔다가 되돌아온 것(누름→뒤로)은 빼고, 글 넣기는 시킨 말 속의 글일 때만.
+     * 기억할 수 없으면 null (이름 없는 칸을 누름·말에 없던 글을 넣음·너무 김).
+     */
+    static Route make(String said, String start, List<Act> acts, List<Integer> end, long ms, long now) {
+        if (!keepable(said) || acts == null || acts.isEmpty()) return null;
+        List<Act> l = new ArrayList<>();
+        for (Act a : acts) {
+            if ("back".equals(a.type)) {
+                int k = l.size() - 1;
+                while (k >= 0 && "scroll".equals(l.get(k).type)) l.remove(k--); // 갔던 화면에서 넘긴 것
+                if (k >= 0 && (l.get(k).type.endsWith("click"))) {
+                    l.remove(k);
+                    continue;
+                }
+                l.add(a);
+                continue;
+            }
+            if ("open".equals(a.type)) l.clear(); // 새 앱부터 다시 시작한 것
+            if (a.type.endsWith("click")) {
+                if (a.target().isEmpty() || RISK.matcher(a.text + " " + a.desc).find()) return null;
+                Act p = l.isEmpty() ? null : l.get(l.size() - 1);
+                if (p != null && p.type.equals(a.type) && p.target().equals(a.target()) && p.pkg.equals(a.pkg) && a.was == 0) continue; // 안 눌려서 두 번 누른 것
+            }
+            if ("type".equals(a.type)) {
+                if (a.text.isEmpty() || !flat(said.toLowerCase()).contains(flat(a.text.toLowerCase()))) return null;
+                a.slot = NOW.matcher(a.text).matches() ? 0 : 1;
+            }
+            l.add(a);
+        }
+        if (l.isEmpty() || l.size() > STEPS) return null;
+        boolean opens = "open".equals(l.get(0).type);
+        if (!opens && (start == null || start.isEmpty())) return null;
+        Route r = new Route();
+        r.said = CoachPolicy.cut(said.trim(), 200);
+        r.start = opens ? "" : start;
+        r.at = now;
+        r.ms = ms;
+        r.ask = reads(said);
+        r.acts.addAll(l);
+        if (end != null) r.end.addAll(end.subList(0, Math.min(40, end.size())));
+        return r;
+    }
+
+    /** 찾은 길: 그대로 할 동작들과, 끝까지 아는지(whole). */
+    static final class Hit {
+        Route route;
+        boolean whole = true;
+        final List<Act> acts = new ArrayList<>();
+    }
+
+    /**
+     * 이 말에 맞는 기억한 길. 알맹이 낱말이 모두 같을 때만 (켜 줘·꺼 줘, 다른 이름은 다른 일).
+     * 찾는 말만 다르면('유튜브에서 ○○ 틀어 줘') 그 말을 넣는 데까지만 가고, 그다음은 PC 가 화면을 보고 잇는다.
+     */
+    static Hit match(String said, String now, List<Route> l) {
+        if (!keepable(said) || l == null) return null;
+        List<String> w = words(said);
+        for (Route r : l) {
+            if (r.bad >= 2 || !r.start.isEmpty() && !r.start.equals(now) || !words(r.said).equals(w)) continue;
+            Hit h = new Hit();
+            h.route = r;
+            h.acts.addAll(r.acts);
+            return h;
+        }
+        for (Route r : l) {
+            if (r.bad >= 2 || !r.start.isEmpty() && !r.start.equals(now)) continue;
+            Hit h = slot(said, r);
+            if (h != null) return h;
+        }
+        return null;
+    }
+
+    private static Hit slot(String said, Route r) {
+        int k = -1;
+        for (int i = 0; i < r.acts.size(); i++) if ("type".equals(r.acts.get(i).type) && r.acts.get(i).slot == 1) {
+            if (k >= 0) return null; // 바뀔 말이 둘이면 새로 본다
+            k = i;
+        }
+        if (k < 0) return null;
+        String old = r.acts.get(k).text, a = r.said.replaceAll("\\s+", " ").trim(), b = said.replaceAll("\\s+", " ").trim();
+        int at = a.toLowerCase().indexOf(old.toLowerCase());
+        if (at < 0) return null;
+        String head = a.substring(0, at), tail = a.substring(at + old.length());
+        if (flat(head).length() + flat(tail).length() < 4 || b.length() <= head.length() + 1 || !b.startsWith(head)) return null;
+        // 끝말은 낱말로 견준다 ('틀어 줘' = '틀어줘')
+        String rest = b.substring(head.length());
+        String found = null;
+        for (int i = 1; i < rest.length() && found == null; i++) if (flat(rest.substring(i)).equals(flat(tail)) || words(rest.substring(i)).equals(words(tail)) && !words(tail).isEmpty()) found = rest.substring(0, i).trim();
+        if (found == null || found.isEmpty() || found.length() > 40 || pointing(found)) return null;
+        found = found.replaceAll("(을|를|좀)$", "").trim();
+        if (found.isEmpty()) return null;
+        Hit h = new Hit();
+        h.route = r;
+        h.whole = false;
+        for (int i = 0; i <= k; i++) {
+            Act x = Act.of(r.acts.get(i).json());
+            if (i == k) x.text = found;
+            h.acts.add(x);
+        }
+        for (int i = k + 1; i < r.acts.size(); i++) { // 넣은 뒤의 '검색' 단추까지만 (결과 목록은 그때그때 다르다)
+            Act x = r.acts.get(i);
+            if (!x.type.endsWith("click") || !(x.text + "|" + x.desc).matches("(?i).*(검색|찾기|search|이동|확인).*") || x.target().length() > 12) break;
+            h.acts.add(x);
+        }
+        return h;
+    }
+
+    /** 방금 그 길로 했는데 1분 30초 안에 같은 말을 또 하시면 잘 안 된 것 → 그 길은 잊고 새로. */
+    static boolean again(Route r, long now) {
+        return r != null && r.used > 0 && now - r.at < 90_000;
+    }
+
+    /** 끝난 화면이 그때와 비슷한지 (셈한 값이 반 넘게 같음). 기억한 값이 적으면 알 수 없음 = false. */
+    static boolean arrived(Route r, List<Integer> now) {
+        if (r.end.size() < 4) return false;
+        int hit = 0;
+        for (Integer x : r.end) if (now.contains(x)) hit++;
+        return hit * 2 >= r.end.size();
+    }
+
+    /** 화면의 바뀌지 않는 짧은 글들을 셈한 값으로 (숫자가 든 글·긴 글은 뺀다 — 글 자체는 남기지 않는다). */
+    static List<Integer> marks(List<CoachStep.Cell> c) {
+        List<Integer> l = new ArrayList<>();
+        for (CoachStep.Cell x : c) {
+            String s = x.s();
+            if (x.edit || s.length() < 2 || s.length() > 14 || s.matches(".*\\d.*")) continue;
+            int h = s.hashCode();
+            if (!l.contains(h)) l.add(h);
+            if (l.size() >= 40) break;
+        }
+        return l;
+    }
+
+    // ---------- ③ 앱 열기만 하는 말은 PC 에 묻지 않는다 ----------
+
+    private static final Pattern OPEN = Pattern.compile("(앱|어플|어플리케이션)?(을|를|좀|으로|로)?(열|켜|실행|틀|띄워|들어가|가)(어|기|해|요|봐|줘|주세요|줄래|주라|서)*");
+
+    /** '유튜브 열어 줘'처럼 앱 이름과 '열어'뿐인 말이면 그 앱 {패키지, 이름}, 아니면 null. */
+    static String[] openOnly(String text, List<String[]> apps) {
+        if (text == null || text.length() > 30 || apps == null) return null;
+        String t = text.toLowerCase().replaceAll("[\\s,.!?~]+", "").replaceAll("^(자비스|코치)야?", "");
+        String[] hit = null;
+        int many = 0;
+        for (String[] a : apps) {
+            String n = a[1].toLowerCase().replaceAll("[\\s,.!?~]+", "");
+            if (n.length() < 2 || !t.startsWith(n) || !OPEN.matcher(t.substring(n.length())).matches()) continue;
+            if (hit == null || n.length() > hit[1].replaceAll("\\s+", "").length()) {
+                hit = a;
+                many = 1;
+            } else if (!a[0].equals(hit[0])) many++;
+        }
+        return many == 1 ? hit : null;
+    }
+}

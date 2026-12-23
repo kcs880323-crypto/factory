@@ -1,0 +1,575 @@
+package sim;
+
+import android.view.accessibility.*;
+import java.time.*;
+import java.util.*;
+
+/**
+ * 가짜 캐치테이블 (1.35). 찰스님 기록(2026-12-23 08:52~08:56)과 실제 사이트에서 본 화면 차례 그대로:
+ * 결과 목록(검색 막대에 찾은 말이 남아 있음) → 가게 → 예약 창(달력·인원·시간) → '방문이 맞으신가요' → 예약 신청서('닫기'가 맨 위에 있음, 남은 시간이 줄어듦) → 최종 확정 → 완료.
+ * 카드는 접근성으로는 '누를 수 없음'으로 보이고 손가락으로만 열린다. 화면을 한 번 읽는 데 40ms 가 걸린다.
+ */
+public class CatchApp implements Phone {
+    static final int W = MapApp.W, H = MapApp.H;
+    static final String PKG = "co.kr.catchtable.android.catchtable_app", REF = "7JB1wtOiZYrw_4cGZHu92w";
+    final MapApp map;
+    final List<String> ev;
+    public Runnable event = () -> { }; // 접근성 이벤트
+    // 상황: sure 최종 확정 창 · pay 결제 단추 · ask 글로 답할 질문 · full 그 시간이 마감 · nochk 꼭 확인할 것 없음 · nostate 네모 칸의 켜짐을 못 읽음 · agree 약관 동의 · late 약관을 안 해도 단추가 켜져 있고 누르면 알려 줌 · nolink 주소로 가게를 못 엶 · popup 신청서 위 안내
+    public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink;
+    public int net = 900;
+
+    String page = "home", q = "", next, picked = "";
+    long nextAt, formAt, timesAt, tick;
+    int off, people = 2, typed;
+    LocalDate day = LocalDate.now();
+    boolean loaded, asked;
+    final Set<String> on = new LinkedHashSet<>();
+    static final String[] MUST = {"[필수] 예약 시간 10분 경과 시 자동 취소됩니다.", "[필수] 최대 이용 시간은 2시간입니다.", "[필수] 주차는 2시간 무료입니다."};
+
+    CatchApp(MapApp map) {
+        this.map = map;
+        this.ev = map.events;
+        Thread t = new Thread(() -> { // 줄어드는 시간·'몇 명이 보고 있어요' — 화면이 멈춰 있어도 이벤트가 계속 온다
+            while (true) {
+                try {
+                    Thread.sleep(page.equals("form") || page.equals("shop") || next != null ? 400 : 1500);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (NOW[0] == this) event.run();
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    // ---------- 화면 옮기기 ----------
+
+    synchronized void go(String p, int ms) {
+        next = p;
+        nextAt = System.currentTimeMillis() + ms;
+    }
+
+    synchronized void step() {
+        while (next != null && System.currentTimeMillis() >= nextAt) {
+            page = next;
+            next = null;
+            off = 0;
+            if (page.equals("results")) {
+                loaded = false;
+                timesAt = nextAt + net;
+            }
+            if (page.equals("form")) formAt = nextAt;
+            if (page.equals("saving")) go("done", net);
+            if (page.equals("formload")) go("form", net);
+            ev.add("화면: " + page);
+            event.run();
+        }
+        if (page.equals("results") && !loaded && System.currentTimeMillis() >= timesAt) {
+            loaded = true;
+            event.run();
+        }
+    }
+
+    public synchronized void open(android.content.Intent i) {
+        String u = i.data == null ? "" : i.data.toString();
+        try {
+            u = java.net.URLDecoder.decode(java.net.URLDecoder.decode(u, "UTF-8"), "UTF-8");
+        } catch (Exception ignored) {
+        }
+        if (!u.contains("catchtable") && !(u.isEmpty() && i.pkg.contains("catchtable"))) {
+            NOW[0] = map;
+            map.open(i);
+            return;
+        }
+        NOW[0] = this;
+        next = null;
+        if (u.contains("/ct/shop/")) {
+            if (nolink) {
+                ev.add("가게 주소를 안 받음 → 홈");
+                page = "blank";
+                go("home", 700);
+                return;
+            }
+            ev.add("가게 주소로 열림 " + u.replaceAll("^.*/ct/shop/", ""));
+            page = "blank";
+            reset();
+            java.util.regex.Matcher d = java.util.regex.Pattern.compile("[?&]date=(\\d{2})(\\d{2})(\\d{2})").matcher(u);
+            if (d.find()) {
+                day = LocalDate.of(2000 + Integer.parseInt(d.group(1)), Integer.parseInt(d.group(2)), Integer.parseInt(d.group(3)));
+                timesAt = System.currentTimeMillis() + 900 + net;
+                go("sheet", 900);
+            } else go("shop", 900);
+            return;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]keyword=([^&]*)").matcher(u);
+        if (m.find()) {
+            q = m.group(1);
+            ev.add("검색 주소로 열림 '" + q + "'");
+            page = "blank";
+            go("results", 700);
+        } else {
+            ev.add("앱 열기");
+            page = "blank";
+            go("home", 2500);
+        }
+    }
+
+    void reset() {
+        people = 2;
+        day = LocalDate.now();
+        picked = "";
+        on.clear();
+        answer = "";
+        asked = false;
+    }
+
+    // ---------- 칸 ----------
+
+    AccessibilityNodeInfo n(String t, String d, int l, int tp, int r, int b) {
+        AccessibilityNodeInfo x = new AccessibilityNodeInfo();
+        x.pkg = PKG;
+        x.cls = "android.view.View";
+        x.text = t;
+        x.desc = d;
+        x.b.set(l, tp, r, b);
+        return x;
+    }
+
+    AccessibilityNodeInfo btn(AccessibilityNodeInfo root, String t, String d, int l, int tp, int r, int b, Runnable tap) {
+        AccessibilityNodeInfo x = n(t, d, l, tp, r, b);
+        x.click = true;
+        x.cls = "android.widget.Button";
+        x.on = a -> {
+            if (a != 16) return false;
+            tap.run();
+            return true;
+        };
+        return root.add(x);
+    }
+
+    /** 접근성으로는 누를 수 없다고 보이지만 손가락으로는 눌리는 칸 (웹의 카드). */
+    final Map<AccessibilityNodeInfo, Runnable> cards = new IdentityHashMap<>();
+
+    void card(AccessibilityNodeInfo root, String t, String d, int l, int tp, int r, int b, Runnable tap) {
+        if (b < 320 || tp > H - 8) return;
+        AccessibilityNodeInfo x = n(t, d, l, Math.max(tp, 310), r, Math.min(b, H));
+        root.add(x);
+        cards.put(x, tap);
+    }
+
+    void check(AccessibilityNodeInfo root, String t, int y) {
+        if (y < 220 || y > H - 260) return;
+        AccessibilityNodeInfo x = btn(root, nostate ? "" : t, null, 60, y, 110, y + 50, () -> {
+            if (!on.remove(t)) on.add(t);
+            ev.add((on.contains(t) ? "체크 '" : "체크 끔 '") + t + "'");
+        });
+        x.checkable = !nostate;
+        x.checked = on.contains(t);
+        x.cls = nostate ? "android.view.View" : "android.widget.CheckBox";
+        root.add(n(t, null, 130, y, 1100, y + 50));
+    }
+
+    // ---------- 화면들 ----------
+
+    AccessibilityNodeInfo build() {
+        step();
+        cards.clear();
+        AccessibilityNodeInfo root = n(null, null, 0, 0, W, H);
+        root.cls = "android.webkit.WebView";
+        if (page.equals("blank") || page.equals("formload")) return root;
+        int fy = page.equals("form") ? 96 : H - 9; // 신청서에서는 사이트 맨 아래 링크들이 '닫기' 자리와 겹쳐 읽힌다 (기록 08:56:18: 그래서 1.34 가 안내 창의 닫기로 보고 눌렀다)
+        btn(root, "catchtable_official", null, 24, fy, 300, fy + 3, () -> { });
+        btn(root, "@catchtable_official", null, 300, fy, 600, fy + 3, () -> { });
+        btn(root, "id1485193566", null, 600, fy, 1200, fy + 3, () -> { });
+        switch (page) {
+            case "home":
+                btn(root, "혜택을 검색해보세요!", null, 60, 90, 900, 170, () -> go("find", 500));
+                root.add(n("캐치트렌드 연말 에디션", null, 60, 260, 700, 320));
+                root.add(n("2026 가장 핫한 연말을 보낼 TOP 50", null, 60, 330, 900, 390));
+                btn(root, "보러가기", null, 60, 420, 260, 490, () -> { });
+                int x = 0;
+                for (String w : new String[]{"홈", "검색", "타임라인", "마이다이닝", "MY"}) {
+                    btn(root, w, null, x, 1850, x + 240, 1960, () -> { });
+                    x += 248;
+                }
+                return root;
+            case "find":
+                btn(root, null, "뒤로", 20, 90, 90, 170, () -> go("results", 300));
+                AccessibilityNodeInfo e = n(typed > 0 ? q : "", "매장, 지역, 음식을 검색해보세요", 100, 90, 1100, 170);
+                e.edit = e.click = e.focus = true;
+                e.on = a -> a == 16 || a == 16908372 && enter();
+                e.put = t -> {
+                    q = t;
+                    typed = 1;
+                };
+                root.add(e);
+                root.add(n("최근 검색어", null, 60, 330, 300, 380));
+                btn(root, "전체 삭제", null, 1000, 330, 1180, 380, () -> { });
+                if (!q.isEmpty()) btn(root, q, null, 60, 420, 500, 490, () -> {
+                    ev.add("최근 검색어 '" + q + "' 누름");
+                    go("results", 400);
+                });
+                return root;
+            case "results":
+                return results(root);
+            case "shop":
+                return shop(root);
+            case "sheet":
+                return sheet(root);
+            case "visit":
+                return visit(root);
+            case "form":
+            case "sure":
+                return form(root);
+            case "saving":
+                root.add(n("예약을 진행 중입니다. 잠시만 기다려 주세요.", null, 200, 900, 1000, 960));
+                return root;
+            case "done":
+                root.add(n("예약이 완료되었습니다.", null, 200, 400, 1000, 460));
+                root.add(n("문정송도갈비", null, 200, 520, 700, 580));
+                root.add(n(when(), null, 200, 600, 900, 660));
+                btn(root, "예약 내역 보기", null, 60, 1700, 600, 1800, () -> { });
+                btn(root, "홈으로", null, 640, 1700, 1180, 1800, () -> go("home", 300));
+                return root;
+            default: // my
+                root.add(n("MY", null, 60, 90, 200, 160));
+                root.add(n("팔로워 0", null, 60, 300, 300, 350));
+                btn(root, "프로필 수정", null, 60, 380, 600, 450, () -> { });
+                btn(root, "나의 저장", null, 60, 700, 400, 760, () -> { });
+                btn(root, "리뷰", null, 460, 700, 700, 760, () -> { });
+                return root;
+        }
+    }
+
+    boolean enter() {
+        ev.add("자판의 검색 '" + q + "'");
+        go("results", 400);
+        return true;
+    }
+
+    AccessibilityNodeInfo results(AccessibilityNodeInfo root) {
+        btn(root, q, null, 93, 90, 900, 170, () -> {
+            ev.add("검색 막대 누름");
+            typed = 1;
+            go("find", 500);
+        });
+        btn(root, "날짜", null, 930, 90, 1040, 170, () -> { });
+        btn(root, "인원", null, 1060, 90, 1170, 170, () -> { });
+        int x = 30;
+        for (String w : (q.contains("문정역") ? "추천순,필터 1,문정역,음식 종류,오늘방문,가격" : "추천순,필터,지역,음식 종류,오늘방문,가격").split(",")) {
+            btn(root, w, null, x, 220, x + 180, 290, () -> { });
+            x += 200;
+        }
+        if (!loaded) return root;
+        int y = 330 - off;
+        boolean exact = q.replace(" ", "").contains("문정송도갈비");
+        String[][] shops = exact ? new String[][]{{"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리"}}
+                : q.contains("송도갈비") ? new String[][]{{"송도갈비 송파가락점", "4.3", "(41)", "가락 · 육류,고기요리"}, {"흑백요리사 시즌2 식당", "", "", ""}, {"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리"}} : new String[0][];
+        if (shops.length == 0) root.add(n("조건에 맞는 매장이 없어요", null, 300, 900, 900, 960));
+        for (String[] s : shops) {
+            Runnable t = s[1].isEmpty() ? () -> { } : () -> tapShop(s[0]);
+            card(root, s[0], null, 50, y, 420, y + 78, t);
+            if (!s[1].isEmpty()) {
+                card(root, s[1], null, 90, y + 88, 150, y + 130, t);
+                card(root, s[2], null, 152, y + 88, 240, y + 130, t);
+                card(root, s[3], null, 270, y + 88, 560, y + 130, t);
+                for (int k = 0; k < 3; k++) card(root, null, "매장 이미지", 50 + k * 400, y + 160, 440 + k * 400, y + 550, t);
+                card(root, "최대 12명 예약 가능", null, 90, y + 600, 380, y + 642, t);
+                card(root, "점심 저녁 동일가 1 - 5만원", null, 90, y + 660, 480, y + 702, t);
+            }
+            y += 900;
+        }
+        if (exact) card(root, "송도갈비 송파가락점과 비슷한 이런 맛집은 어때요?", null, 50, y, 1100, y + 60, () -> { });
+        return root;
+    }
+
+    void tapShop(String name) {
+        ev.add("누름 '" + name + "'");
+        if (!name.equals("문정송도갈비")) {
+            go("home", 700);
+            return;
+        }
+        reset();
+        go("shop", 700);
+    }
+
+    AccessibilityNodeInfo shop(AccessibilityNodeInfo root) {
+        int x = 10;
+        for (String w : new String[]{"뒤로", "홈", "검색", "북마크", "공유"}) {
+            btn(root, null, w, x, 50, x + 80, 130, () -> {
+                if (w.equals("뒤로")) go("results", 300);
+            });
+            x += w.equals("홈") ? 700 : 120;
+        }
+        for (int k = 1; k <= 3; k++) {
+            AccessibilityNodeInfo g = btn(root, null, "매장 사진 " + k + " 보기", 20 + (k - 1) * 410, 160, 420 + (k - 1) * 410, 560, () -> { });
+            AccessibilityNodeInfo im = n(null, "매장 사진 " + k, 20 + (k - 1) * 410, 160, 420 + (k - 1) * 410, 560);
+            im.cls = "android.widget.Image";
+            im.ex.putString("AccessibilityNodeInfo.targetUrl", "https://image.toast.com/aaaaaqx/catchtable/shopinfo/s" + REF + "/m/7jb1wtoizyrw4cgzhu92w_248191517450.jpg");
+            g.add(im);
+        }
+        root.add(n("문정송도갈비", null, 40, 600, 500, 660));
+        btn(root, "비교 담기", null, 850, 600, 1010, 660, () -> { });
+        btn(root, null, "전화", 1050, 600, 1130, 660, () -> { });
+        btn(root, "4.5 리뷰 275개", null, 40, 680, 400, 730, () -> { });
+        root.add(n("문정", null, 420, 680, 500, 730));
+        root.add(n("육류,고기요리", null, 520, 680, 760, 730));
+        btn(root, "8호선 문정역에서 215m", null, 80, 760, 500, 810, () -> { });
+        root.add(n("최대 12명 예약", null, 40, 830, 300, 880));
+        root.add(n("지금 " + (2 + System.currentTimeMillis() / 1500 % 7) + "명이 보고 있어요", null, 340, 830, 800, 880));
+        x = 20;
+        for (String w : new String[]{"홈", "메뉴", "사진 41", "리뷰 275", "매장정보", "커뮤니티"}) {
+            btn(root, w, null, x, 980, x + 180, 1060, () -> { });
+            x += 200;
+        }
+        btn(root, "전화", null, 40, 1830, 200, 1930, () -> ev.add("전화 단추 누름"));
+        btn(root, "예약하기", null, 240, 1830, 1200, 1930, () -> {
+            ev.add("예약하기 누름");
+            timesAt = System.currentTimeMillis() + 500 + net;
+            go("sheet", 500);
+        });
+        return root;
+    }
+
+    AccessibilityNodeInfo sheet(AccessibilityNodeInfo root) {
+        root.kids.clear();
+        AccessibilityNodeInfo back = btn(root, null, null, 0, 160, W, H, () -> { });
+        YearMonth ym = YearMonth.from(day);
+        btn(back, "오늘", null, 400, 200, 470, 260, () -> pickDay(LocalDate.now()));
+        btn(back, null, "Previous page", 480, 200, 560, 260, () -> { });
+        btn(back, ym.getYear() + "년 " + ym.getMonthValue() + "월", null, 570, 200, 760, 260, () -> { });
+        btn(back, null, "Next page", 770, 200, 850, 260, () -> { });
+        LocalDate d = ym.atDay(1);
+        d = d.minusDays(d.getDayOfWeek().getValue() % 7);
+        for (int i = 0; i < 42; i++, d = d.plusDays(1)) {
+            final LocalDate dd = d;
+            int l = 120 + i % 7 * 150, t = 300 + i / 7 * 100;
+            String w = "월화수목금토일".charAt(d.getDayOfWeek().getValue() - 1) + "요일, " + d.getMonthValue() + "월 " + d.getDayOfMonth() + ", " + d.getYear();
+            AccessibilityNodeInfo c = btn(back, "" + d.getDayOfMonth(), d.equals(LocalDate.now()) ? "오늘, " + w : w, l, t, l + 90, t + 80, () -> pickDay(dd));
+            c.sel = d.equals(day);
+            c.off = d.isBefore(LocalDate.now());
+            c.click = !c.off;
+        }
+        for (int k = 1; k <= 8; k++) {
+            final int kk = k;
+            int l = 60 + (k - 1) * 145;
+            AccessibilityNodeInfo r = btn(back, null, null, l, 960, l + 130, 1060, () -> {
+                people = kk;
+                ev.add("인원 " + kk + "명");
+                timesAt = System.currentTimeMillis() + net / 2;
+            });
+            r.checkable = true;
+            r.checked = people == k;
+            r.cls = "android.widget.RadioButton";
+            back.add(n("" + k, null, l + 40, 990, l + 62, 1030));
+            back.add(n("명", null, l + 62, 990, l + 92, 1030));
+        }
+        if (System.currentTimeMillis() >= timesAt) {
+            int l = 60;
+            if (day.equals(LocalDate.now())) back.add(n("당일 예약은 전화로 확인해주세요", null, 400, 1200, 860, 1250));
+            else for (String t : (full ? "오전 11:30,오후 12:00,오후 2:00,오후 2:30" : "오전 11:30,오후 12:00,오후 12:30,오후 1:00,오후 1:30,오후 2:00").split(",")) {
+                btn(back, t, null, l, 1160, l + 180, 1240, () -> {
+                    picked = t;
+                    ev.add("시간 " + t);
+                    go("visit", 300 + net);
+                });
+                l += 195;
+            }
+        }
+        btn(back, "닫기", null, 60, 1840, 1180, 1940, () -> {
+            ev.add("예약 창을 닫음");
+            go("shop", 300);
+        });
+        return root;
+    }
+
+    void pickDay(LocalDate d) {
+        if (!d.equals(day)) timesAt = System.currentTimeMillis() + net / 2;
+        day = d;
+        ev.add("날짜 " + d);
+    }
+
+    String rel() {
+        long k = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), day);
+        return k == 0 ? "오늘" : k == 1 ? "내일" : day.getMonthValue() + "월 " + day.getDayOfMonth() + "일";
+    }
+
+    String when() {
+        return day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ") " + picked + " " + people + "명";
+    }
+
+    AccessibilityNodeInfo visit(AccessibilityNodeInfo root) {
+        root.kids.clear();
+        AccessibilityNodeInfo b = btn(root, null, null, 0, 500, W, H, () -> { });
+        b.add(n(null, rel() + " 방문이 맞으신가요?", 0, 700, W, H));
+        b.add(n(rel() + " 방문이 맞으신가요?", null, 60, 740, 600, 790));
+        b.add(n("방문 일정을 다시 한번 확인해 주세요.", null, 60, 820, 900, 860));
+        b.add(n("문정송도갈비", null, 100, 960, 600, 1020));
+        b.add(n("문정 · 육류,고기요리", null, 100, 1030, 600, 1070));
+        b.add(n(day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ")", null, 330, 1160, 480, 1200));
+        b.add(n(picked, null, 540, 1160, 680, 1200));
+        b.add(n("" + people, null, 740, 1160, 760, 1200));
+        b.add(n("명", null, 760, 1160, 790, 1200));
+        b.add(n("당일취소 및 노쇼는 레스토랑뿐만 아니라 다른 고객님께도 피해가 될 수 있으므로 신중히 예약 부탁드립니다 :)", null, 60, 1300, 1180, 1380));
+        btn(b, "취소", null, 60, 1840, 600, 1940, () -> {
+            ev.add("방문 확인에서 취소");
+            go("sheet", 300);
+        });
+        btn(b, "확인", null, 640, 1840, 1180, 1940, () -> {
+            ev.add("방문 확인");
+            go("formload", 300);
+        });
+        return root;
+    }
+
+    AccessibilityNodeInfo form(AccessibilityNodeInfo root) {
+        if (page.equals("sure")) root.kids.clear();
+        else {
+            int left = (int) (420 - (System.currentTimeMillis() - formAt) / 1000);
+            btn(root, null, "닫기", 1140, 50, 1220, 130, () -> {
+                ev.add("신청서를 닫음!");
+                go("my", 500);
+            });
+            root.add(n("문정송도갈비", null, 420, 60, 820, 120));
+            root.add(n(String.format("%02d", left / 60), null, 560, 150, 600, 200));
+            root.add(n(String.format("%02d", left % 60), null, 620, 150, 660, 200));
+            int y = 240 - off;
+            y = line(root, "예약 정보", y);
+            if (y - 80 > 220) btn(root, "더보기", null, 1040, y - 80, 1180, y - 30, () -> { });
+            y = line(root, rel() + " (" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ") · " + picked.replace(":00", "시").replaceAll(":(\\d+)", "시 $1분") + " · " + people + "명", y);
+            check(root, "다른 사람이 방문해요", y);
+            y += 90;
+            y = line(root, "방문 목적 *복수 선택 가능", y);
+            int x = 60;
+            for (String w : new String[]{"생일", "기념일", "데이트", "가족식사"}) {
+                if (y > 220 && y < H - 260) btn(root, w, null, x, y, x + 200, y + 70, () -> ev.add("방문 목적 " + w));
+                x += 230;
+            }
+            y += 120;
+            if (!nochk) {
+                y = line(root, "매장 유의사항", y);
+                y = line(root, "[필수] 확인해주세요.", y);
+                for (String m : MUST) {
+                    check(root, m, y);
+                    y += 110;
+                }
+            }
+            if (ask) {
+                y = line(root, "[필수] 알레르기가 있으면 적어 주세요.", y);
+                if (y > 220 && y < H - 260) {
+                    AccessibilityNodeInfo e = n(answer, "내용을 입력해주세요.", 60, y, 1180, y + 90);
+                    e.cls = "android.widget.EditText";
+                    e.edit = e.click = true;
+                    e.put = t -> {
+                        answer = t;
+                        ev.add("답 적음 '" + t + "'");
+                    };
+                    root.add(e);
+                }
+                y += 120;
+            }
+            y = line(root, "고객 요청사항", y);
+            y += 700;
+            if (agree) {
+                check(root, "모두 동의합니다.", y);
+                y += 110;
+                y = line(root, "[필수] 개인정보 제3자 제공 동의", y);
+                y = line(root, "[선택] 마케팅 정보 수신 동의", y);
+            }
+            y = line(root, "예약 규정", y);
+            max = Math.max(0, y + off - (H - 300));
+            boolean ok = (nochk || on.containsAll(Arrays.asList(MUST))) && (!agree || late || on.contains("모두 동의합니다.")) && (!ask || !answer.isEmpty());
+            if (toast > System.currentTimeMillis()) root.add(n("필수 약관에 동의해 주세요.", null, 300, 1500, 900, 1560));
+            AccessibilityNodeInfo go = btn(root, pay ? "40,000원 결제하기" : "예약하기", null, 60, 1820, 1180, 1930, () -> {
+                if (!ok) {
+                    ev.add("꺼진 예약하기 누름");
+                    return;
+                }
+                ev.add("신청서의 예약하기 누름");
+                if (agree && late && !on.contains("모두 동의합니다.")) { // 단추는 켜져 있는데 눌러야 알려 주는 모양
+                    toast = System.currentTimeMillis() + 2500;
+                    ev.add("알림: 필수 약관에 동의해 주세요.");
+                    return;
+                }
+                if (sure) {
+                    page = "sure";
+                    event.run();
+                } else go("saving", 300);
+            });
+            go.off = !ok;
+            return root;
+        }
+        AccessibilityNodeInfo b = btn(root, null, null, 0, 0, W, H, () -> { });
+        b.add(n("예약을 최종 확정하시겠어요?", null, 200, 800, 1000, 860));
+        btn(b, "다시 보지 않기", null, 200, 900, 600, 960, () -> { });
+        btn(b, "취소", null, 200, 1100, 600, 1200, () -> go("form", 200));
+        btn(b, "예약 확정", null, 640, 1100, 1040, 1200, () -> {
+            ev.add("예약 확정 누름");
+            go("saving", 300);
+        });
+        return root;
+    }
+
+    int max;
+    long toast;
+    String answer = "";
+
+    int line(AccessibilityNodeInfo root, String t, int y) {
+        if (y > 220 && y < H - 260) root.add(n(t, null, 60, y, 1000, y + 50));
+        return y + 80;
+    }
+
+    // ---------- 폰 ----------
+
+    public synchronized AccessibilityNodeInfo root() {
+        try {
+            Thread.sleep(40);
+        } catch (InterruptedException ignored) {
+        }
+        return build();
+    }
+
+    public synchronized List<AccessibilityWindowInfo> windows() {
+        AccessibilityWindowInfo w = new AccessibilityWindowInfo();
+        w.r = build();
+        w.act = true;
+        return Collections.singletonList(w);
+    }
+
+    public synchronized boolean global(int a) {
+        if (a == 1) {
+            ev.add("뒤로 (" + page + ")");
+            if (page.equals("form")) ev.add("신청서를 닫음!");
+            go(page.equals("sheet") ? "shop" : page.equals("shop") || page.equals("find") ? "results" : page.equals("form") ? "my" : "home", 300);
+        }
+        return true;
+    }
+
+    public synchronized void finger(float x0, float y0, float x1, float y1, long ms) {
+        AccessibilityNodeInfo r = build();
+        if (Math.abs(y1 - y0) > 20 || Math.abs(x1 - x0) > 20) {
+            int m = page.equals("form") ? max : page.equals("results") ? 1500 : 0;
+            off = Math.max(0, Math.min(m, off + (int) (y0 - y1)));
+            event.run();
+            return;
+        }
+        if (next != null) { // 화면이 넘어가는 중에 누른 것은 사라진다
+            ev.add("넘어가는 중에 누름 (사라짐)");
+            return;
+        }
+        AccessibilityNodeInfo hit = null;
+        ArrayDeque<AccessibilityNodeInfo> st = new ArrayDeque<>();
+        st.push(r);
+        while (!st.isEmpty()) {
+            AccessibilityNodeInfo n = st.poll();
+            if ((n.click || cards.containsKey(n)) && n.b.contains((int) x0, (int) y0)) hit = n;
+            st.addAll(n.kids);
+        }
+        if (hit == null) return;
+        if (cards.containsKey(hit)) cards.get(hit).run();
+        else if (!hit.off || hit.text != null && hit.text.contains("예약")) hit.performAction(16);
+        event.run();
+    }
+}
