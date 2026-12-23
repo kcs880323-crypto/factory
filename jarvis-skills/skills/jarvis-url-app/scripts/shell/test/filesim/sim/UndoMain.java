@@ -36,6 +36,7 @@ public class UndoMain {
         map.ct = ct;
         for (Field f : CatchMine.class.getDeclaredFields()) if (f.getType() == boolean.class && mode.contains(f.getName())) f.setBoolean(ct.mine, true);
         ct.nochk = true;
+        ct.row = mode.contains("row");
         LocalDate day = LocalDate.now().plusDays(1);
         CatchMine.Res one = new CatchMine.Res("문정송도갈비", "문정 · 육류,고기요리", day, "오후 1:00", 4, "RvSongdo01"),
                 two = mode.contains("same") ? new CatchMine.Res("문정송도갈비", "문정 · 육류,고기요리", day.plusDays(7), "오후 6:30", 2, "RvSongdo02")

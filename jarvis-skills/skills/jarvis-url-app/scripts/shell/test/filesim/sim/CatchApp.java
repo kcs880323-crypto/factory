@@ -302,6 +302,9 @@ public class CatchApp implements Phone {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("[?&]keyword=([^&]*)").matcher(u);
         if (m.find()) {
             q = m.group(1);
+            java.util.regex.Matcher lt = java.util.regex.Pattern.compile("[?&]date=\\d{6}&time=(\\d{2})(\\d{2})").matcher(u);
+            listTime = lt.find() ? lt.group(1) + ":" + lt.group(2) : "";
+            off = 0;
             ev.add("검색 주소로 열림 '" + q + "'");
             if (race3) stale = false;
             page = "blank";
@@ -443,6 +446,8 @@ public class CatchApp implements Phone {
                 return shop(root);
             case "sheet":
                 return sheet(root);
+            case "apply":
+                return applyWin(root);
             case "visit":
                 return visit(root);
             case "form":
@@ -453,7 +458,7 @@ public class CatchApp implements Phone {
                 return root;
             case "done":
                 root.add(n("예약이 완료되었습니다.", null, 200, 400, 1000, 460));
-                root.add(n("문정송도갈비", null, 200, 520, 700, 580));
+                root.add(n(shop, null, 200, 520, 700, 580));
                 root.add(n(when(), null, 200, 600, 900, 660));
                 btn(root, "예약 내역 보기", null, 60, 1700, 600, 1800, () -> { });
                 btn(root, "홈으로", null, 640, 1700, 1180, 1800, () -> go("home", 300));
@@ -498,7 +503,7 @@ public class CatchApp implements Phone {
         }
         int y = 330 - off;
         boolean exact = q.replace(" ", "").contains("문정송도갈비");
-        String[][] shops = exact ? new String[][]{{"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리"}}
+        String[][] shops = pickList().length > 0 || empty ? pickList() : exact ? new String[][]{{"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리"}}
                 : q.contains("송도갈비") ? new String[][]{{"송도갈비 송파가락점", "4.3", "(41)", "가락 · 육류,고기요리"}, {"흑백요리사 시즌2 식당", "", "", ""}, {"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리"}} : new String[0][];
         if (shops.length == 0) root.add(n("조건에 맞는 매장이 없어요", null, 300, 900, 900, 960));
         for (String[] s : shops) {
@@ -509,7 +514,8 @@ public class CatchApp implements Phone {
                 card(root, s[2], null, 152, y + 88, 240, y + 130, t);
                 card(root, s[3], null, 270, y + 88, 560, y + 130, t);
                 for (int k = 0; k < 3; k++) card(root, null, "매장 이미지", 50 + k * 400, y + 160, 440 + k * 400, y + 550, t);
-                card(root, "최대 12명 예약 가능", null, 90, y + 600, 380, y + 642, t);
+                if (s.length > 4) slots(root, s, y, t);
+                else card(root, "최대 12명 예약 가능", null, 90, y + 600, 380, y + 642, t);
                 card(root, "점심 저녁 동일가 1 - 5만원", null, 90, y + 660, 480, y + 702, t);
             }
             y += 900;
@@ -520,12 +526,40 @@ public class CatchApp implements Phone {
 
     void tapShop(String name) {
         ev.add("누름 '" + name + "'");
-        if (!name.equals("문정송도갈비")) {
+        if (pickList().length > 0) shop = name;
+        else if (!name.equals("문정송도갈비")) {
             go("home", 700);
             return;
         }
         reset();
+        if (liar) full = shop.equals("육즙가득"); // 목록에는 자리가 있다고 나오는데 열어 보면 없음
         go("shop", 700);
+    }
+
+    // 1.44 가게 이름 없이 찾은 목록: 별점·업종·인원·시간 단추가 있는 실제 모양. noslot 원하는 시간은 모두 없음(30분 앞은 있음) · nodate 주소의 날짜를 안 받아 시간 단추가 없음 · empty 그런 가게 없음
+    public String shop = "문정송도갈비", listTime = "";
+    public boolean liar, noslot, nodate, empty;
+    static final String[][] PICKS = {{"돌담숯불", "4.8", "(310)", "문정 · 육류,고기요리", "40", "17:00,-,19:30"}, {"한마당갈비", "4.9", "(3)", "문정 · 육류,고기요리", "2", "17:30,T,18:30"},
+            {"바다횟집", "4.7", "(88)", "문정 · 해물,생선요리", "20", "17:30,T,18:30"}, {"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리", "12", "17:30,T,18:30"},
+            {"강남고기방", "4.9", "(900)", "강남 · 육류,고기요리", "30", "17:30,T,18:30"}, {"육즙가득", "4.6", "(120)", "문정 · 소고기구이", "60", "17:30,T,-"}};
+
+    String[][] pickList() {
+        for (String[] p : PICKS) if (!p[0].equals("문정송도갈비") && q.replace(" ", "").contains(p[0])) return new String[][]{p}; // 이름으로 찾음
+        if (!q.matches(".*(고기|고깃집|갈비집).*") && !q.matches("문정(역|동)?")) return new String[0][];
+        return empty ? new String[0][] : PICKS;
+    }
+
+    private void slots(AccessibilityNodeInfo root, String[] s, int y, Runnable t) {
+        card(root, "최대 " + s[4] + "명 예약 가능", null, 90, y + 600, 380, y + 642, t);
+        if (listTime.isEmpty() || nodate) return;
+        int k = 0;
+        for (String w : s[5].split(",")) {
+            String at = w.equals("T") || w.equals("-") ? listTime : w;
+            int h = Integer.parseInt(at.substring(0, 2));
+            AccessibilityNodeInfo b = btn(root, (h < 12 ? "오전 " : "오후 ") + (h > 12 ? h - 12 : h) + ":" + at.substring(3), null, 90 + k * 260, y + 720, 330 + k * 260, y + 800, t);
+            b.off = w.equals("-") || noslot && w.equals("T");
+            k++;
+        }
     }
 
     AccessibilityNodeInfo shop(AccessibilityNodeInfo root) {
@@ -543,7 +577,7 @@ public class CatchApp implements Phone {
             im.ex.putString("AccessibilityNodeInfo.targetUrl", "https://image.toast.com/aaaaaqx/catchtable/shopinfo/s" + REF + "/m/7jb1wtoizyrw4cgzhu92w_248191517450.jpg");
             g.add(im);
         }
-        root.add(n("문정송도갈비", null, 40, 600, 500, 660));
+        root.add(n(shop, null, 40, 600, 500, 660));
         btn(root, "비교 담기", null, 850, 600, 1010, 660, () -> { });
         btn(root, null, "전화", 1050, 600, 1130, 660, () -> { });
         btn(root, "4.5 리뷰 275개", null, 40, 680, 400, 730, () -> { });
@@ -631,14 +665,14 @@ public class CatchApp implements Phone {
                     btn(line, t, null, Math.max(0, x), 1160, Math.min(W, x + 190), 1240, () -> {
                         picked = t;
                         ev.add("시간 " + t);
-                        go(rel().matches("오늘|내일") ? "visit" : "formload", 300 + net);
+                        go(apply ? "apply" : rel().matches("오늘|내일") ? "visit" : "formload", 300 + net);
                     });
                 }
             } else for (String t : (full ? "오전 11:30,오후 12:00,오후 2:00,오후 2:30" : "오전 11:30,오후 12:00,오후 12:30,오후 1:00,오후 1:30,오후 2:00").split(",")) {
                 btn(back, t, null, l, 1160, l + 180, 1240, () -> {
                     picked = t;
                     ev.add("시간 " + t);
-                    go(rel().matches("오늘|내일") ? "visit" : "formload", 300 + net); // 실제 사이트: 며칠 뒤 예약은 확인 창 없이 바로 신청서
+                    go(apply ? "apply" : rel().matches("오늘|내일") ? "visit" : "formload", 300 + net); // 실제 사이트: 며칠 뒤 예약은 확인 창 없이 바로 신청서
                 });
                 l += 195;
             }
@@ -665,13 +699,28 @@ public class CatchApp implements Phone {
         return day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ") " + picked + " " + people + "명";
     }
 
+    // 1.44 (기록 2026-12-23 22:29:13~48) 레스토랑이 확인해 주는 가게: 시간을 고르면 뒤의 가게 화면은 그대로 읽히고 '예약 신청' 단추가 든 창이 뜬 뒤에 신청서가 나온다. 신청서의 마지막 단추도 '예약 신청'
+    public boolean apply;
+
+    AccessibilityNodeInfo applyWin(AccessibilityNodeInfo root) {
+        shop(root);
+        root.add(n("레스토랑의 확인이 필요한 예약이에요", null, 60, 1500, 900, 1560));
+        root.add(n("확인 후 예약이 확정돼요", null, 60, 1580, 900, 1630));
+        btn(root, "닫기", null, 60, 1840, 600, 1940, () -> go("sheet", 300));
+        btn(root, "예약 신청", null, 640, 1840, 1180, 1940, () -> {
+            ev.add("창의 '예약 신청' 누름");
+            go("formload", 300);
+        });
+        return root;
+    }
+
     AccessibilityNodeInfo visit(AccessibilityNodeInfo root) {
         root.kids.clear();
         AccessibilityNodeInfo b = btn(root, null, null, 0, 500, W, H, () -> { });
         b.add(n(null, rel() + " 방문이 맞으신가요?", 0, 700, W, H));
         b.add(n(rel() + " 방문이 맞으신가요?", null, 60, 740, 600, 790));
         b.add(n("방문 일정을 다시 한번 확인해 주세요.", null, 60, 820, 900, 860));
-        b.add(n("문정송도갈비", null, 100, 960, 600, 1020));
+        b.add(n(shop, null, 100, 960, 600, 1020));
         b.add(n("문정 · 육류,고기요리", null, 100, 1030, 600, 1070));
         b.add(n(day.getMonthValue() + "." + day.getDayOfMonth() + "(" + "월화수목금토일".charAt(day.getDayOfWeek().getValue() - 1) + ")", null, 330, 1160, 480, 1200)).ghost = lost.contains("d");
         b.add(n(picked, null, 540, 1160, 680, 1200)).ghost = lost.contains("t");
@@ -703,7 +752,7 @@ public class CatchApp implements Phone {
                 ev.add("신청서를 닫음!");
                 go("my", 500);
             });
-            root.add(n("문정송도갈비", null, 420, 60, 820, 120));
+            root.add(n(shop, null, 420, 60, 820, 120));
             root.add(n("7분간 예약 찜! 시간 내 예약을 완료해주세요.", null, 700, 150, 1130, 200));
             root.add(n(String.format("%02d", left / 60), null, 560, 150, 600, 200));
             root.add(n(String.format("%02d", left % 60), null, 620, 150, 660, 200));
@@ -863,7 +912,7 @@ public class CatchApp implements Phone {
             return;
         }
         if (Math.abs(y1 - y0) > 20 || Math.abs(x1 - x0) > 20) {
-            int m = page.equals("form") ? max : page.equals("results") ? 2100 : page.equals("mine") ? mine.max : 0;
+            int m = page.equals("form") ? max : page.equals("results") ? (pickList().length > 0 ? 4300 : 2100) : page.equals("mine") ? mine.max : 0;
             boolean first = page.equals("results") && off == 0;
             off = Math.max(0, Math.min(m, off + (int) (y0 - y1)));
             if (hole.equals("nudge")) holeFrom = 0;

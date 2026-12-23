@@ -104,6 +104,16 @@ final class CoachCancel {
     private static final Pattern SAID = Pattern.compile("(예약\\s?(한|했던|된)?\\s?(거|것|건)?\\s?(를|을|은|는)?\\s?)?(좀\\s?)?(취소|캔슬)[가-힣]*(\\s?(좀|해|해줘|줘|줘요|줄래|주세요|부탁해?|드려요))*");
 
     /** 취소하라는 말을 뺀 나머지 (가게·날짜·앱 이름). */
+    private static final Pattern TWO = Pattern.compile("^(.*?취소)\\s?(?:좀\\s?)?(?:하고\\s?나서|하고서|하고|한\\s?(?:다음|뒤|후)에?|시키고|해\\s?주고|해\\s?(?:줘|주세요)[.,]?\\s?그리고)[,\\s]*(.*(?:예약|잡아).*)$");
+
+    /** 1.44 '예약 취소하고 … 예약해 줘' → {취소할 말, 이어서 할 예약}. 한 가지 일이면 null. (기록 20:58: 뒤의 예약 부탁을 잊어버림) */
+    static String[] split(String text) {
+        Matcher m = TWO.matcher(text == null ? "" : text.replaceAll("\\s+", " ").trim());
+        if (!m.matches() || Pattern.compile("예약.{0,6}취소|예약하지").matcher(m.group(2)).find()) return null;
+        String h = m.group(1).trim();
+        return new String[]{(h.contains("예약") ? h : h.replaceAll("취소$", "예약 취소")) + "해 줘", m.group(2).trim()};
+    }
+
     static String plain(String text) {
         return (text == null ? "" : SAID.matcher(text).replaceAll(" ")).replaceAll("\\s+", " ").trim();
     }

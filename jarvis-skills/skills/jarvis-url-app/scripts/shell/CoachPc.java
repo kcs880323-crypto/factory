@@ -70,7 +70,7 @@ final class CoachPc {
         if (t.contains("예약") && !SEND.matcher(t).find() && (food || !NOT_FOOD.matcher(t).find())) {
             if (CANCEL_W.matcher(t).find()) return CANCEL;
             boolean open = Pattern.compile("(앱|네이버|캐치\\s?테이블|테이블링)\\S*\\s?(열어|켜|들어가)").matcher(t).find();
-            boolean book = RESERVE_W.matcher(t).find() && (food || people);
+            boolean book = RESERVE_W.matcher(t).find() && (food || people || Pattern.compile("(?<![가-힣])(다른|아무)\\s?(데|곳)").matcher(t).find()); // 1.44 '다른 데로 예약해 줘'
             if (!open && LIST_W.matcher(t).find() && t.length() <= 28 && !Pattern.compile("예약\\s?(좀\\s?)?(해|잡|하고|하자)|가능|추천|찾아").matcher(t).find()) return LIST;
             if (!open && book) return RESERVE;
         } else if (food && !SEND.matcher(t).find() && Pattern.compile("(자리|룸|테이블)\\s?(좀\\s?)?잡아").matcher(t).find()) {

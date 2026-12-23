@@ -131,6 +131,47 @@ public class GoalMain {
         return o.put("done", mode0.contains("dead") || mode0.contains("sure"));
     }
 
+    /** 1.44 네이버 지도의 안 읽히는 예약 창을 사진으로 보는 PC: 칸 번호 없이 자리만 준다. offby = 처음 두 번은 다른 시간을 고르려 함 */
+    static void mapPc(MapApp f, String said, boolean offby) throws Exception {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)명").matcher(said);
+        String people = m.find() ? m.group(1) + "명" : "2명";
+        java.time.LocalDate d = java.time.LocalDate.now().plusDays(1);
+        int[] off = {offby ? 2 : 0};
+        HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        pc.setExecutor(Executors.newCachedThreadPool());
+        pc.createContext("/", x -> {
+            byte[] in = x.getRequestBody().readAllBytes();
+            JSONObject o = new JSONObject();
+            try {
+                if (x.getRequestURI().getPath().endsWith("/plan")) {
+                    Thread.sleep(3500);
+                    JSONObject b = new JSONObject(new String(in, StandardCharsets.UTF_8));
+                    boolean pic = !b.optString("screenshot_b64").isEmpty();
+                    Object[] w = f.want(d.getMonthValue() + ". " + d.getDayOfMonth() + ".", people, "오후 6:00");
+                    if (w != null && off[0] > 0 && ((String) w[0]).startsWith("오후")) {
+                        off[0]--;
+                        w = new Object[]{"오후 5:30", new int[]{20, 1120, 200, 1210}, w[2]};
+                    }
+                    f.events.add("PC 에 물음 (" + (pic ? "사진 있음" : "사진 없음") + ") → " + (w == null ? "못 찾음" : w[0]));
+                    if (pic && w != null) {
+                        int[] r = (int[]) w[1];
+                        o.put("used_vision", true).put("actions", new JSONArray().put(new JSONObject().put("type", "click").put("via", "vision").put("target_id", "").put("target_text", w[0]).put("x", (r[0] + r[2]) / 2).put("y", (r[1] + r[3]) / 2)));
+                    } else o.put("done", true).put("actions", new JSONArray()).put("say", "화면에서 버튼을 찾지 못했어요.");
+                } else o.put("text", "").put("matched", false);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            byte[] b = o.toString().getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, b.length);
+            x.getResponseBody().write(b);
+            x.close();
+        });
+        pc.start();
+        Field cc = Class.forName("app.jarvis.urlapp.CoachApi").getDeclaredField("cfgCache");
+        cc.setAccessible(true);
+        cc.set(null, new JSONObject().put("_origin", "http://127.0.0.1:" + pc.getAddress().getPort()));
+    }
+
     /** 1.39 예약 중에 쓰는, 사진을 보는 PC: 사진 속 주황 칸을 찾아 자리로 답하고, 사진이 없으면 못 찾았다고 한다. */
     static void bookPc(List<String> ev, String name) throws Exception {
         HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
