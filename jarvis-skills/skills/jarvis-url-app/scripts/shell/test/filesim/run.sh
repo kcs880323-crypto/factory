@@ -6,14 +6,22 @@
 #   kinds '중복된 apk파일 삭제'인데 PDF·동영상 복사본이 섞여 있음(1.33 기록 — 그대로 두어야 함)
 # 식당 예약: bash run.sh book <상황> "<시킬 말>" ["이어서 할 말"…]   예) bash run.sh book slow-mapo "내일 1시에 4명으로 문정역 송도갈비 예약" "문정역에 있어"
 #   상황(붙여 쓸 수 있음): plain · slow 가게가 4초 뒤 열림 · dead 눌러도 안 열림 · direct 이름으로 검색하면 바로 가게 · half 반쪽 창 · miss 첫 검색에 그 지점 없음 · none 아예 없음 · book 예약 단추 있음 · sep 이름·업종 따로 · mapo 캐치테이블 없음 · nav 네이버 앱도
+#   ct 를 붙이면 실제 신청서까지 흉내 낸 캐치테이블(예: "ct yes sure"): yes 카드 승인 · agree/sure/ask/pay 신청서 모양 · full 그 시간 자리 없음 · late/lag/dim/nolink/nochk/nostate · '+'로 시작하는 말은 새로 시킨 두 번째 예약(기억한 것으로)
+# 아무 일이나: bash run.sh goal <상황> "말" "!말" "@1" …   (! 홈으로 간 뒤 시킴 · @N 사용자가 화면의 N번째 것을 누름 · 가짜 PC 는 한 번 묻는 데 4초)  상황: plain · renamed 메뉴 이름이 바뀜 · video · deaf 손가락이 안 먹음 · dark · off PC 꺼짐
+# 말풍선·중요 카톡 카드·제안: bash run.sh ui   (화면 부품까지 흉내 — 일하는 중에 온 카톡, 잠금 화면, 닫으면 뜸하게)
 # 준비물: URL_APP_TC(android.jar 이 있는 도구 폴더), JSON_JAR(json-20240303.jar)
 set -e
 here=$(cd "$(dirname "$0")" && pwd); shell=$here/../..; TC=${URL_APP_TC:-$(ls -d ~/.jarvis-url-app/toolchain/bt* | tail -1)}; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p $W/app $W/st $W/m $W/data
+export LC_ALL=C.UTF-8 TZ=Asia/Seoul
 J="javac -nowarn -encoding UTF-8"
 $J -cp "$JSON_JAR:$TC/android.jar:$TC/core-lambda-stubs.jar" -d $W/app $shell/*.java 2>&1 | grep -v "^Note:\|Picked up" || true
-$J -cp "$TC/android.jar" -d $W/st $(find $here/android $here/sim/Phone.java $here/sim/FilesApp.java $here/sim/MapApp.java $here/sim/CatchApp.java -name '*.java') 2>&1 | grep -v "^Note:\|Picked up" || true
-$J -cp "$W/st:$W/app:$TC/android.jar" -d $W/m $here/sim/Main.java $here/sim/BookMain.java 2>/dev/null || true
-main=sim.Main; if [ "$1" = book ]; then main=sim.BookMain; shift; $J -cp "$W/app" -d $W/app $shell/test/CoachScreens.java 2>&1 | grep -v "^Note:\|Picked up" || true; fi
-export LC_ALL=C.UTF-8 TZ=Asia/Seoul
+if [ "$1" = ui ]; then
+  $J -cp "$JSON_JAR:$W/app:$TC/android.jar" -d $W/st $(find $here/ui $here/android $here/sim/Phone.java $here/sim/FilesApp.java -name '*.java' | grep -v "$here/android/os/Handler.java\|$here/android/os/Bundle.java") 2>&1 | grep -v "^Note:\|Picked up" || true
+  java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dsimdir=$W/data -cp "$W/st:$JSON_JAR:$W/app:$TC/android.jar" sim.UiMain 2>&1 | grep -v "Picked up\|^WARNING"
+  exit ${PIPESTATUS[0]}
+fi
+$J -cp "$TC/android.jar" -d $W/st $(find $here/android $here/sim/Phone.java $here/sim/FilesApp.java $here/sim/MapApp.java $here/sim/CatchApp.java $here/sim/AppsApp.java -name '*.java') 2>&1 | grep -v "^Note:\|Picked up" || true
+$J -cp "$W/st:$W/app:$JSON_JAR:$TC/android.jar" -d $W/m $here/sim/Main.java $here/sim/BookMain.java $here/sim/GoalMain.java 2>/dev/null || true
+main=sim.Main; if [ "$1" = goal ]; then main=sim.GoalMain; shift; elif [ "$1" = book ]; then main=sim.BookMain; shift; $J -cp "$W/app" -d $W/app $shell/test/CoachScreens.java 2>&1 | grep -v "^Note:\|Picked up" || true; fi
 java ${LOG:+-Dlog=1} -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dsimdir=$W/data -cp "$W/st:$W/m:$JSON_JAR:$W/app:$TC/android.jar" $main "$@" 2>&1 | grep -v "Picked up\|^WARNING"

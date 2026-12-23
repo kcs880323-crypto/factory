@@ -244,6 +244,235 @@ public class CoachTests {
         return c;
     }
 
+    /** 1.35 바로 알릴 카톡 (찰스님 "카톡 알림도 중요한 메시지면 바로바로 안내"): 실제로 올 법한 말로. */
+    static void v135kakao() {
+        System.out.println("1.35 중요한 카톡 고르기");
+        List<String> no = new ArrayList<>();
+        String[] tell = {"지금 어디야",
+                "밥 먹었어?",
+                "몇시쯤 끝나",
+                "전화 좀 받아",
+                "부재중 보이스톡",
+                "보이스톡 해요",
+                "나 도착했어",
+                "집 앞이야 내려와",
+                "다 왔어 어디로 가면 돼",
+                "기다리고 있을게 빨리 와",
+                "큰일났어",
+                "이거 좀 도와줘",
+                "올 때 우유 좀 사다 줘",
+                "주소 좀 알려줘",
+                "내일 3시에 보자",
+                "내일 저녁 같이 먹자",
+                "오늘 못 갈 것 같아",
+                "오늘 좀 늦을 것 같아",
+                "약속 취소해야 할 것 같아",
+                "30만원 입금했어",
+                "계좌번호 보내줄게",
+                "아빠 병원 가셨어",
+                "비밀번호 뭐였지",
+                "자료 보냈습니다 확인 부탁드립니다",
+                "고객님, 예약이 확정되었습니다. 12월 24일 13:00 4명",
+                "고객님 카드대금이 연체되었습니다. 오늘까지 입금 부탁드립니다",
+                "오늘 병원 갔다 왔어",
+                "현관 비번 뭐야",
+                "내일 회의 몇 시였지",
+                "문 좀 열어줘",
+                "이번 주말에 시간 돼?",
+                "배송 언제 와?",
+                "[Web발신] 고객님 예약이 취소되었습니다"};
+        String[] pass = {"[CJ대한통운] 고객님의 택배가 오늘 도착 예정입니다. 송장번호 1234567890",
+                "(광고) 오늘만 50% 할인! 내일 마감",
+                "ㅋㅋㅋㅋ",
+                "진짜?",
+                "ㅇㅇ",
+                "응 알겠어",
+                "알겠습니다",
+                "고마워 잘 먹었어",
+                "사진을 보냈습니다.",
+                "사진 3장을 보냈습니다.",
+                "이모티콘을 보냈습니다.",
+                "나 이거 샀어",
+                "오늘 날씨 좋다",
+                "오늘 너무 피곤하다",
+                "오늘 재밌었어 고마워",
+                "어제 본 영화 재밌더라",
+                "잘 자",
+                "굿모닝",
+                "웅 조심히 와",
+                "ㅋㅋㅋ 그거 뭐야",
+                "이거 웃기지 않냐 ㅋㅋㅋ",
+                "11번가 쿠폰이 도착했어요! 지금 확인하세요",
+                "포인트가 곧 소멸됩니다. 혜택을 확인하세요",
+                "배송이 완료되었습니다. 문 앞에 놓았습니다",
+                "오늘도 고생했어",
+                "오늘 하루도 힘내",
+                "맛있게 먹었어",
+                "어제 잘 들어갔어 고마워",
+                "나 다 먹었어",
+                "봐줘서 고마워",
+                "도와줘서 고마워",
+                "오늘도 화이팅"};
+        String[] team = {"회의 3시로 변경됐어요",
+                "@찰스 확인 부탁드려요",
+                "내일 회의 자료 누가 보내줄 수 있어요?",
+                "긴급! 서버 장애 발생했습니다",
+                "오늘 5시까지 보고서 제출 부탁드립니다",
+                "김과장님 교통사고로 입원하셨답니다",
+                "다음 주 월요일 워크숍 10시 출발입니다",
+                "내일 3시 회의실에서 뵙겠습니다",
+                "서버 비상입니다",
+                "이번 주 금요일 18:30 회식입니다"};
+        String[] talk = {"오늘 점심 뭐 먹지",
+                "넵 알겠습니다",
+                "네 확인했습니다",
+                "감사합니다",
+                "ㅋㅋㅋㅋㅋ 대박",
+                "저도 갈래요",
+                "오늘 고생하셨습니다",
+                "맛있게 드세요~",
+                "사진을 보냈습니다.",
+                "내일 봬요",
+                "생일 축하드려요!",
+                "오늘 날씨 좋네요",
+                "도착했습니다",
+                "저 도착했어요 다들 어디세요",
+                "네 내일 뵙겠습니다",
+                "3시에 봐요",
+                "오늘 야근이에요"};
+        for (String t : tell) kakao(t, false, true);
+        for (String t : pass) kakao(t, false, false);
+        for (String t : team) kakao(t, true, true);
+        for (String t : talk) kakao(t, true, false);
+        CoachPolicy.KakaoNote k = CoachPolicy.judgeKakao("홍길동", "", "커피 마실래?", false, no, no, 1, -2);
+        check("거듭 닫기만 하신 사람의 가벼운 물음은 넘김", !k.important, k.score + " " + k.why);
+        k = CoachPolicy.judgeKakao("홍길동", "", "급해 전화 좀 줘", false, no, no, 1, -2);
+        check("그래도 급한 말은 알림", k.important && k.urgent(), k.score + " " + k.why);
+        k = CoachPolicy.judgeKakao("홍길동", "", "나 지금 거기야", false, no, no, 3, 1);
+        check("자주 열어 보신 사람이 연달아 보내면 알림", k.important, k.score + " " + k.why);
+        k = CoachPolicy.judgeKakao("쇼핑몰", "", "고객님께 드리는 혜택! 쿠폰이 도착했어요", false, no, no, 5, 2);
+        check("업체 안내는 연달아 와도, 열어 보셨어도 그대로", !k.important, k.score + " " + k.why);
+        k = CoachPolicy.judgeKakao("팀장", "", "ㅇㅇ", false, java.util.Arrays.asList("팀장"), no, 1, 0);
+        check("⭐ 늘 알림은 짧은 말도, 쉬는 중에도", k.important && k.urgent(), k.score + " " + k.why);
+        k = CoachPolicy.judgeKakao("홍길동", "", "몇 시에 도착해?", false, no, no, 1, 0);
+        check("물음은 중요하지만 쉬는 중에 깨울 만큼은 아님", k.important && !k.urgent(), k.score + " " + k.why);
+    }
+
+    private static void kakao(String text, boolean group, boolean want) {
+        CoachPolicy.KakaoNote k = CoachPolicy.judgeKakao("홍길동", group ? "총무팀" : "", text, group, new ArrayList<>(), new ArrayList<>());
+        check((want ? "알림: " : "넘김: ") + (group ? "[단톡] " : "") + text, k != null && k.important == want, k == null ? "null" : k.score + " " + k.why);
+    }
+
+    private static CoachMemo.Route often(String said, String app, int bad, long... when) {
+        CoachMemo.Route r = new CoachMemo.Route();
+        r.said = said;
+        r.start = app;
+        r.bad = bad;
+        for (long w : when) r.did(w);
+        return r;
+    }
+
+    /** 1.35 화면 보고 하는 제안 (찰스님 "화면 보고 제안하는 것도 좀 더 센스 있게"). */
+    static void v135ideas() {
+        System.out.println("1.35 화면 보고 하는 제안");
+        long H = 3600_000L, D = 24 * H, now = 1_798_000_000_000L;
+        List<CoachMemo.Route> nr = new ArrayList<>();
+        List<CoachMemo.Spot> ns = new ArrayList<>();
+        List<CoachStep.Cell> none = new ArrayList<>();
+        String FILES = "com.sec.android.app.myfiles", GAL = "com.sec.android.gallery3d", SHOP = "com.coupang.mobile";
+
+        List<CoachPolicy.FileRow> rows = java.util.Arrays.asList(new CoachPolicy.FileRow("앱-1.33.apk", "1 MB"), new CoachPolicy.FileRow("앱-1.34.apk", "1 MB"), new CoachPolicy.FileRow("회의록.pdf", "1 MB"), new CoachPolicy.FileRow("회의록 (1).pdf", "1 MB"));
+        List<CoachIdea.Idea> got = CoachIdea.ideas(FILES, "내 파일", false, none, rows, nr, ns, now);
+        check("파일 앱: 옛 버전·복사본을 이름으로 짚음", got.size() == 1 && got.get(0).kind.equals("files") && got.get(0).text.contains("앱-1.33.apk") && got.get(0).text.contains("2개"), got.isEmpty() ? "없음" : got.get(0).text);
+        boolean[] fc = CoachPolicy.fileCleanup(CoachIdea.CLEAN);
+        check("그 제안을 누르면 옛 버전·중복 정리로 이어짐", fc != null && fc[0] && fc[1], java.util.Arrays.toString(fc));
+        check("지울 것이 없으면 조용히", CoachIdea.ideas(FILES, "내 파일", false, none, rows.subList(1, 3), nr, ns, now).isEmpty(), "");
+        List<CoachStep.Cell> full = java.util.Arrays.asList(box("저장공간이 거의 가득 찼어요", false, 0, 0, 900, 90));
+        got = CoachIdea.ideas("com.android.settings", "설정", false, full, null, nr, ns, now);
+        check("저장 공간이 모자란다고 떠 있으면 정리를 제안", got.size() == 1 && got.get(0).kind.equals("space"), got.size() + "");
+
+        got = CoachIdea.ideas(GAL, "갤러리", false, java.util.Arrays.asList(box("스크린샷", true, 0, 0, 300, 60), box("1,284", false, 0, 60, 300, 90)), null, nr, ns, now);
+        check("갤러리: 캡처 사진 수를 짚음", got.size() == 1 && got.get(0).text.contains("골라서") && got.get(0).title.contains("1,284"), got.isEmpty() ? "없음" : got.get(0).title);
+        check("그 제안을 누르면 캡처 사진 정리로", CoachPolicy.photoCleanup(got.get(0).say) != null, got.get(0).say);
+        check("몇 장 안 되면 말하지 않음", CoachIdea.ideas(GAL, "갤러리", false, java.util.Arrays.asList(box("스크린샷 12", true, 0, 0, 300, 60)), null, nr, ns, now).isEmpty(), "");
+
+        List<CoachStep.Cell> item = java.util.Arrays.asList(box("검색", true, 0, 0, 300, 60), box("코멧 천연펄프 데코 엠보싱 화장지 30m 30롤", false, 0, 900, 900, 980), box("23,900원", false, 0, 1000, 300, 1060), box("로켓배송 내일 도착 보장", false, 0, 1100, 500, 1150),
+                box("상품평 12,345개", false, 0, 1160, 300, 1200), box("장바구니 담기", true, 0, 2100, 500, 2200), box("바로구매", true, 520, 2100, 1040, 2200));
+        got = CoachIdea.ideas(SHOP, "쿠팡", false, item, null, nr, ns, now);
+        check("상품 화면: 이름·값을 짚어 다른 데 가격", got.size() == 1 && got.get(0).pc && got.get(0).text.contains("화장지") && got.get(0).text.contains("23,900원") && got.get(0).say.contains("화장지"), got.isEmpty() ? "없음" : got.get(0).text);
+        check("사기 단추가 없으면 상품 화면이 아님", CoachIdea.product(item.subList(0, 5)) == null, "");
+        List<CoachStep.Cell> many = new ArrayList<>(item);
+        for (int i = 0; i < 9; i++) many.add(box((i + 1) + ",900원", false, 0, 1200 + i * 60, 300, 1250 + i * 60));
+        check("값이 여럿인 목록도 아님", CoachIdea.product(many) == null, "");
+
+        CoachMemo.Spot sp = new CoachMemo.Spot();
+        sp.name = "문정송도갈비";
+        sp.people = 4;
+        sp.time = "13:00";
+        sp.times = 1;
+        got = CoachIdea.ideas("co.kr.catchtable.android.catchtable_app", "캐치테이블", false, real(CoachScreens.CTR_SHOP), null, nr, java.util.Arrays.asList(sp), now);
+        check("전에 예약한 가게 화면이면 또 예약할지", got.size() == 1 && got.get(0).kind.equals("spot") && got.get(0).text.contains("4명") && got.get(0).say.startsWith("문정송도갈비"), got.isEmpty() ? "없음" : got.get(0).text);
+        sp.times = 0;
+        check("예약까지 한 적이 없으면 말하지 않음", CoachIdea.ideas("co.kr.catchtable.android.catchtable_app", "캐치테이블", false, real(CoachScreens.CTR_SHOP), null, nr, java.util.Arrays.asList(sp), now).isEmpty(), "");
+
+        CoachMemo.Route r = often("유튜브에서 뉴스 틀어 줘", "com.google.android.youtube", 0, now - 2 * D + 10 * 60_000, now - D - 20 * 60_000);
+        CoachIdea.Idea h = CoachIdea.habit("홈", true, java.util.Arrays.asList(r), now);
+        check("다른 날 같은 시간에 시킨 일 → 홈에서 제안", h != null && h.say.equals("유튜브에서 뉴스 틀어 줘") && h.text.contains("이 시간에"), h == null ? "없음" : h.text);
+        check("다른 앱에 있을 때는 말하지 않음", CoachIdea.habit("com.example", false, java.util.Arrays.asList(r), now) == null, "");
+        check("시간이 다르면 말하지 않음", CoachIdea.habit("홈", true, java.util.Arrays.asList(r), now + 5 * H) == null, "");
+        check("하루에 두 번 한 것만으로는 버릇이 아님", CoachIdea.habit("홈", true, java.util.Arrays.asList(often("유튜브에서 뉴스 틀어 줘", "x", 0, now - D, now - D + 60_000)), now) == null, "");
+        check("방금 한 일은 또 권하지 않음", CoachIdea.habit("홈", true, java.util.Arrays.asList(often("유튜브에서 뉴스 틀어 줘", "x", 0, now - 2 * D, now - D, now - H)), now) == null, "");
+        check("잘 안 됐던 일은 권하지 않음", CoachIdea.habit("홈", true, java.util.Arrays.asList(often("유튜브에서 뉴스 틀어 줘", "x", 1, now - 2 * D, now - D)), now) == null, "");
+        check("그 앱에서 사흘 넘게 시킨 일은 그 앱에서", CoachIdea.habit("x", false, java.util.Arrays.asList(often("새 메일 보여 줘", "x", 0, now - 4 * D + 2 * H, now - 3 * D + 4 * H, now - 2 * D + 6 * H)), now) != null, "");
+        check("✨ 를 누르면 이 앱에서 많이 시킨 일", CoachIdea.again("com.google.android.youtube", java.util.Arrays.asList(r)) != null && CoachIdea.again("com.example", java.util.Arrays.asList(r)) == null, "");
+        List<CoachMemo.Route> back = CoachMemo.routes(CoachMemo.routesJson(java.util.Arrays.asList(road("유튜브에서 뉴스 틀어 줘", act("open", ""), act("click", "검색"), act("type", "뉴스")))));
+        back.get(0).did(now);
+        check("언제 했는지도 저장", CoachMemo.routes(CoachMemo.routesJson(back)).get(0).when.contains(now), back.get(0).when + "");
+        check("볼 것이 없는 앱에서는 화면을 더 읽지 않음", !CoachIdea.worth("com.example", "아무 앱", false, nr, ns) && CoachIdea.worth(FILES, "내 파일", false, nr, ns) && CoachIdea.worth("홈", "홈", true, java.util.Arrays.asList(r), ns), "");
+
+        java.util.Map<String, CoachIdea.Stat> m = CoachIdea.stats("");
+        check("처음엔 바로 말해도 됨", CoachIdea.may(m, "files", now) && CoachIdea.fresh(m, "files:a", now), "");
+        CoachIdea.react(m, "files", CoachIdea.SHOWN, now);
+        CoachIdea.said(m, "files:a", now);
+        check("같은 것은 하루에 한 번, 같은 종류는 5분 뒤에", !CoachIdea.fresh(m, "files:a", now + H) && CoachIdea.fresh(m, "files:a", now + 25 * H) && !CoachIdea.may(m, "files", now + 60_000) && CoachIdea.may(m, "files", now + 6 * 60_000), "");
+        CoachIdea.react(m, "files", CoachIdea.CLOSED, now);
+        check("닫으면 45분", !CoachIdea.may(m, "files", now + 40 * 60_000) && CoachIdea.may(m, "files", now + 46 * 60_000), "");
+        CoachIdea.react(m, "files", CoachIdea.CLOSED, now);
+        CoachIdea.react(m, "files", CoachIdea.CLOSED, now);
+        check("거듭 닫으면 사흘까지", !CoachIdea.may(m, "files", now + 40 * H) && CoachIdea.may(m, "files", now + 73 * H), "");
+        CoachIdea.react(m, "files", CoachIdea.DONE, now);
+        CoachIdea.react(m, "files", CoachIdea.DONE, now);
+        check("누르시면 다시 자주", CoachIdea.may(m, "files", now + 6 * 60_000), "");
+        java.util.Map<String, CoachIdea.Stat> m2 = CoachIdea.stats(CoachIdea.json(m));
+        check("저장했다 읽어도 같음, 제안 글은 남기지 않음", m2.get("files").done == 2 && m2.get("files").closed == 3 && !CoachIdea.fresh(m2, "files:a", now + H) && !CoachIdea.json(m).contains("files:a"), CoachIdea.json(m));
+        for (int i = 0; i < 90; i++) CoachIdea.said(m, "x" + i, now);
+        check("말한 것은 예순 개까지만 적어 둠", m.size() <= 61 && m.containsKey("files"), m.size() + "");
+        check("깨진 값이면 처음부터", CoachIdea.stats("{oops").isEmpty(), "");
+
+        List<String> before = java.util.Arrays.asList("검색해 보세요 이 영상의 다음 편을 찾아서", "알림을 걸어 두면 좋아요 오늘 오후 회의가 있어요", "장보기 목록이 비어 있어요");
+        for (boolean man : new boolean[]{true, false}) {
+            String b = CoachIdea.brief(man, before);
+            check("PC 에 같이 보내는 부탁은 180자까지", b.length() <= 180 && b.contains("화면") && b.contains("이미 한 말"), b.length() + " " + b);
+        }
+        List<String> scr = java.util.Arrays.asList("메모", "회의 메모", "12월 24일 오후 1:00", "총무팀 정기회의 3층 대회의실", "검색");
+        check("누구나 아는 말은 버림", !CoachIdea.dull(tip("메모 활용", "검색 기능을 활용해 메모를 빠르게 찾아보세요.", "검색 버튼 누르기"), scr, new ArrayList<>()).isEmpty(), "");
+        check("정해진 말은 버림", CoachIdea.dull(tip("📱 메모", "현재 화면에서 클릭 가능한 요소 12개를 확인했어요.", ""), scr, new ArrayList<>()).equals("정해진 말"), "");
+        CoachPolicy.Tip good = tip("정기회의", "총무팀 정기회의가 12월 24일 오후 1:00, 대회의실이에요. 일정에 넣어 둘까요?", "회의 메모");
+        check("화면에 있는 것을 짚으면 보여 줌", CoachIdea.dull(good, scr, new ArrayList<>()).isEmpty(), CoachIdea.dull(good, scr, new ArrayList<>()));
+        check("같은 말을 또 하면 버림", CoachIdea.dull(good, scr, java.util.Arrays.asList("정기회의 총무팀 정기회의가 12월 24일 오후 1:00 에 있어요")).equals("전에 한 말"), "");
+        CoachPolicy.Tip away = tip("정기회의", "총무팀 정기회의가 12월 24일 오후 1:00 이에요.", "캘린더 앱에서 새 일정 만들기 누르기");
+        check("화면에 없는 단추를 하라는 말이면 ▶ 는 빼고 글만", CoachIdea.dull(away, scr, new ArrayList<>()).isEmpty() && away.action.isEmpty(), away.action);
+    }
+
+    private static CoachPolicy.Tip tip(String title, String text, String action) {
+        CoachPolicy.Tip t = new CoachPolicy.Tip();
+        t.state = "tip";
+        t.title = title;
+        t.tip = text;
+        t.action = action;
+        return t;
+    }
+
     /** 1.35 한 번 한 일은 기억했다가 바로 (찰스님 "한 번 한 건 기억해서 또 할 때는 엄청 빠른 학습형 비서"). */
     static void v135memo() {
         System.out.println("1.35 한 번 한 일 기억하기");
@@ -2477,6 +2706,8 @@ public class CoachTests {
         v132();
         v135();
         v135memo();
+        v135kakao();
+        v135ideas();
         v134();
         v133();
         v130();

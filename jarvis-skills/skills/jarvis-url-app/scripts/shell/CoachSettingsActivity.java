@@ -187,7 +187,7 @@ public class CoachSettingsActivity extends Activity {
         panel.addView(sw);
 
         CheckBox auto = new CheckBox(this);
-        auto.setText("자동으로 봐 주기 (화면이 바뀌면, 12초 간격) — 끄면 얼굴의 ✨ 지금 봐줘 때만");
+        auto.setText("자동으로 봐 주기 — 지금 화면에 있는 것으로 바로 해 드릴 일이 있을 때만 말해요. ✕ 로 닫으신 제안은 점점 뜸해져요 (끄면 얼굴의 ✨ 지금 봐줘 때만)");
         auto.setTextSize(13.5f);
         auto.setTextColor(INK);
         auto.setChecked(CoachService.auto(this));
@@ -211,7 +211,7 @@ public class CoachSettingsActivity extends Activity {
         kread.setOnCheckedChangeListener((v, checked) -> CoachService.setKakaoRead(this, checked));
         panel.addView(kread);
         CheckBox kalert = new CheckBox(this);
-        kalert.setText("🔔 중요 카톡 미리보기 — 카톡 알림을 폰 안에서만 보고 일정·부탁·급한 일·1:1 질문이면 얼굴 말풍선으로 (서버로 0바이트). "
+        kalert.setText("🔔 중요 카톡 바로 알림 — 일정·부탁·급한 일·1:1 질문·전화면 시킨 일을 하는 중에도 바로 카드로 (폰 안에서만 판단, 서버로 0바이트. 잠금 화면에는 안 띄우고 풀면 보여요). "
                 + "카톡 설정 → 알림 → '메시지 미리보기'가 켜져 있어야 내용을 알 수 있어요");
         kalert.setTextSize(13.5f);
         kalert.setTextColor(INK);
@@ -234,6 +234,11 @@ public class CoachSettingsActivity extends Activity {
                     });
                 }
             }
+            int learned = CoachService.kakaoLearnedCount(this); // 1.35 열어 보신 것·닫으신 것으로 배운 것
+            if (learned > 0) button("📘 카톡을 열고 닫으신 것으로 배운 곳 " + learned + "   ✕ 잊기", v -> {
+                CoachService.kakaoForget(this);
+                render();
+            });
         }
 
         text("접근성: " + (acc ? "켜짐 ✅" : "꺼짐 — 아래 [접근성 켜기] → 설치된 앱 → '자비스 코치' → 사용"), 14, acc ? GREEN : RED, true);

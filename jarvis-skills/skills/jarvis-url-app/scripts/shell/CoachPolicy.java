@@ -2446,17 +2446,37 @@ final class CoachPolicy {
         int score;
         List<String> why = new ArrayList<>();
         Object open; // 알림의 열기 (PendingIntent)
+        boolean told; // 1.35 이미 화면에 보였는지
+        long at;
+
+        /** 쉬는 중에도, 내용이 짧아도 바로 알려야 하는 것. */
+        boolean urgent() {
+            return important && (why.contains("응급") || why.contains("급함") || why.contains("전화") || why.contains("⭐ 늘 알림"));
+        }
     }
 
     private static final Pattern K_NO_PREVIEW = Pattern.compile("^(새로운 메시지가 있습니다|새 메시지가? ?(있|도착)|메시지가 도착했습니다).*");
     private static final Pattern K_AD = Pattern.compile("[(\\[][^)\\]]{0,8}광고[)\\]]"); // (광고) · (동영상 광고) · [광고]
     private static final Pattern K_FUN = Pattern.compile("ㅋㅋ|ㅎㅎ"); // 1.24 농담 섞인 말은 1점 낮춤 (급함·응급이면 그대로)
     private static final Pattern K_LOW = Pattern.compile(
-            "^((사진|동영상|이모티콘|파일|음성 ?메시지|스티커)(을|를)? ?(\\d+장 ?)?보냈습니다\\.?|[ㅋㅎㅠㅜ.!~^ ]+|"
-                    + "(ㅇㅇ|ㅇㅋ|ㅇㅋㅇㅋ|넵|네|넹|예|응|웅|굿|ok|오케이|오키|감사합니다|고마워|ㄱㅅ|ㄳ|ㅊㅋ|축하해)[.!~ ]*)$", Pattern.CASE_INSENSITIVE);
+            "^((사진|동영상|이모티콘|파일|음성 ?메시지|스티커) ?(\\d+ ?(장|개) ?)?(을|를)? ?보냈습니다\\.?|[ㅋㅎㅠㅜ.!~^ ]+|"
+                    + "(ㅇㅇ|ㅇㅋ|ㅇㅋㅇㅋ|넵|네|넹|예|응|웅|굿|ok|오케이|오키|감사합니다|고마워|ㄱㅅ|ㄳ|ㅊㅋ|축하해)[.!~ ]*|"
+                    + "(아 ?)?(진짜|정말|그래|그치|왜|뭐|응|어|엥|헐|리얼|레알|실화(야|냐|임)?|뭐야)[?!.~ㅋㅎㅠㅜ ]*)$", Pattern.CASE_INSENSITIVE);
+    // 1.35 찰스님 "카톡 알림도 중요한 메시지면 바로바로" — 기록에서 놓친 것: 1:1 물음, 단톡의 부탁·바뀐 일정
+    private static final Pattern K_CALL = Pattern.compile("부재중|(보이스톡|페이스톡|그룹콜) ?(해요|왔|요청|수신|걸)");
+    private static final Pattern K_CHANGE = Pattern.compile("취소|변경|연기|미뤄|미루|미룰|당겨|바뀌|바꼈|바뀜|늦(을|어요|었|겠|는다)|늦어$|늦게 ?(가|도착|끝)|못 ?(가|갈|간|올|와|온|옴)|안 ?된대|펑크");
+    private static final Pattern K_ASK = Pattern.compile("(어디(야|에요|세요|예요|니|쯤|임)?|언제 ?\\S{0,6}|몇 ?시\\S{0,3} ?\\S{0,5}|뭐 ?(해|하|먹)\\S{0,3}|(지금 ?)?통화 ?(돼|되|가능)\\S{0,2}|얼마\\S{0,3}|어때|올래|갈래|먹을래|할래|될까|되나|괜찮을까|알려 ?줘|말해 ?줘)[.~ ]*$");
+    private static final Pattern K_WAIT = Pattern.compile("도착(했|함|이야|이에요|입니다)|다 ?왔|거의 ?(다 ?)?(왔|도착)|(집|회사|문|역|건물|가게) ?앞(이|에|이야)|기다리(고|는 ?중)|내려 ?(와|오|갈게)|나와(줘|라|요|주)?[.!~ ]*$|문 ?(좀 ?)?열어|데리러|마중");
+    private static final Pattern K_HELP = Pattern.compile("(도와|알려|가르쳐|사다?|사 ?와|갖다|가져다|가져와|봐|바꿔|찾아|골라|정해|챙겨|꺼내|빌려|데려다|태워|맡아|예약해|주문해|결제해|올려|넣어|놔|둬) ?(좀 ?)?(줘(?!서|도|요 ?고)|주라|주세요|주실|줄래|달라|주면|다오)|비밀 ?번호|비번|현관");
+    private static final Pattern K_DATED = Pattern.compile("회의|미팅|약속|일정|예약|마감|기한|까지|\\d{1,2}\\s?시|\\d{1,2}:\\d{2}|\\d{1,2}월\\s?\\d{1,2}일|몇\\s?시|언제");
+    private static final Pattern K_CHAT = Pattern.compile("(었|았|였|했|갔|왔|봤|샀|났|됐|셨)(어|다|네|지|음|는데|습니다|어요|네요|답니다)[.!~ㅋㅎㅠㅜ ]*($|고마|감사|수고)|날씨|좋(다|네|아)|피곤|덥|춥|추워|더워|재밌|재미있|맛있|예쁘|이쁘|힘들|졸려|배고|고생|수고|힘내|파이팅|화이팅|잘 ?자");
+    private static final Pattern K_CLOCK = Pattern.compile("\\d{1,2} ?시|\\d{1,2}:\\d{2}"), K_DAY = Pattern.compile("오늘|내일|모레|[월화수목금토일]요일|\\d{1,2} ?일|주말|다음 ?주");
+    private static final Pattern K_BIZ = Pattern.compile("고객님|회원님|수신 ?거부|인증 ?번호|채널 ?추가|프로모션|당첨|무료 ?체험");
+    private static final Pattern K_SHOP = Pattern.compile("배송|택배|송장|쿠폰|할인|혜택|적립|포인트|이벤트|출시|구독");
+    private static final Pattern K_MATTER = Pattern.compile("예약|연체|미납|정지|해지|부정 ?사용|도난|분실|실패|취소");
     private static final String[][] K_RULES = {
             {"응급", "4", "병원|응급|교통\\s?사고|사고\\s?(가|를|났|나서|로)|다쳤|다치|수술|입원|부고|돌아가셨|장례|119|구급|경찰"},
-            {"급함", "3", "급해|급함|급한|급하|긴급|빨리|당장|asap|중요|필독|서둘"},
+            {"급함", "3", "급해|급함|급한|급하|긴급|빨리|당장|asap|중요|필독|서둘|큰일|비상|장애 ?(발생|났)"},
             {"부탁", "2", "부탁|확인\\s?(해|좀|부탁|바랍|요|하)|검토|회신|답장|답\\s?좀|연락\\s?(줘|주|바랍|부탁)|전화\\s?(줘|주|해|좀|부탁|가능|받)|콜백|가능(해|한|하|할)|될까|되나요|해\\s?줄|해\\s?주(세요|실|라|어)|보내\\s?(줘|주)"},
             {"일정", "2", "회의|미팅|약속|일정|예약|마감|기한|까지|오늘|내일|모레|이번\\s?주|다음\\s?주|\\d{1,2}\\s?시|\\d{1,2}:\\d{2}|\\d{1,2}월\\s?\\d{1,2}일|몇\\s?시|언제"},
             {"업무", "2", "결재|승인|보고서?|자료|견적|계약|발주|납품|공문|품의|기안|정산"},
@@ -2465,6 +2485,11 @@ final class CoachPolicy {
 
     /** 카톡 알림 하나의 중요도 (vip·mute: 폰에 저장한 사람·방 이름). 글이 없거나(미리보기 꺼짐) 판단할 수 없으면 null. 3점 이상이면 중요. */
     static KakaoNote judgeKakao(String who, String room, String text, boolean group, List<String> vip, List<String> mute) {
+        return judgeKakao(who, room, text, group, vip, mute, 0, 0);
+    }
+
+    /** lately = 이 사람이 3분 안에 보낸 몇 번째 말인지 · learned = 찰스님이 열어 보고 닫은 것으로 배운 점수 (−2~2). */
+    static KakaoNote judgeKakao(String who, String room, String text, boolean group, List<String> vip, List<String> mute, int lately, int learned) {
         KakaoNote k = new KakaoNote();
         k.who = cut(who == null ? "" : who.trim(), 40);
         k.room = cut(room == null ? "" : room.trim(), 40);
@@ -2484,26 +2509,69 @@ final class CoachPolicy {
             k.score -= 5;
             k.why.add("광고");
         }
-        if (K_LOW.matcher(k.text).matches()) {
+        boolean low = K_LOW.matcher(k.text).matches(), fun = K_FUN.matcher(k.text).find();
+        if (low) {
             k.score -= 2;
             k.why.add("짧은 반응");
+        }
+        java.util.regex.Matcher sm = K_SHOP.matcher(k.text);
+        boolean shop = sm.find();
+        boolean biz = !group && (K_BIZ.matcher(k.text).find() || shop && (k.text.length() >= 40 || sm.find() || k.text.matches(".*(되었습니다|됩니다|확인하세요|드립니다|도착했어요).*")));
+        if (biz) {
+            k.score -= K_MATTER.matcher(k.text).find() ? 0 : 3; // 예약 확정·연체 같은 안내는 살린다
+            k.why.add("업체 안내");
+        }
+        if (K_CALL.matcher(k.text).find() && !k.text.contains("통화 중") && !k.text.contains("종료")) {
+            k.score += 3;
+            k.why.add("전화");
         }
         for (String[] r : K_RULES)
             if (Pattern.compile(r[2], Pattern.CASE_INSENSITIVE).matcher(k.text).find()) {
                 k.score += Integer.parseInt(r[1]);
                 k.why.add(r[0]);
             }
-        if (K_FUN.matcher(k.text).find() && !k.why.contains("응급") && !k.why.contains("급함")) k.score -= 1;
-        if (k.text.contains("?")) {
-            k.score += 1;
+        if (fun && !k.why.contains("응급") && !k.why.contains("급함")) k.score -= 1;
+        if (!biz && !low && K_CHANGE.matcher(k.text).find() && (!group || k.why.contains("일정"))) {
+            k.score += 2;
+            k.why.add("바뀐 일정");
+        }
+        if (!group && !biz && !low && !shop && K_WAIT.matcher(k.text).find()) { // 도착했어 · 집 앞이야 내려와
+            k.score += 2;
+            k.why.add("기다림");
+        }
+        if (!biz && !low && !k.why.contains("부탁") && K_HELP.matcher(k.text).find()) { // 이거 좀 도와줘 · 우유 좀 사다 줘
+            k.score += 2;
+            k.why.add("부탁");
+        }
+        if (group && k.why.contains("급함")) k.score += 1;
+        if (group && !low && K_CLOCK.matcher(k.text).find() && K_DAY.matcher(k.text).find()) k.score += 2; // 단톡이라도 날과 시간이 적힌 공지
+        if (k.why.contains("일정") && !work(k, "부탁", "업무", "바뀐 일정", "기다림", "돈", "응급", "급함", "전화") && !K_DATED.matcher(k.text).find() && K_CHAT.matcher(k.text).find()) { // '오늘 날씨 좋다', '오늘 재밌었어'
+            k.score -= 2;
+            k.why.remove("일정");
+        }
+        if (k.text.contains("?") || !fun && !low && K_ASK.matcher(k.text).find()) {
+            k.score += !group && !biz && !fun && !low ? 2 : 1; // 1:1 물음은 답을 기다리는 말
             k.why.add("질문");
         }
-        if (k.text.contains("@")) k.score += 1;
+        if (k.text.contains("@")) k.score += group && work(k, "일정", "부탁", "업무") ? 2 : 1;
+        if (!group && !biz && lately >= 3) {
+            k.score += 1;
+            k.why.add("연달아 " + lately + "번");
+        }
+        if (learned != 0 && !biz) {
+            k.score += Math.max(-2, Math.min(2, learned));
+            k.why.add(learned > 0 ? "자주 열어 보심" : "자주 닫으심");
+        }
         if (k.text.length() >= 40) k.score += 1;
         k.score += group ? -1 : 1;
         if (!group) k.why.add("1:1");
         k.important = k.score >= 3;
         return k;
+    }
+
+    private static boolean work(KakaoNote k, String... why) {
+        for (String w : why) if (k.why.contains(w)) return true;
+        return false;
     }
 
     private static boolean inNames(List<String> names, String n) {

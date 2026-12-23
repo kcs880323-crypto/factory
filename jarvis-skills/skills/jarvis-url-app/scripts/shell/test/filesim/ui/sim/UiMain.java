@@ -1,0 +1,343 @@
+package sim;
+
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.*;
+import android.widget.*;
+import org.json.*;
+
+import java.lang.reflect.*;
+import java.util.*;
+
+/**
+ * 말풍선·중요 카톡 카드·제안을 CoachService 코드 그대로 (1.35 "화면 보고 제안하는 것도 좀 더 센스 있게, 카톡 알림도 중요한 메시지면 바로바로").
+ * 화면 부품은 흉내(ui/android)라 모양은 못 보지만, 언제 뜨고 무엇이 덮고 무엇이 남는지는 볼 수 있다.
+ */
+public class UiMain {
+    static int ok, bad;
+    static Object svc;
+    static Class<?> cs;
+
+    static void check(String what, boolean y, Object detail) {
+        if (y) ok++;
+        else {
+            bad++;
+            System.out.println("  [실패] " + what + " — " + detail);
+        }
+    }
+
+    static Field f(String n) throws Exception {
+        Field x = cs.getDeclaredField(n);
+        x.setAccessible(true);
+        return x;
+    }
+
+    static Object get(String n) throws Exception {
+        return f(n).get(svc);
+    }
+
+    static void set(String n, Object v) throws Exception {
+        f(n).set(svc, v);
+    }
+
+    static Object call(String n, Object... a) throws Exception {
+        for (Method m : cs.getDeclaredMethods()) if (m.getName().equals(n) && m.getParameterCount() == a.length) {
+            boolean fit = true;
+            for (int i = 0; i < a.length; i++) fit &= a[i] == null || m.getParameterTypes()[i].isPrimitive() || m.getParameterTypes()[i].isInstance(a[i]);
+            if (!fit) continue;
+            m.setAccessible(true);
+            return m.invoke(svc, a);
+        }
+        throw new NoSuchMethodException(n);
+    }
+
+    /** 앞에 있는 앱: 패키지와 글들. */
+    static class Screen implements Phone {
+        final String pkg;
+        final String[] texts;
+
+        Screen(String p, String... t) {
+            pkg = p;
+            texts = t;
+        }
+
+        public AccessibilityNodeInfo root() {
+            AccessibilityNodeInfo r = new AccessibilityNodeInfo();
+            r.pkg = pkg;
+            r.b.set(0, 0, 1080, 2340);
+            int y = 100;
+            for (String t : texts) {
+                AccessibilityNodeInfo n = new AccessibilityNodeInfo();
+                n.pkg = pkg;
+                n.text = t.replace("*", "");
+                n.click = t.startsWith("*");
+                n.b.set(40, y, 1040, y + 80);
+                y += 100;
+                r.add(n);
+            }
+            return r;
+        }
+
+        public List<AccessibilityWindowInfo> windows() {
+            return new ArrayList<>();
+        }
+
+        public boolean global(int a) {
+            return true;
+        }
+
+        public void finger(float a, float b, float c, float d, long ms) {
+        }
+    }
+
+    static boolean up(String n) throws Exception {
+        View v = (View) get(n);
+        return v != null && v.getParent() != null;
+    }
+
+    static String text(String n) throws Exception {
+        Object t = get(n);
+        return t == null ? "" : String.valueOf(((TextView) t).getText());
+    }
+
+    /** 화면에 보이는 단추를 누른다. */
+    static boolean press(String box, String label) throws Exception {
+        return press((View) get(box), label);
+    }
+
+    static boolean press(View v, String label) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        if (v instanceof TextView && String.valueOf(((TextView) v).getText()).contains(label) && v.click != null) {
+            v.click.onClick(v);
+            return true;
+        }
+        if (v instanceof ViewGroup) for (View k : new ArrayList<>(((ViewGroup) v).kids)) if (press(k, label)) return true;
+        return false;
+    }
+
+    static boolean sees(String box, String label) throws Exception {
+        return sees((View) get(box), label);
+    }
+
+    static boolean sees(View v, String label) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        if (v instanceof TextView && String.valueOf(((TextView) v).getText()).contains(label)) return true;
+        if (v instanceof ViewGroup) for (View k : ((ViewGroup) v).kids) if (sees(k, label)) return true;
+        return false;
+    }
+
+    static int seq;
+
+    static void kakao(String who, String room, String text) throws Exception {
+        android.app.Notification n = new android.app.Notification();
+        n.extras.putCharSequence("android.title", who);
+        n.extras.putCharSequence("android.text", text);
+        if (!room.isEmpty()) n.extras.putCharSequence("android.subText", room);
+        n.contentIntent = new android.app.PendingIntent(who + (room.isEmpty() ? "" : "@" + room) + "#" + ++seq);
+        call("onAccessibilityEvent", new AccessibilityEvent(64, "com.kakao.talk", n));
+    }
+
+    static void screen(Phone p, String pkg) throws Exception {
+        Phone.NOW[0] = p;
+        call("onAccessibilityEvent", new AccessibilityEvent(32, pkg, null));
+    }
+
+    static void clean() throws Exception {
+        call("clearNotes");
+        call("hideBalloon");
+        Ui.later.clear();
+        Ui.opened.clear();
+        Ui.held.clear();
+        Ui.buzz = 0;
+        set("ideaAt", 0L);
+        set("lastSig", "");
+        set("taskEndAt", 0L);
+        set("lastTip", null);
+        set("planRunning", false);
+        set("analyzing", false);
+    }
+
+    static Object res(String title, String tip, String action) throws Exception {
+        Class<?> rc = Class.forName("app.jarvis.urlapp.CoachApi$Res");
+        Constructor<?> c = rc.getDeclaredConstructor();
+        c.setAccessible(true);
+        Object r = c.newInstance();
+        Field code = rc.getDeclaredField("code"), body = rc.getDeclaredField("body");
+        code.setAccessible(true);
+        body.setAccessible(true);
+        code.set(r, 200);
+        body.set(r, new JSONObject().put("state", "tip").put("tip", new JSONObject().put("title", title).put("tip", tip).put("action", action)));
+        return r;
+    }
+
+    public static void main(String[] a) throws Exception {
+        cs = Class.forName("app.jarvis.urlapp.CoachService");
+        Constructor<?> c = cs.getDeclaredConstructor();
+        c.setAccessible(true);
+        svc = c.newInstance();
+        android.content.Context ctx = (android.content.Context) svc;
+        android.content.SharedPreferences p = ctx.getSharedPreferences("coach", 0);
+        p.edit().putBoolean("on", true).putBoolean("auto", true).putBoolean("kakao_alert", true).putLong("snooze_until", 0L).apply();
+        Map<String, String> ap = android.content.pm.PackageManager.APPS;
+        ap.put("com.kakao.talk", "카카오톡");
+        ap.put("com.sec.android.app.myfiles", "내 파일");
+        ap.put("com.google.android.youtube", "유튜브");
+        ap.put("com.coupang.mobile", "쿠팡");
+        ap.put("com.example.memo", "메모");
+        set("wm", java.lang.reflect.Proxy.newProxyInstance(UiMain.class.getClassLoader(), new Class[]{android.view.WindowManager.class}, (o, m, x) -> {
+            if (m.getName().equals("addView")) ((View) x[0]).parent = "창";
+            if (m.getName().equals("removeView")) ((View) x[0]).parent = null;
+            return null;
+        }));
+        FrameLayout face = new FrameLayout(ctx);
+        face.parent = "창";
+        set("face", face);
+        set("ring", new android.graphics.drawable.GradientDrawable());
+        set("badge", new TextView(ctx));
+        android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(100, 100, 2032, 0, -3);
+        lp.y = 1800;
+        set("faceLp", lp);
+        Field cfg = Class.forName("app.jarvis.urlapp.CoachApi").getDeclaredField("cfgCache");
+        cfg.setAccessible(true);
+        cfg.set(null, new JSONObject().put("_origin", "http://127.0.0.1:9")); // PC 없음
+        android.os.Handler plan = new android.os.Handler();
+        set("plan", plan);
+        Ui.hold = plan; // 시킨 일은 하지 않고 무엇을 맡겼는지만 본다
+        call("watchUnlock");
+        Phone memo = new Screen("com.example.memo", "메모", "*장보기 목록", "*회의 메모");
+        screen(memo, "com.example.memo");
+
+        System.out.println("중요 카톡");
+        clean();
+        kakao("친구", "", "ㅋㅋㅋㅋ");
+        check("안 중요한 말은 그대로 넘김", !up("noteBar") && Ui.buzz == 0, "");
+        kakao("홍길동", "", "지금 어디야");
+        check("1:1 물음은 바로 카드로 (예전엔 2점이라 넘김)", up("noteBar") && text("nText").contains("어디야") && text("nTitle").contains("홍길동") && Ui.buzz == 1, text("nTitle") + "/" + text("nText") + "/" + Ui.buzz);
+        check("얼굴에 💬", "note".equals(get("ringState")), get("ringState"));
+        kakao("홍길동", "", "나 거의 다 왔는데");
+        check("이어서 온 말도 같이", text("nText").contains("어디야") && text("nText").contains("거의 다 왔는데"), text("nText"));
+        Ui.pass(31_000);
+        check("30초 뒤 접히고 얼굴의 💬 는 남음", !up("noteBar") && "note".equals(get("ringState")), get("ringState"));
+        call("onFaceTap");
+        check("얼굴을 누르면 접힌 카톡 다시", up("noteBar") && text("nText").contains("어디야"), text("nText"));
+        press("noteBar", "열기");
+        check("[열기] → 마지막에 온 알림의 그 방", Ui.opened.size() == 1 && Ui.opened.get(0).startsWith("홍길동#") && !up("noteBar") && !"note".equals(get("ringState")), Ui.opened);
+
+        clean();
+        set("planRunning", true);
+        call("showRunning", "▶ 1/5 검색을 눌러요");
+        kakao("김대리", "총무팀", "@찰스 내일 회의 2시로 변경됐어요 확인 부탁드려요");
+        check("일하는 중에도 바로 뜸", up("noteBar") && text("nTitle").contains("총무팀"), text("nTitle"));
+        check("하던 일 말풍선은 그대로", up("balloon") && text("bText").contains("검색을 눌러요") && sees("balloon", "멈추기"), text("bText"));
+        press("noteBar", "열기");
+        check("일하는 중에 [열기] → 아직 안 엶", Ui.opened.isEmpty() && up("noteBar"), Ui.opened);
+        Ui.pass(700);
+        check("아직 하는 중이면 계속 기다림", Ui.opened.isEmpty(), Ui.opened);
+        set("planRunning", false);
+        Ui.pass(700);
+        check("끝나자마자 엶 (한 번만)", Ui.opened.size() == 1 && !up("noteBar"), Ui.opened);
+        Ui.pass(700);
+        check("또 열지 않음", Ui.opened.size() == 1, Ui.opened);
+
+        clean();
+        call("showMessage", "시키기", "✅ 예약했어요", false);
+        kakao("홍길동", "", "급해 전화 좀 줘");
+        check("결과 말풍선과 카톡 카드가 같이 보임", up("noteBar") && up("balloon") && text("bText").contains("예약했어요") && text("nTitle").startsWith("🚨"), text("nTitle"));
+        Ui.pass(31_000);
+        check("급한 말은 30초가 지나도 남음", up("noteBar"), "");
+        press("noteBar", "닫기");
+        check("✕ → 카드만 닫힘", !up("noteBar") && up("balloon"), "");
+
+        clean();
+        Ui.screenOn = false;
+        kakao("홍길동", "", "몇 시에 도착해?");
+        check("화면이 꺼져 있으면 기다림", !up("noteBar") && (Boolean) get("notesWaiting"), "");
+        Ui.screenOn = true;
+        Ui.locked = true;
+        for (android.content.BroadcastReceiver r : new ArrayList<>(Ui.receivers)) r.onReceive(ctx, null);
+        Ui.pass(400);
+        check("잠금 화면에는 글을 띄우지 않음", !up("noteBar"), "");
+        Ui.locked = false;
+        for (android.content.BroadcastReceiver r : new ArrayList<>(Ui.receivers)) r.onReceive(ctx, null);
+        Ui.pass(400);
+        check("잠금을 풀면 바로", up("noteBar") && text("nText").contains("도착"), text("nText"));
+
+        clean();
+        call("snooze");
+        kakao("홍길동", "", "몇 시에 도착해?");
+        check("쉬는 중엔 보통 것은 기다림", !up("noteBar"), "");
+        kakao("엄마", "", "아빠 병원 가셨어 빨리 전화 좀");
+        check("쉬는 중에도 급한 것은 바로", up("noteBar") && text("nTitle").contains("엄마"), text("nTitle"));
+        p.edit().putLong("snooze_until", 0L).apply();
+
+        clean();
+        ((Map<?, ?>) get("lately")).clear();
+        String[] talk = {"점심 먹었어?", "커피 마실래?", "오늘 야구 봤어?"};
+        for (String t : talk) {
+            kakao("박과장", "", t);
+            check("한두 번 닫았다고 덜 알리지 않음: " + t, up("noteBar"), text("nWhy"));
+            press("noteBar", "닫기");
+            ((Map<?, ?>) get("lately")).clear();
+        }
+        kakao("박과장", "", "주말에 뭐 했어?");
+        check("세 번 내리 닫은 사람의 가벼운 물음은 넘김", !up("noteBar"), text("nWhy"));
+        kakao("박과장", "", "급해 결재 좀 빨리 부탁해");
+        check("그래도 급한 말은 알림", up("noteBar"), "");
+        press("noteBar", "이 방 알림 끔");
+        kakao("박과장", "", "급해 급해");
+        check("🔕 끄면 안 알림", !up("noteBar"), "");
+        kakao("카톡", "", "x");
+        screen(new Screen("com.kakao.talk", "채팅"), "com.kakao.talk");
+        kakao("이부장", "", "내일 9시까지 보고서 부탁해요");
+        screen(memo, "com.example.memo");
+        screen(new Screen("com.kakao.talk", "채팅"), "com.kakao.talk");
+        check("카톡을 직접 열면 본 것으로", !up("noteBar") && ((List<?>) get("notes")).isEmpty(), get("notes"));
+
+        System.out.println("화면 보고 하는 제안");
+        Runnable settle = (Runnable) get("settle");
+        clean();
+        FilesApp fa = new FilesApp();
+        fa.files.addAll(Arrays.asList("자비스-1.33.apk", "자비스-1.34.apk", "회의록.pdf"));
+        screen(fa, "com.sec.android.app.myfiles");
+        settle.run();
+        check("옛 버전이 보이면 폰이 바로 짚음", up("balloon") && text("bText").contains("자비스-1.33.apk") && sees("balloon", "이대로 해 줘"), text("bTitle") + "/" + text("bText"));
+        kakao("홍길동", "", "지금 통화 돼?");
+        check("제안이 떠 있어도 카톡 카드가 따로", up("noteBar") && up("balloon") && text("bText").contains("1.33"), "");
+        press("noteBar", "닫기");
+        press("balloon", "이대로 해 줘");
+        check("▶ → 시킨 일로 맡김", Ui.held.size() == 1 && !text("bText").isEmpty(), Ui.held.size());
+        clean();
+        settle.run();
+        check("같은 것은 하루에 한 번만", !up("balloon"), text("bText"));
+        fa.files.add("자비스-1.32.apk");
+        clean();
+        p.edit().putString("idea_stats", "{}").apply();
+        settle.run();
+        press("balloon", "닫기");
+        check("닫으면 뜸하게", p.getString("idea_stats", "").contains("\"p\":2"), p.getString("idea_stats", ""));
+        clean();
+        screen(memo, "com.example.memo");
+        call("showMessage", "시키기", "✅ 다 했어요", false);
+        screen(fa, "com.sec.android.app.myfiles");
+        check("막 나온 결과는 앱이 바뀌어도 남음", up("balloon") && text("bText").contains("다 했어요"), "");
+        p.edit().putString("idea_stats", "{}").apply();
+        settle.run();
+        check("읽고 있는 결과를 제안이 덮지 않음", text("bText").contains("다 했어요"), text("bText"));
+
+        clean();
+        screen(memo, "com.example.memo");
+        set("analyzePkg", "com.example.memo");
+        set("analyzeTexts", new ArrayList<>(Arrays.asList("메모", "장보기 목록", "회의 메모", "12월 24일 오후 1:00")));
+        call("onAnalyzed", res("메모 활용", "검색 기능을 활용해 메모를 빠르게 찾아보세요.", "검색 버튼 누르기"), false);
+        check("누구나 아는 팁은 말하지 않음", !up("balloon"), text("bText"));
+        call("onAnalyzed", res("내일 회의", "‘회의 메모’에 12월 24일 오후 1:00 이 적혀 있어요. 알림을 걸어 둘까요?", "회의 메모"), false);
+        check("화면에 있는 것을 짚은 팁은 보여 줌", up("balloon") && text("bText").contains("1:00"), text("bText"));
+        call("hideBalloon");
+        call("onAnalyzed", res("내일 회의", "‘회의 메모’에 12월 24일 오후 1:00 약속이 적혀 있어요.", "회의 메모"), false);
+        check("같은 말을 또 하지 않음", !up("balloon"), text("bText"));
+        call("onAnalyzed", res("📱 메모", "현재 화면에서 클릭 가능한 요소 12개를 확인했어요. 원하시는 작업을 말로 시켜 주시면 바로 도와드릴게요!", "원하는 동작을 말하거나 입력해 보세요"), true);
+        check("✨ 를 눌렀을 때 정해진 말 대신 솔직하게", text("bTitle").contains("딱 짚어 드릴 게 없어요"), text("bTitle") + text("bText"));
+        System.out.println("화면 부품 시험: " + ok + "개 통과, " + bad + "개 실패");
+        System.exit(bad == 0 ? 0 : 1);
+    }
+}

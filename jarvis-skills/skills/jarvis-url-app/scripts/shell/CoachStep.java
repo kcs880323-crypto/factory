@@ -1013,7 +1013,7 @@ final class CoachStep {
         for (int i : cells) {
             boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
             if (!CoachBook.fits(r, c.get(i).s())) continue; // 1.34 말하지 않은 지점은 누르지 않는다 (문정역을 부탁했는데 '송파가락점'을 눌렀다)
-            if (here && m.first("가게" + key + i) && (m.coming = 3) > 0) {
+            if (here && m.first("가게" + key + i) && (m.coming = m.hits == 0 ? 3 : 1) > 0) { // 1.35 처음 누른 것이 안 열렸으면 같은 가게의 다른 칸은 짧게만 본다
                 m.tapped = key;
                 m.hits++;
                 return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");
@@ -1021,6 +1021,10 @@ final class CoachStep {
         }
         if (m.hits > 0 && !m.shop && !cells.isEmpty() && !r.more.isEmpty() && flat(r.more.get(0)).equals(flat(name))) // 1.34 눌러도 안 열리면 그 이름으로 바로 검색
             return new Move(REQUERY, -1, "가게를 눌러도 안 열림 → '" + r.more.get(0) + "'(으)로 바로 검색");
+        if (m.hits > 0 && !m.shop && key.equals(m.tapped)) { // 1.35 눌러도 그대로인 화면에서 '결과가 뜨기'를 더 기다리지 않는다
+            m.waits = 999;
+            m.sheets = Math.max(m.sheets, 3);
+        }
         return null;
     }
 

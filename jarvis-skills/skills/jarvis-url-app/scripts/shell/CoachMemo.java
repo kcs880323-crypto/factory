@@ -316,13 +316,25 @@ final class CoachMemo {
         boolean sure; // 마지막으로 이 길로 했을 때 끝 화면이 그때와 같았는지
         final List<Act> acts = new ArrayList<>();
         final List<Integer> end = new ArrayList<>(); // 끝난 화면의 글들 (글 자체가 아니라 셈한 값만)
+        final List<Long> when = new ArrayList<>(); // 이 일을 한 때 (여덟 번까지) — 이 시간에 자주 시키는 일인지
+
+        /** 이 일을 하는 앱 (처음 여는 앱, 없으면 시작한 앱). */
+        String app() {
+            for (Act a : acts) if (!a.pkg.isEmpty()) return a.pkg;
+            return start;
+        }
+
+        void did(long at) {
+            when.add(at);
+            while (when.size() > 8) when.remove(0);
+        }
 
         JSONObject json() {
             JSONObject o = new JSONObject();
             try {
                 JSONArray a = new JSONArray();
                 for (Act x : acts) a.put(x.json());
-                o.put("said", said).put("start", start).put("at", at).put("ms", ms).put("ran", ran).put("used", used).put("bad", bad).put("ask", ask).put("sure", sure).put("acts", a).put("end", new JSONArray(end));
+                o.put("said", said).put("start", start).put("at", at).put("ms", ms).put("ran", ran).put("used", used).put("bad", bad).put("ask", ask).put("sure", sure).put("acts", a).put("end", new JSONArray(end)).put("when", new JSONArray(when));
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -348,6 +360,8 @@ final class CoachMemo {
                 r.acts.add(x);
             }
             for (int i = 0; e != null && i < e.length() && i < 40; i++) r.end.add(e.optInt(i, 0));
+            JSONArray w = o.optJSONArray("when");
+            for (int i = 0; w != null && i < w.length() && i < 8; i++) r.when.add(w.optLong(i, 0));
             return r.acts.isEmpty() ? null : r;
         }
 
@@ -542,6 +556,7 @@ final class CoachMemo {
             Route o = l.get(i);
             if (!o.start.equals(r.start) || !words(o.said).equals(words(r.said))) continue;
             r.used = Math.max(r.used, o.used);
+            for (int k = o.when.size() - 1; k >= 0 && r.when.size() < 8; k--) if (!r.when.contains(o.when.get(k))) r.when.add(0, o.when.get(k));
             l.remove(i);
         }
         l.add(0, r);

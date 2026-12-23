@@ -117,7 +117,7 @@ public class CoachService extends AccessibilityService {
     private volatile String lastPkg = "", lastLabel = "";
     private volatile String pendingHint, extraHint;
     private LinearLayout rowTeach, rowOffer, rowDo, rowLog;
-    private LinearLayout rowKakaoAllow, rowNote, rowNote2; // 1.23 카톡 허용 · 중요 카톡 미리보기
+    private LinearLayout rowKakaoAllow; // 1.23 카톡 허용 · 중요 카톡 미리보기
     // 1.25 PC 자비스에게 맡기기 (CoachPc)
     private LinearLayout rowPc;
     private final String pcSess = "coach-" + Long.toHexString(System.nanoTime());
@@ -429,6 +429,42 @@ public class CoachService extends AccessibilityService {
         }
     }
 
+    /** 1.35 열어 보신 것(+1점)과 거듭 닫으신 것(세 번에 −1점 — ✕ 는 '다 읽었다'는 뜻일 때가 많다)으로 배운 점수 (−2~2, 폰에만, 100곳). */
+    static int kakaoLearned(Context c, String name) {
+        try {
+            return new JSONObject(prefs(c).getString("kakao_learn", "{}")).optInt(CoachPolicy.norm(name), 0) / 3;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    static void kakaoLearn(Context c, String name, int add) {
+        if (name == null || name.trim().isEmpty()) return;
+        try {
+            JSONObject o = new JSONObject(prefs(c).getString("kakao_learn", "{}"));
+            String k = CoachPolicy.norm(name);
+            int v = Math.max(-6, Math.min(6, o.optInt(k, 0) + add));
+            o.remove(k);
+            if (v != 0) o.put(k, v);
+            while (o.length() > 100) o.remove(o.keys().next());
+            prefs(c).edit().putString("kakao_learn", o.toString()).apply();
+        } catch (Exception ignored) {
+            // 배우지 못해도 그만
+        }
+    }
+
+    static int kakaoLearnedCount(Context c) {
+        try {
+            return new JSONObject(prefs(c).getString("kakao_learn", "{}")).length();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    static void kakaoForget(Context c) {
+        prefs(c).edit().remove("kakao_learn").apply();
+    }
+
     /** 받을 이벤트: 창·내용 바뀜 + (중요 카톡 미리보기를 켰으면) 알림. */
     int events() {
         return EVENTS | (kakaoAlert(this) ? AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED : 0);
@@ -611,6 +647,7 @@ public class CoachService extends AccessibilityService {
             faceError = e.getClass().getSimpleName() + ": " + e.getMessage();
         }
         resumePc(); // 1.25 지켜보던 PC 작업(예약 등) 이어서
+        watchUnlock();
     }
 
     @Override
@@ -631,6 +668,14 @@ public class CoachService extends AccessibilityService {
         ArrayBlockingQueue<Boolean> q = confirmQ;
         if (q != null) q.offer(false);
         main.removeCallbacksAndMessages(null);
+        if (unlocked != null) {
+            try {
+                unregisterReceiver(unlocked);
+            } catch (RuntimeException ignored) {
+                // 이미 풀림
+            }
+            unlocked = null;
+        }
         removeOverlay();
         if (tts != null) {
             try {
@@ -714,7 +759,10 @@ public class CoachService extends AccessibilityService {
 
     private void onForeground() {
         if (planRunning) return;
-        if (lastTip != null && balloon != null && balloon.getParent() != null && rowConfirm.getVisibility() != View.VISIBLE) hideBalloon();
+        lastIdea = null;
+        if (balloon != null && balloon.getParent() != null && rowConfirm.getVisibility() != View.VISIBLE
+                && (tipUp || lastTip != null && System.currentTimeMillis() - balloonAt > 4000)) hideBalloon(); // 1.35 막 나온 결과가 뒤늦은 화면 소식에 사라지지 않게
+        if (CoachPolicy.isKakao(fgPkg) && !notes.isEmpty()) clearNotes(); // 카톡을 직접 여셨으니 보신 것
         refreshRing();
     }
 
@@ -723,6 +771,7 @@ public class CoachService extends AccessibilityService {
         if (face == null) return;
         if (planRunning) setRing("run");
         else if (snoozed()) setRing("rest");
+        else if (!notes.isEmpty()) setRing("note");
         else if (!fgPkg.isEmpty() && CoachPolicy.blockedForWatch(fgPkg, label(fgPkg))) setRing("private");
         else if (authFailAt > 0 && System.currentTimeMillis() - authFailAt < AUTH_BACKOFF_MS) setRing("error");
         else setRing("watch");
@@ -736,6 +785,10 @@ public class CoachService extends AccessibilityService {
             if (pcCard != null || pcVisible()) return; // 1.25 PC 자비스의 물음·확인 카드를 자동 팁이 덮지 않게
             if (System.currentTimeMillis() - taskEndAt < RESULT_HOLD_MS) return; // 1.15 시킨 일의 결과를 자동 팁이 덮지 않게
             if (snoozed() || !auto(CoachService.this)) return;
+            if (balloon != null && balloon.getParent() != null && !tipUp) return; // 1.35 읽고 계신 결과·물음을 팁이 덮지 않게
+            String pkg = currentPkg();
+            if (idea(pkg)) return; // 1.35 폰이 바로 짚어 줄 것이 있으면 PC 에 묻지 않는다
+            if (pkg.isEmpty() || pkg.equals(homePkg()) || !CoachIdea.may(ideaStats(), "tip:" + pkg, System.currentTimeMillis())) return; // 홈 화면 · 팁을 늘 닫으신 앱
             if (authFailAt > 0 && System.currentTimeMillis() - authFailAt < AUTH_BACKOFF_MS) return;
             long gap = System.currentTimeMillis() - lastAnalyzeAt;
             if (gap < AUTO_GAP_MS) {
@@ -898,11 +951,16 @@ public class CoachService extends AccessibilityService {
         lastAnalyzeAt = System.currentTimeMillis();
         lastSig = s.sig;
         analyzePkg = s.pkg;
+        analyzeTexts = new ArrayList<>();
+        for (int i = 0; i < s.nodes.length(); i++) {
+            JSONObject n = s.nodes.optJSONObject(i);
+            if (n != null) for (String k : new String[]{"text", "desc"}) if (!n.optString(k, "").isEmpty()) analyzeTexts.add(n.optString(k));
+        }
         setRing("think");
         final JSONObject body = new JSONObject();
         try {
             body.put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
-                    .put("manual", manual).put("question", "").put("cooldown_sec", 60);
+                    .put("manual", manual).put("question", CoachIdea.brief(manual, toldTips)).put("cooldown_sec", 60);
             if (CoachPolicy.kakaoRead && CoachPolicy.isKakao(s.pkg)) body.put("user_allowed", "kakao_read"); // 1.23 폰에서 찰스님이 허용
         } catch (Exception ignored) {
             // 넣을 수 없는 값 없음
@@ -933,11 +991,24 @@ public class CoachService extends AccessibilityService {
         }
         CoachPolicy.Tip t = CoachPolicy.tip(res.body);
         switch (t.state) {
-            case "tip":
+            case "tip": {
+                String dull = CoachIdea.dull(t, analyzeTexts, manual ? new ArrayList<>() : toldTips);
+                if (!dull.isEmpty()) log("제안", "PC 팁 넘김 — " + dull);
+                if (manual) {
+                    onLooked(dull.isEmpty() ? t : null);
+                    break;
+                }
+                if (!dull.isEmpty() || balloon != null && balloon.getParent() != null && !tipUp) { // 1.35 화면에 있는 것을 짚지 못한 말·전에 한 말은 하지 않는다
+                    refreshRing();
+                    break;
+                }
                 lastTip = t;
                 setRing("tip");
-                showTip(t, !manual);
+                showTip(t, true);
+                shown("tip:" + analyzePkg, "");
+                told(t);
                 break;
+            }
             case "private":
                 setRing("private");
                 if (manual && CoachPolicy.isKakao(analyzePkg) && CoachPolicy.kakaoRead) {
@@ -953,9 +1024,32 @@ public class CoachService extends AccessibilityService {
                 break;
             default:
                 refreshRing();
-                if (manual) showMessage("💬 지금은 팁이 없어요", "이 화면에서는 특별히 드릴 말이 없어요. 필요하면 🎙 시키기로 말씀해 주세요.", false);
+                if (manual) onLooked(null);
         }
     }
+
+    private void told(CoachPolicy.Tip t) {
+        toldTips.add(t.title + " " + t.tip);
+        while (toldTips.size() > 10) toldTips.remove(0);
+    }
+
+    /** ✨ 지금 봐줘의 답: 폰이 짚은 일이 먼저, PC 자비스의 말은 화면에 맞을 때만 덧붙인다. */
+    private void onLooked(CoachPolicy.Tip t) {
+        CoachIdea.Idea i = lookIdea;
+        lookIdea = null;
+        refreshRing();
+        if (i != null) {
+            showIdea(i, false);
+            if (t != null) bText.setText(i.text + "\n\n💡 " + t.tip);
+        } else if (t != null) {
+            lastTip = t;
+            setRing("tip");
+            showTip(t, false);
+        } else showMessage("💬 딱 짚어 드릴 게 없어요", "이 화면에서는 특별히 도와드릴 게 안 보여요. 하시려는 일을 🎙 시키기로 말씀하시면 바로 해 볼게요.", false);
+        if (t != null) told(t);
+    }
+
+    private CoachIdea.Idea lookIdea;
 
     /** ✨ 지금 봐줘 */
     private void lookNow() {
@@ -980,7 +1074,18 @@ public class CoachService extends AccessibilityService {
             showMessage("🔒 이 앱은 보지 않아요", "금융·결제·인증·비밀번호 앱과 카톡·텔레그램·문자는 읽지도, 서버로 보내지도 않아요.", false);
             return;
         }
-        showMessage("🤔 보는 중…", "지금 화면을 보고 있어요.", false);
+        List<CoachIdea.Idea> l = findIdeas(s.pkg);
+        if (l.isEmpty()) {
+            CoachIdea.Idea a = CoachIdea.again(s.pkg, routes(this)); // 이 앱에서 전에 시키신 일
+            if (a != null) l.add(a);
+        }
+        lookIdea = l.isEmpty() ? null : l.get(0);
+        if (lookIdea == null) showMessage("🤔 보는 중…", "지금 화면을 보고 있어요.", false);
+        else { // 1.35 폰이 짚은 것은 기다리지 않고 바로
+            showIdea(lookIdea, false);
+            bAction.setText("PC 자비스도 더 보고 있어요…");
+            bAction.setVisibility(View.VISIBLE);
+        }
         analyze(s, true);
     }
 
@@ -1475,6 +1580,7 @@ public class CoachService extends AccessibilityService {
                     me.bad = 0;
                     me.sure = here && changed;
                     me.ran = System.currentTimeMillis();
+                    me.did(me.ran);
                     saveRoutes(this, l);
                 }
                 trail = null; // 이미 아는 길
@@ -1553,6 +1659,7 @@ public class CoachService extends AccessibilityService {
             r.used = cmd.hit.whole ? cmd.hit.route.used + 1 : 0;
             r.ms = Math.max(ms, cmd.hit.whole ? cmd.hit.route.ms : 0);
         }
+        r.did(System.currentTimeMillis());
         List<CoachMemo.Route> l = routes(this);
         CoachMemo.put(l, r);
         saveRoutes(this, l);
@@ -1615,6 +1722,7 @@ public class CoachService extends AccessibilityService {
             end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
         } finally {
             planRunning = false;
+            runCmd = null;
         }
         final String fin = end;
         ui(() -> {
@@ -1975,8 +2083,8 @@ public class CoachService extends AccessibilityService {
             result = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
         } finally {
             planRunning = false;
-            trail = null;
             runCmd = null;
+            trail = null;
             quick(false);
         }
         String hint = pendingHint;
@@ -3837,19 +3945,13 @@ public class CoachService extends AccessibilityService {
         }
     }
 
-    /** 시킨 일을 하는 동안만 화면 소식을 바로 받는다 (평소에는 0.3초씩 모아 받아 배터리를 아낀다). */
+    /**
+     * 시킨 일을 시작하고 끝낼 때: 화면이 멈춘 때를 새로 센다.
+     * 1.35 부터 소식을 모아 받지 않는다 (설정의 notificationTimeout 0): 0.3초씩 모으면 화면을 늦게 알고, 같은 종류는 마지막 하나만 와서
+     * 카톡 메시지 알림이 바로 뒤에 온 묶음 알림에 묻혔다 (안드로이드 소스의 'Allow at most one pending event').
+     */
     private void quick(boolean on) {
         stillAt = 0;
-        try {
-            android.accessibilityservice.AccessibilityServiceInfo i = getServiceInfo();
-            if (i == null) return;
-            long want = on ? 30 : 300;
-            if (i.notificationTimeout == want) return;
-            i.notificationTimeout = want;
-            setServiceInfo(i);
-        } catch (RuntimeException ignored) {
-            // 예전 속도로
-        }
     }
 
     private boolean sleep(long ms) {
@@ -3954,6 +4056,10 @@ public class CoachService extends AccessibilityService {
                 color = CoachPolicy.TIP;
                 b = "💡";
                 break;
+            case "note": // 1.35 안 보신 중요 카톡이 있음
+                color = CoachPolicy.TIP;
+                b = "💬";
+                break;
             case "private":
                 color = CoachPolicy.PRIVATE;
                 b = "🔒";
@@ -3984,9 +4090,9 @@ public class CoachService extends AccessibilityService {
     }
 
     private void setTouchable(boolean yes) {
-        for (int i = 0; i < 2; i++) {
-            View v = i == 0 ? face : balloon;
-            WindowManager.LayoutParams lp = i == 0 ? faceLp : balloonLp;
+        for (int i = 0; i < 3; i++) {
+            View v = i == 0 ? face : i == 1 ? balloon : noteBar;
+            WindowManager.LayoutParams lp = i == 0 ? faceLp : i == 1 ? balloonLp : noteLp;
             if (v == null || lp == null || v.getParent() == null) continue;
             if (yes) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             else lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -4061,8 +4167,14 @@ public class CoachService extends AccessibilityService {
             return;
         }
         if (balloon != null && balloon.getParent() != null) {
-            if (!planRunning) hideBalloon();
+            if (planRunning) return;
+            reacted(CoachIdea.CLOSED);
+            hideBalloon();
             return;
+        }
+        if (!notes.isEmpty() && !noteUp()) { // 1.35 접힌 중요 카톡 (얼굴에 💬)
+            showNotes();
+            if (noteUp()) return;
         }
         if (!planRunning && (pcAsk != null || pcPending())) { // 1.25 닫아 둔 PC 물음·확인 카드 다시 보기
             if (pcAsk != null) askCard(pcAsk);
@@ -4080,6 +4192,10 @@ public class CoachService extends AccessibilityService {
         }
         if ("private".equals(ringState)) {
             showMessage("🔒 보호 중", "금융·결제·인증·비밀번호 앱과 카톡·텔레그램·문자는 읽지도, 서버로 보내지도 않아요.", false);
+            return;
+        }
+        if (lastIdea != null && "tip".equals(ringState)) {
+            showIdea(lastIdea, false);
             return;
         }
         if (lastTip != null && "tip".equals(ringState)) {
@@ -4155,7 +4271,12 @@ public class CoachService extends AccessibilityService {
         rowMain2 = row();
         rowMain2.addView(pill("📘 학습시키기", ink, soft, v -> openTeachAsk()));
         rowMain2.addView(pill("😴 30분", ink, soft, v -> snooze()));
-        rowMain2.addView(pill("✕ 닫기", ink, soft, v -> hideBalloon()));
+        rowMain2.addView(pill("✕ 닫기", ink, soft, v -> {
+            reacted(CoachIdea.CLOSED);
+            lastIdea = null;
+            hideBalloon();
+            refreshRing();
+        }));
         balloon.addView(rowMain2);
         rowConfirm = row();
         bAllow = pill("실행 허용", Color.WHITE, Color.rgb(220, 38, 38), v -> answerConfirm(true));
@@ -4201,15 +4322,6 @@ public class CoachService extends AccessibilityService {
         rowKakaoSum.addView(pill("📝 이 방 요약", Color.WHITE, Color.rgb(37, 99, 235), v -> kakaoSumNow(false)));
         rowKakaoSum.addView(pill("💬 요약 + 답장 초안", ink, soft, v -> kakaoSumNow(true)));
         balloon.addView(rowKakaoSum);
-        rowNote = row();
-        rowNote.addView(pill("💬 열기", Color.WHITE, Color.rgb(37, 99, 235), v -> openNote()));
-        rowNote.addView(pill("🔊 듣기", ink, soft, v -> speak()));
-        rowNote.addView(pill("✕", ink, soft, v -> hideBalloon()));
-        balloon.addView(rowNote);
-        rowNote2 = row();
-        rowNote2.addView(pill("⭐ 이 사람 늘 알림", ink, soft, v -> markNote(true)));
-        rowNote2.addView(pill("🔕 이 방 알림 끔", ink, soft, v -> markNote(false)));
-        balloon.addView(rowNote2);
         rowPc = new LinearLayout(this); // 1.25 PC 자비스 카드의 단추 (모양마다 새로 채움)
         rowPc.setOrientation(LinearLayout.VERTICAL);
         balloon.addView(rowPc);
@@ -4237,7 +4349,10 @@ public class CoachService extends AccessibilityService {
         balloonLp = overlayLp(w, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
-    private final Runnable autoHide = this::hideBalloon;
+    private final Runnable autoHide = () -> {
+        reacted(CoachIdea.PASSED);
+        hideBalloon();
+    };
 
     private void place() {
         if (face == null) return;
@@ -4257,6 +4372,9 @@ public class CoachService extends AccessibilityService {
     private void showBalloon(String mode) {
         if (face == null) return;
         buildBalloon();
+        tipUp = false;
+        ideaUp = null;
+        balloonAt = System.currentTimeMillis();
         rowMain.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
         rowMain2.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
         rowConfirm.setVisibility("confirm".equals(mode) ? View.VISIBLE : View.GONE);
@@ -4266,8 +4384,6 @@ public class CoachService extends AccessibilityService {
         rowLog.setVisibility("offer".equals(mode) ? View.VISIBLE : View.GONE);
         rowPc.setVisibility("pc".equals(mode) ? View.VISIBLE : View.GONE);
         rowStuckPc.setVisibility("offer".equals(mode) && stuckHeard != null && !stuckHeard.isEmpty() ? View.VISIBLE : View.GONE);
-        rowNote.setVisibility("note".equals(mode) ? View.VISIBLE : View.GONE);
-        rowNote2.setVisibility("note".equals(mode) ? View.VISIBLE : View.GONE);
         rowKakaoAllow.setVisibility(View.GONE);
         rowKakaoSum.setVisibility(View.GONE);
         rowDo.setVisibility(View.GONE);
@@ -4734,6 +4850,7 @@ public class CoachService extends AccessibilityService {
             card = new String[]{"bookfail", "시키기", "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")" + (r.pressed > 0 ? "\n예약 단추는 눌렀어요 — 앱의 예약 내역에서 확인해 주세요." : "")};
         } finally {
             planRunning = false;
+            runCmd = null;
             quick(false);
         }
         long took = (System.currentTimeMillis() - t0) / 1000;
@@ -5133,6 +5250,7 @@ public class CoachService extends AccessibilityService {
             card = new String[]{"talk", "시키기", "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")"};
         } finally {
             planRunning = false;
+            runCmd = null;
         }
         log("끝", card[0] + " · " + CoachPolicy.cut(card[2], 120));
         pcTalkAt = System.currentTimeMillis();
@@ -5250,6 +5368,7 @@ public class CoachService extends AccessibilityService {
             }
         } finally {
             planRunning = false;
+            runCmd = null;
         }
         log("끝", end);
         pcTalkAt = System.currentTimeMillis();
@@ -5569,18 +5688,24 @@ public class CoachService extends AccessibilityService {
         }, "coach-pc-stop").start();
     }
 
-    // ---------- 1.23 중요 카톡 미리보기 ----------
+    // ---------- 1.23 중요 카톡 미리보기 → 1.35 바로바로 (찰스님 "카톡 알림도 중요한 메시지면 바로바로 안내") ----------
+    // 말풍선과 따로 뜨는 카드라 일하는 중·물어보는 중에도 바로 보이고, 팁이나 결과와 서로 덮지 않는다.
 
-    private final List<CoachPolicy.KakaoNote> notes = new ArrayList<>();
+    private final List<CoachPolicy.KakaoNote> notes = new ArrayList<>(); // 아직 열거나 닫지 않은 중요 카톡 (다섯까지)
     private final java.util.LinkedHashMap<String, Long> noteSeen = new java.util.LinkedHashMap<>();
+    private final java.util.LinkedHashMap<String, List<Long>> lately = new java.util.LinkedHashMap<>(); // 1:1 로 연달아 온 때
     private CoachPolicy.KakaoNote noteCur;
     private boolean notesWaiting;
+    private LinearLayout noteBar;
+    private TextView nTitle, nText, nWhy;
+    private WindowManager.LayoutParams noteLp;
+    private android.content.BroadcastReceiver unlocked;
     private String analyzePkg = "";
-    static final long NOTE_SHOW_MS = 30_000;
+    static final long NOTE_SHOW_MS = 30_000, NOTE_URGENT_MS = 10 * 60_000L;
 
     /** 카톡 알림 → 보낸 사람·방·글을 꺼내 폰 안에서 중요도를 매긴다. 서버로 보내지 않고, 기록엔 글을 적지 않는다. */
     private void onNotice(AccessibilityEvent e, String pkg) {
-        if (!CoachPolicy.isKakao(pkg) || !kakaoAlert(this) || snoozed()) return;
+        if (!CoachPolicy.isKakao(pkg) || !kakaoAlert(this)) return;
         String who = "", room = "", text = "";
         boolean group = false;
         Object open = null;
@@ -5630,49 +5755,189 @@ public class CoachService extends AccessibilityService {
         if (at != null && now - at < 10 * 60_000L) return; // 같은 알림이 다시 옴 (다른 알림이 쌓이며 갱신)
         noteSeen.put(key, now);
         while (noteSeen.size() > 40) noteSeen.remove(noteSeen.keySet().iterator().next());
-        CoachPolicy.KakaoNote k = CoachPolicy.judgeKakao(who, room, text, group, kakaoList(this, "kakao_vip"), kakaoList(this, "kakao_mute"));
+        int run = 0;
+        if (!group && !who.isEmpty()) { // 3분 안에 연달아 온 말
+            List<Long> t = lately.remove(who);
+            if (t == null) t = new ArrayList<>();
+            t.add(now);
+            t.removeIf(x -> now - x > 180_000);
+            run = t.size();
+            lately.put(who, t);
+            while (lately.size() > 30) lately.remove(lately.keySet().iterator().next());
+        }
+        CoachPolicy.KakaoNote k = CoachPolicy.judgeKakao(who, room, text, group, kakaoList(this, "kakao_vip"), kakaoList(this, "kakao_mute"), run, kakaoLearned(this, group && !room.isEmpty() ? room : who));
         if (k == null) {
             log("카톡", "알림 글이 없음 (카톡 설정의 '메시지 미리보기'가 꺼져 있으면 판단 못 함)");
             return;
         }
-        log("카톡", "알림 " + (k.group ? "단톡" : "1:1") + " · " + k.score + "점 (" + String.join("·", k.why) + ") → " + (k.important ? "미리보기" : "넘김"));
-        if (!k.important) return;
+        k.at = now;
         k.open = open;
-        notes.add(k);
-        while (notes.size() > 5) notes.remove(0);
+        CoachPolicy.KakaoNote more = null; // 아직 안 보신 중요한 말에 이어서 온 말이면 같이 보여 준다 ('급해' → '○○병원이야')
+        for (CoachPolicy.KakaoNote o : notes) if (o.who.equals(k.who) && o.room.equals(k.room) && now - o.at < 5 * 60_000L) more = o;
+        boolean join = more != null && !k.why.contains("짧은 반응");
+        log("카톡", "알림 " + (k.group ? "단톡" : "1:1") + " · " + k.score + "점 (" + String.join("·", k.why) + ") → " + (join ? "앞 말에 이어서" : k.important ? "바로 알림" : "넘김"));
+        if (join) {
+            boolean louder = k.urgent() && !more.urgent();
+            String all = more.text + "\n" + k.text;
+            more.text = all.length() > 500 ? all.substring(all.length() - 500) : all;
+            more.at = now;
+            more.open = open == null ? more.open : open;
+            for (String w : k.why) if (!more.why.contains(w)) more.why.add(w);
+            if (louder) more.told = false;
+            notes.remove(more);
+            notes.add(more);
+        } else {
+            if (!k.important) return;
+            notes.add(k);
+            while (notes.size() > 5) notes.remove(0);
+        }
         notesWaiting = true;
         main.post(this::showNotes);
     }
 
-    /** 모아 둔 중요 카톡을 말풍선으로 (화면이 꺼져 있거나 일하는 중이면 다음 화면 이벤트 때). */
+    /** 화면이 꺼졌거나 잠금 화면이면 true (대화 글이 남에게 보이지 않게 — 풀면 바로 보여 준다). */
+    private boolean away() {
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        return pm != null && !pm.isInteractive() || km != null && km.isKeyguardLocked();
+    }
+
+    /** 화면을 켜거나 잠금을 풀면 그동안 온 중요 카톡을 바로 (시스템 방송이라 다른 앱에 열리지 않는다). */
+    private void watchUnlock() {
+        if (unlocked != null) return;
+        unlocked = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                if (notesWaiting) main.postDelayed(CoachService.this::showNotes, 300);
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_USER_PRESENT);
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        try {
+            registerReceiver(unlocked, f);
+        } catch (RuntimeException e) {
+            unlocked = null; // 다음 화면 이벤트 때 보여 준다
+        }
+    }
+
+    private void buildNoteBar() {
+        if (noteBar != null) return;
+        int ink = Color.rgb(15, 23, 42), gray = Color.rgb(100, 116, 139), soft = Color.rgb(241, 245, 249);
+        noteBar = new LinearLayout(this);
+        noteBar.setOrientation(LinearLayout.VERTICAL);
+        noteBar.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(255, 251, 235));
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(2), CoachPolicy.TIP);
+        noteBar.setBackground(bg);
+        noteBar.setElevation(dp(10));
+        nTitle = new TextView(this);
+        nTitle.setTextSize(14);
+        nTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        nTitle.setTextColor(ink);
+        nTitle.setMaxLines(2);
+        noteBar.addView(nTitle);
+        nText = new TextView(this);
+        nText.setTextSize(15);
+        nText.setTextColor(ink);
+        nText.setMaxLines(6);
+        nText.setMovementMethod(new ScrollingMovementMethod());
+        nText.setPadding(0, dp(3), 0, dp(2));
+        noteBar.addView(nText);
+        nWhy = new TextView(this);
+        nWhy.setTextSize(11.5f);
+        nWhy.setTextColor(gray);
+        noteBar.addView(nWhy);
+        LinearLayout r = row();
+        r.addView(pill("💬 열기", Color.WHITE, Color.rgb(37, 99, 235), v -> openNote()));
+        r.addView(pill("🔊 듣기", ink, soft, v -> speakText(nTitle.getText() + ". " + nText.getText())));
+        r.addView(pill("✕ 닫기", ink, soft, v -> closeNote()));
+        noteBar.addView(r);
+        LinearLayout r2 = row();
+        r2.addView(pill("⭐ 이 사람 늘 알림", ink, soft, v -> markNote(true)));
+        r2.addView(pill("🔕 이 방 알림 끔", ink, soft, v -> markNote(false)));
+        noteBar.addView(r2);
+        noteBar.setOnTouchListener((v, e) -> {
+            main.removeCallbacks(noteHide); // 읽는 중이면 사라지지 않게
+            return false;
+        });
+        noteLp = overlayLp(Math.min(getResources().getDisplayMetrics().widthPixels - dp(20), dp(360)), ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private boolean noteUp() {
+        return noteBar != null && noteBar.getParent() != null;
+    }
+
+    private final Runnable noteHide = () -> { // 시간이 지나 접힘 — 안 보신 것은 얼굴의 💬 로 남는다
+        dropNoteBar();
+        refreshRing();
+    };
+
+    private void dropNoteBar() {
+        main.removeCallbacks(noteHide);
+        if (!noteUp()) return;
+        try {
+            wm.removeView(noteBar);
+        } catch (RuntimeException ignored) {
+            // 이미 사라짐
+        }
+    }
+
+    /** 아직 안 보신 중요 카톡을 바로. 화면이 꺼졌거나 잠겨 있으면 풀 때, 쉬는 중이면 급한 것만 (나머지는 쉬기가 끝난 뒤). */
     private void showNotes() {
-        if (notes.isEmpty() || face == null) {
+        if (notes.isEmpty() || face == null || wm == null) {
             notesWaiting = false;
             return;
         }
-        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-        if (planRunning || confirmQ != null || teaching || (pm != null && !pm.isInteractive())) {
-            setRing("tip");
-            return; // notesWaiting 그대로
+        CoachPolicy.KakaoNote k = notes.get(notes.size() - 1);
+        if (away() || snoozed() && !k.urgent()) {
+            notesWaiting = true;
+            refreshRing();
+            return;
         }
         notesWaiting = false;
-        CoachPolicy.KakaoNote k = notes.get(notes.size() - 1);
         noteCur = k;
-        buildBalloon();
-        bTitle.setText("💬 중요 카톡 · " + k.who + (k.group && !k.room.isEmpty() && !k.room.equals(k.who) ? " (" + k.room + ")" : ""));
-        StringBuilder b = new StringBuilder(CoachPolicy.cut(k.text, 300));
-        for (int i = notes.size() - 2; i >= 0 && i >= notes.size() - 3; i--) {
+        buildNoteBar();
+        nTitle.setText((k.urgent() ? "🚨 " : "💬 ") + "중요 카톡 · " + k.who + (k.group && !k.room.isEmpty() && !k.room.equals(k.who) ? " (" + k.room + ")" : ""));
+        StringBuilder b = new StringBuilder(k.text.length() > 400 ? "…" + k.text.substring(k.text.length() - 400) : k.text);
+        for (int i = notes.size() - 2; i >= 0 && i >= notes.size() - 4; i--) {
             CoachPolicy.KakaoNote o = notes.get(i);
-            b.append("\n· ").append(o.who).append(": ").append(CoachPolicy.cut(o.text, 60));
+            b.append("\n· ").append(o.who).append(": ").append(CoachPolicy.cut(o.text.replace('\n', ' '), 60));
         }
+        nText.setText(b);
+        nText.scrollTo(0, 0);
+        nWhy.setText("왜: " + String.join("·", k.why) + " — 폰 안에서만 판단해요 (서버로 안 보냄)");
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        boolean high = balloon != null && balloon.getParent() != null && faceLp != null && faceLp.y <= m.heightPixels / 2; // 말풍선이 위에 있으면 아래에
+        noteLp.gravity = (high ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL;
+        noteLp.y = high ? dp(120) : dp(104); // 카톡 자체의 위쪽 알림을 덮지 않게 그 아래
+        try {
+            if (noteUp()) wm.updateViewLayout(noteBar, noteLp);
+            else wm.addView(noteBar, noteLp);
+        } catch (RuntimeException e) {
+            log("카톡", "카드를 띄우지 못함 (" + e.getClass().getSimpleName() + ")");
+            return;
+        }
+        if (!k.told) noteBar.performHapticFeedback(android.os.Build.VERSION.SDK_INT >= 30 ? android.view.HapticFeedbackConstants.CONFIRM : android.view.HapticFeedbackConstants.LONG_PRESS);
+        k.told = true;
+        main.removeCallbacks(noteHide);
+        main.postDelayed(noteHide, k.urgent() ? NOTE_URGENT_MS : NOTE_SHOW_MS);
+        refreshRing();
+    }
+
+    /** ✕: 다 본 것. 이 사람·방을 거듭 닫기만 하시면 가벼운 말은 덜 알린다 (급한 말은 그래도 알린다). */
+    private void closeNote() {
+        if (noteCur != null && !noteCur.urgent()) kakaoLearn(this, noteCur.group && !noteCur.room.isEmpty() ? noteCur.room : noteCur.who, -1);
+        clearNotes();
+    }
+
+    private void clearNotes() {
         notes.clear();
-        bText.setText(b);
-        bText.scrollTo(0, 0);
-        bAction.setText("왜: " + String.join("·", k.why) + " — 폰 안에서만 판단 (서버로 안 보냄)");
-        bAction.setVisibility(View.VISIBLE);
-        showBalloon("note");
-        setRing("tip");
-        main.postDelayed(autoHide, NOTE_SHOW_MS);
+        noteCur = null;
+        notesWaiting = false;
+        dropNoteBar();
+        refreshRing();
     }
 
     /** 1.24 [📝 이 방 요약]·[💬 요약 + 답장 초안]: 지금 열린 카톡 방을 '이 채팅방 요약해 줘'와 같은 길로 (찰스님이 누른 것 = 직접 시킨 일). */
@@ -5687,9 +5952,17 @@ public class CoachService extends AccessibilityService {
         });
     }
 
-    /** [💬 열기] 그 채팅방 (알림의 열기, 안 되면 카톡 앱). */
+    /** [💬 열기] 그 채팅방 (알림의 열기, 안 되면 카톡 앱). 시킨 일을 하는 중이면 망치지 않게 끝나자마자 연다. */
     private void openNote() {
-        hideBalloon();
+        main.removeCallbacks(openLater);
+        if (planRunning) {
+            nWhy.setText("⏳ 하던 일이 끝나면 바로 열어 드릴게요");
+            main.removeCallbacks(noteHide);
+            main.postDelayed(openLater, 600);
+            return;
+        }
+        if (noteCur != null) kakaoLearn(this, noteCur.group && !noteCur.room.isEmpty() ? noteCur.room : noteCur.who, 3);
+        dropNoteBar();
         boolean ok = false;
         if (noteCur != null && noteCur.open instanceof android.app.PendingIntent) {
             try {
@@ -5714,7 +5987,12 @@ public class CoachService extends AccessibilityService {
                 }
             }
         }
+        if (noteCur != null) notes.remove(noteCur); // 나머지는 얼굴의 💬 로 남는다
+        noteCur = null;
+        refreshRing();
     }
+
+    private final Runnable openLater = this::openNote;
 
     /** [⭐ 이 사람 늘 알림] / [🔕 이 방 알림 끔] — 폰에만 저장. */
     private void markNote(boolean vip) {
@@ -5723,9 +6001,84 @@ public class CoachService extends AccessibilityService {
         String name = vip ? k.who : (k.group && !k.room.isEmpty() ? k.room : k.who);
         kakaoListPut(this, vip ? "kakao_vip" : "kakao_mute", name, true);
         log("카톡", vip ? "늘 알림에 더함" : "알림 끔에 더함");
-        showMessage(vip ? "⭐ 늘 알려 드릴게요" : "🔕 알림 끔", vip ? "'" + name + "'의 카톡은 내용이 짧아도 미리보기를 띄워요." : "'" + name + "' 카톡은 미리보기를 띄우지 않아요.", true);
-        bAction.setText("코치 설정의 '중요 카톡 미리보기'에서 지울 수 있어요");
-        bAction.setVisibility(View.VISIBLE);
+        Toast.makeText(this, vip ? "⭐ '" + name + "'의 카톡은 짧아도 늘 바로 알려 드려요 (코치 화면에서 지울 수 있어요)" : "🔕 '" + name + "' 카톡은 알리지 않아요 (코치 화면에서 지울 수 있어요)", Toast.LENGTH_LONG).show();
+        if (vip) nWhy.setText("⭐ 늘 알림에 넣었어요");
+        else clearNotes();
+    }
+
+    // ---------- 1.35 폰이 스스로 짚어 주는 제안 (판단은 CoachIdea) ----------
+
+    private CoachIdea.Idea ideaUp, lastIdea; // 지금 말풍선에 있는 제안 · 접힌 제안 (얼굴을 누르면 다시)
+    private boolean tipUp;       // 말풍선에 있는 것이 제안·팁인지 (결과·물음이 아니라)
+    private String tipKind = ""; // 그 종류 — 누르고 닫으신 것을 세려고
+    private long ideaAt, balloonAt;
+    private final List<String> toldTips = new ArrayList<>(); // 이미 한 말 (열 개, 폰이 켜져 있는 동안만)
+    private List<String> analyzeTexts = new ArrayList<>();
+
+    private Map<String, CoachIdea.Stat> ideaStats() {
+        return CoachIdea.stats(prefs(this).getString("idea_stats", ""));
+    }
+
+    private void saveIdeas(Map<String, CoachIdea.Stat> m) {
+        prefs(this).edit().putString("idea_stats", CoachIdea.json(m)).apply();
+    }
+
+    /** 제안을 누르셨는지·닫으셨는지 센다 → 닫으신 종류는 점점 뜸하게. */
+    private void reacted(int how) {
+        if (!tipUp || tipKind.isEmpty()) return;
+        Map<String, CoachIdea.Stat> m = ideaStats();
+        CoachIdea.react(m, tipKind, how, System.currentTimeMillis());
+        saveIdeas(m);
+        tipKind = "";
+    }
+
+    private void shown(String kind, String key) {
+        Map<String, CoachIdea.Stat> m = ideaStats();
+        CoachIdea.react(m, kind, CoachIdea.SHOWN, System.currentTimeMillis());
+        if (!key.isEmpty()) CoachIdea.said(m, key, System.currentTimeMillis());
+        saveIdeas(m);
+        tipKind = kind;
+    }
+
+    private List<CoachIdea.Idea> findIdeas(String pkg) {
+        boolean home = pkg.equals(homePkg());
+        List<CoachMemo.Route> ro = routes(this);
+        List<CoachMemo.Spot> sp = spots(this);
+        if (!CoachIdea.worth(pkg, label(pkg), home, ro, sp)) return new ArrayList<>();
+        return CoachIdea.ideas(pkg, label(pkg), home, cells(appRoot(), new ArrayList<>()), CoachPolicy.fileApp(pkg) ? fileRows() : null, ro, sp, System.currentTimeMillis());
+    }
+
+    /** 화면이 멈췄을 때: 폰이 바로 짚어 줄 것이 있으면 보여 주고 true (PC 에 묻지 않는다). */
+    private boolean idea(String pkg) {
+        long now = System.currentTimeMillis();
+        if (pkg.isEmpty() || now - ideaAt < 4000 || CoachPolicy.blockedForWatch(pkg, label(pkg)) || CoachPolicy.messenger(pkg, label(pkg))) return false;
+        ideaAt = now;
+        Map<String, CoachIdea.Stat> st = null;
+        for (CoachIdea.Idea i : findIdeas(pkg)) {
+            if (st == null) st = ideaStats();
+            if (!CoachIdea.may(st, i.kind, now) || !CoachIdea.fresh(st, i.key, now)) continue;
+            showIdea(i, true);
+            return true;
+        }
+        return false;
+    }
+
+    private void showIdea(CoachIdea.Idea i, boolean auto) {
+        buildBalloon();
+        bTitle.setText(i.title);
+        bText.setText(i.text);
+        bText.scrollTo(0, 0);
+        bAction.setVisibility(View.GONE);
+        showBalloon("main");
+        tipUp = true;
+        ideaUp = lastIdea = i;
+        tipShown = null;
+        rowDo.setVisibility(planRunning ? View.GONE : View.VISIBLE);
+        setRing("tip");
+        shown(i.kind, auto ? i.key : "");
+        if (!auto) return;
+        log("제안", "폰이 짚음 — " + i.kind); // 파일·상품 이름은 적지 않는다
+        main.postDelayed(autoHide, TIP_SHOW_MS + 5000);
     }
 
     private void showTip(CoachPolicy.Tip t, boolean autoShown) {
@@ -5736,6 +6089,8 @@ public class CoachService extends AccessibilityService {
         bAction.setText(t.action.isEmpty() ? "" : "👉 " + t.action);
         bAction.setVisibility(t.action.isEmpty() ? View.GONE : View.VISIBLE);
         showBalloon("main");
+        tipUp = true;
+        lastIdea = null;
         tipShown = t;
         rowDo.setVisibility(t.action.isEmpty() || planRunning ? View.GONE : View.VISIBLE);
         if (autoShown) main.postDelayed(autoHide, TIP_SHOW_MS);
@@ -5775,7 +6130,8 @@ public class CoachService extends AccessibilityService {
     private void removeOverlay() {
         main.removeCallbacks(autoHide);
         main.removeCallbacks(settle);
-        for (View v : new View[]{balloon, face}) {
+        main.removeCallbacks(noteHide);
+        for (View v : new View[]{noteBar, balloon, face}) {
             if (v != null && v.getParent() != null) {
                 try {
                     wm.removeView(v);
@@ -5784,6 +6140,7 @@ public class CoachService extends AccessibilityService {
                 }
             }
         }
+        noteBar = null;
         balloon = null;
         face = null;
     }
@@ -5794,7 +6151,10 @@ public class CoachService extends AccessibilityService {
         prefs(this).edit().putLong("snooze_until", System.currentTimeMillis() + SNOOZE_MS).apply();
         hideBalloon();
         setRing("rest");
-        main.postDelayed(this::refreshRing, SNOOZE_MS + 1000);
+        main.postDelayed(() -> {
+            refreshRing();
+            if (notesWaiting) showNotes();
+        }, SNOOZE_MS + 1000);
     }
 
     // ---------- 1.14 배우기 ----------
@@ -6088,7 +6448,6 @@ public class CoachService extends AccessibilityService {
                     end = "■ 멈췄어요.";
                     break;
                 }
-                waitSettle();
                 String fg = currentPkg();
                 if (!st.pkg.equals(fg)) {
                     for (int k = 0; k < 8 && !st.pkg.equals(fg); k++) { // 앞 단계로 화면이 넘어가는 중일 수 있다
@@ -6103,8 +6462,7 @@ public class CoachService extends AccessibilityService {
                             } catch (RuntimeException ignored) {
                                 // 못 엶
                             }
-                            sleep(1200);
-                            waitSettle();
+                            arrive(st.pkg, 350, 4000);
                         }
                     }
                 }
@@ -6132,11 +6490,13 @@ public class CoachService extends AccessibilityService {
                         break;
                     }
                 }
+                String was = lookNowText();
                 if (!press(n, rc.centerX(), rc.centerY(), "long_click".equals(st.type))) {
                     handOver = true;
                     break;
                 }
-                if (!sleep(700)) end = "■ 멈췄어요.";
+                until(was, 80, 1200); // 1.35 정해진 시간을 쉬지 않고 화면이 바뀌는 대로
+                if (planStop) end = "■ 멈췄어요.";
             }
             if (end == null && handOver) {
                 extraHint = r.hint();
@@ -6149,6 +6509,7 @@ public class CoachService extends AccessibilityService {
             end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
         } finally {
             planRunning = false;
+            runCmd = null;
             extraHint = null;
         }
         final String fin = end;
@@ -6178,10 +6539,12 @@ public class CoachService extends AccessibilityService {
     private AccessibilityNodeInfo findStep(CoachPolicy.Step st) {
         for (int pass = 0; pass < 4; pass++) {
             AccessibilityNodeInfo n = findStepOnce(st);
+            for (long t0 = System.currentTimeMillis(), quiet = pass == 0 ? 1500 : 0; n == null && !planStop && System.currentTimeMillis() - t0 < quiet; n = findStepOnce(st)) if (!sleep(POLL_MS)) return null; // 아직 뜨는 중일 수 있다
             if (n != null || planStop) return n;
             if (pass < 3) {
+                String was = lookNowText();
                 scroll("down");
-                if (!sleep(600)) return null;
+                if (!until(was, 60, 700) && planStop) return null;
             }
         }
         return null;
@@ -6250,7 +6613,24 @@ public class CoachService extends AccessibilityService {
     /** 팁의 [▶ 이대로 해 줘]: 팁이 말한 할 일을 지금 화면에서 시킨다 (찰스님이 누른 것 = 직접 시킨 일). */
     private void doTip() {
         CoachPolicy.Tip t = tipShown;
-        if (t == null || planRunning) return;
+        CoachIdea.Idea i = ideaUp;
+        if (planRunning || t == null && i == null) return;
+        reacted(CoachIdea.DONE);
+        if (i != null) { // 1.35 폰이 짚은 일: 찰스님이 누르신 것이라 직접 시키신 말로
+            lastIdea = null;
+            hideBalloon();
+            showRunning("▶ " + CoachPolicy.cut(i.say, 80));
+            plan.post(() -> {
+                if (!i.pc) {
+                    runGoal(i.say);
+                    return;
+                }
+                CoachLog.start(this, i.say);
+                begin(i.say);
+                startPc(CoachPc.ASK, i.say);
+            });
+            return;
+        }
         String g = CoachPolicy.cut(t.action.isEmpty() ? t.title : t.action, CoachPolicy.GOAL_MAX);
         if (g.isEmpty()) return;
         hideBalloon();
@@ -7419,6 +7799,7 @@ public class CoachService extends AccessibilityService {
             end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
         } finally {
             planRunning = false;
+            runCmd = null;
         }
         log("끝", end);
         final String fin = end, note = localNote;
@@ -8117,8 +8498,11 @@ public class CoachService extends AccessibilityService {
 
     /** 🔊 듣기 — 누를 때만 읽어 준다 (여성 목소리 우선, TtsPick). */
     private void speak() {
-        String text = (bTitle == null ? "" : bTitle.getText() + ". ") + (bText == null ? "" : bText.getText());
-        text = text.replaceAll("[\\p{So}\\p{Cn}]", "").trim();
+        speakText((bTitle == null ? "" : bTitle.getText() + ". ") + (bText == null ? "" : bText.getText()));
+    }
+
+    private void speakText(String said) {
+        String text = said.replaceAll("[\\p{So}\\p{Cn}]", "").trim();
         if (text.isEmpty()) return;
         if (tts == null) {
             ttsPending = text;

@@ -1210,7 +1210,7 @@ def write_coach_resources(w):
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
-    android:notificationTimeout="300" />
+    android:notificationTimeout="0" />
 """)
     w("values/coach_strings.xml", f"""<?xml version="1.0" encoding="utf-8"?>
 <resources>
