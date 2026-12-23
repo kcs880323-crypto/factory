@@ -25,7 +25,8 @@ final class CoachThink {
     static final class Mem {
         final Set<String> tried = new HashSet<>();
         final List<String> did = new ArrayList<>();
-        int asks, dead, waits;
+        int asks, dead, waits, ways; // ways = 1.36 안 눌리는 단추에 다른 방법을 해 본 차례 수
+        String way = ""; // 1.36 이 일에서 된 방법 (같은 앱의 다음 단추에는 이것부터)
         String why = ""; // AI 가 '안 된다'고 한 까닭
 
         void note(String s) {
@@ -160,6 +161,181 @@ final class CoachThink {
         if (scrollable) l.add(DOWN);
         for (String x : l) if (m.tried.add(screen + "|폰|" + x)) return x;
         return "";
+    }
+
+    // ---------- 1.36 (찰스님 "한번도 해본적없던걸 요청해도 할수있는 능력이 있는거야?") 눌러도 그대로인 단추 ----------
+
+    static final String MID = "화면 가운데로 옮겨서", OUTER = "바깥 칸", INNER = "안쪽 단추", SLOW = "조금 길게", LEFT = "왼쪽 자리", RIGHT = "오른쪽 자리";
+
+    /** 해 볼 방법 하나: node ≥ 0 이면 그 칸에 접근성 누르기, 아니면 (x, y)를 ms 동안 손가락으로. mid = 먼저 화면 가운데로 옮긴다. */
+    static final class Way {
+        final String why;
+        int node = -1, x, y, ms = 60;
+        boolean mid;
+
+        Way(String why) {
+            this.why = why;
+        }
+    }
+
+    private static final Pattern OPENS = Pattern.compile("arrow|open|detail|enter|next|title|content|item|card|link|text|label", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 접근성으로도, 한가운데를 손가락으로도 눌러 봤는데 화면이 그대로인 칸(at)에 더 해 볼 것들을 차례로. scrolls = 그 칸이 넘기는 목록 안에 있음, first = 지난번에 된 방법 (맨 앞으로).
+     * 같은 줄 안에서만 고르고, 그 자리에 다른 단추가 있으면 뺀다 (줄 끝의 '더보기'·'삭제'·♥를 누르지 않게).
+     */
+    static List<Way> ways(List<CoachStep.Cell> c, int at, int W, int H, boolean scrolls, String first) {
+        List<Way> out = new ArrayList<>();
+        CoachStep.Cell x = c.get(at);
+        int hit = at, row = row(c, at, H); // hit = 이미 눌러 본 칸 (그 글이 든, 누를 수 있는 가장 안쪽 칸)
+        while (hit >= 0 && !c.get(hit).own) hit = c.get(hit).up;
+        CoachStep.Cell r = c.get(row);
+        boolean under = CoachStep.covered(c, at) || CoachStep.barred(c, at) || scrolls && x.cy() > H * 0.93;
+        if (scrolls && under) add(out, MID, -1, 0, 0, 60, true);
+        for (int p = hit < 0 ? -1 : c.get(hit).up; p >= 0; p = c.get(p).up) if (c.get(p).own) {
+            if (c.get(p).h() <= H * 0.3) add(out, OUTER, p, 0, 0, 60, false);
+            break;
+        }
+        for (int k = row + 1, in = 0; k < c.size() && in < 2; k++) {
+            CoachStep.Cell y = c.get(k);
+            if (k == at || k == hit || !y.own || !inside(c, k, row)) continue;
+            boolean same = !y.s().isEmpty() && !x.s().isEmpty() && (x.s().contains(y.s()) || y.s().contains(x.s()));
+            if (!same && !(y.s().isEmpty() && OPENS.matcher(y.id).find())) continue;
+            add(out, INNER, k, 0, 0, 60, false);
+            in++;
+        }
+        if (!under && free(c, at, x.cx(), x.cy())) add(out, SLOW, -1, x.cx(), x.cy(), 190, false);
+        if (!under && r.w() > W * 0.35) for (int k = 0; k < 2; k++) {
+            int px = k == 0 ? r.l + (int) (r.w() * 0.14) : r.r - (int) (r.w() * 0.14);
+            if (Math.abs(px - x.cx()) > W * 0.08 && free(c, at, px, x.cy())) add(out, k == 0 ? LEFT : RIGHT, -1, px, x.cy(), 90, false);
+        }
+        if (scrolls && !under && (x.cy() < H * 0.3 || x.cy() > H * 0.65)) add(out, MID, -1, 0, 0, 60, true);
+        for (int k = 1; k < out.size(); k++) if (out.get(k).why.equals(first)) out.add(0, out.remove(k));
+        return out;
+    }
+
+    /** 그 글이 든 한 줄: 누를 수 있는 바깥 칸 가운데 줄이라고 할 만큼 낮은 가장 큰 것 (없으면 그 칸). */
+    private static int row(List<CoachStep.Cell> c, int at, int H) {
+        int most = (int) Math.min(H * 0.3, Math.max(c.get(at).h() * 5, H * 0.12)), row = at;
+        for (int p = c.get(at).up; p >= 0 && c.get(p).h() <= most; p = c.get(p).up) if (c.get(p).own) row = p;
+        return row;
+    }
+
+    /** 누른 줄의 위아래 (effect 에서 볼 띠). */
+    static int[] band(List<CoachStep.Cell> c, int at, int H) {
+        CoachStep.Cell x = c.get(at), r = c.get(row(c, at, H));
+        return new int[]{Math.min(r.t, x.t - x.h() / 2), Math.max(r.b, x.b + x.h() / 2)};
+    }
+
+    /** 안내 창(화면을 덮은 막이나 다른 단추) 뒤에 깔린 칸인지. */
+    static boolean behind(List<CoachStep.Cell> c, int at) {
+        int l = Integer.MAX_VALUE, t = l, r = 0, b = 0; // 앱이 화면보다 좁게 뜬 때도 있어 (접는 폰·나눈 화면) 화면 크기가 아니라 칸들이 놓인 넓이로 본다
+        for (CoachStep.Cell x : c) {
+            l = Math.min(l, x.l);
+            t = Math.min(t, x.t);
+            r = Math.max(r, x.r);
+            b = Math.max(b, x.b);
+        }
+        for (int i = at + 1; i < c.size(); i++) if (c.get(i).own && c.get(i).w() >= (r - l) * 0.95 && c.get(i).h() >= (b - t) * 0.85 && !inside(c, i, at)) return true;
+        return CoachStep.covered(c, at);
+    }
+
+    private static final Pattern TOLD = Pattern.compile("(했|됐|되었|하였|껐|켰|담았|담겼|열었|보냈|넣었|지웠|뺐)(어요|습니다|음)|(완료|추가됨|저장됨|복사됨|해제됨)[.!]?$");
+
+    private static Set<String> texts(List<CoachStep.Cell> c) {
+        Set<String> out = new HashSet<>();
+        for (CoachStep.Cell x : c) {
+            String t = (x.text + "/" + x.desc).replaceAll("[0-9]+", "").replaceAll("\\s+", " ").trim();
+            if (t.length() > 1) out.add(t);
+        }
+        return out;
+    }
+
+    private static final Pattern TIMEY = Pattern.compile("\\d{1,2}:\\d{2}|\\d+ ?(초|분|시간|%)|남음|전$|ago$|보는 ?중|보고 ?있");
+
+    private static String mark(CoachStep.Cell y) {
+        String s = y.s();
+        return (TIMEY.matcher(s).find() ? s.replaceAll("[0-9]+", "#") : s) + "@" + y.l / 12 + "," + y.t / 12 + (y.on ? "+" : "") + (y.enabled ? "" : "!");
+    }
+
+    private static String inside(List<CoachStep.Cell> c, int[] band) {
+        StringBuilder b = new StringBuilder();
+        for (CoachStep.Cell y : c) if (y.cy() >= band[0] && y.cy() < band[1]) b.append(mark(y)).append('\n');
+        return b.toString();
+    }
+
+    private static CoachStep.Cell over(CoachStep.Cell a, List<CoachStep.Cell> l) {
+        for (CoachStep.Cell b : l) if (Math.min(a.r, b.r) > Math.max(a.l, b.l) && Math.min(a.b, b.b) > Math.max(a.t, b.t)) return b;
+        return null;
+    }
+
+    /** 몇 칸의 글만 제자리에서 바뀜 (저절로 돌아가는 광고): 새로 생긴 칸과 없어진 칸이 같은 자리에 있고 넷까지. 숫자만 바뀐 것('좋아요 12' → '13')은 눌린 것이라 아니다. */
+    private static boolean inPlace(List<CoachStep.Cell> come, List<CoachStep.Cell> gone) {
+        if (come.isEmpty() || gone.isEmpty() || come.size() > 4 || gone.size() > 4) return false;
+        for (CoachStep.Cell y : come) {
+            CoachStep.Cell g = over(y, gone);
+            if (g == null || TOLD.matcher(y.s()).find() || y.s().replaceAll("[0-9]+", "").equals(g.s().replaceAll("[0-9]+", ""))) return false;
+        }
+        for (CoachStep.Cell y : gone) if (over(y, come) == null) return false;
+        return true;
+    }
+
+    /**
+     * 누른 것이 먹혔는지: 2 = 화면이 넘어감, 1 = 누른 줄이나 숫자가 달라졌거나 알림·새 글이 뜸 (이미 된 것일 수 있어 또 누르지 않는다 — ♥를 두 번 눌러 되돌리지 않게),
+     * 0 = 그대로 (다른 자리에서 저절로 바뀌는 광고·시계는 세지 않는다). band = 누른 줄의 위아래 (null = 줄은 보지 않음).
+     */
+    static int effect(List<CoachStep.Cell> was, List<CoachStep.Cell> now, int[] band) {
+        Set<String> a = new HashSet<>(), b = new HashSet<>();
+        for (CoachStep.Cell y : was) a.add(mark(y));
+        for (CoachStep.Cell y : now) b.add(mark(y));
+        if (a.equals(b)) return 0;
+        List<CoachStep.Cell> come = new ArrayList<>(), gone = new ArrayList<>();
+        for (CoachStep.Cell y : now) if (!a.contains(mark(y))) come.add(y);
+        for (CoachStep.Cell y : was) if (!b.contains(mark(y))) gone.add(y);
+        if ((band == null || inside(was, band).equals(inside(now, band))) && inPlace(come, gone)) return 0;
+        return CoachPc.sameScreen(texts(was), texts(now)) ? 1 : 2;
+    }
+
+    /** 같은 글의 칸 가운데 (cx, cy)에 가장 가까운 것 (far 보다 멀면 -1). 글이 없는 단추는 글 없는 단추끼리. */
+    static int near(List<CoachStep.Cell> c, String label, int cx, int cy, int far) {
+        int best = -1, d = far;
+        for (int i = 0; i < c.size(); i++) {
+            CoachStep.Cell x = c.get(i);
+            if (!x.s().equals(label) || label.isEmpty() && !x.own) continue;
+            int e = Math.abs(x.cy() - cy) + Math.abs(x.cx() - cx) / 2;
+            if (e < d || e == d && best < 0) {
+                best = i;
+                d = e;
+            }
+        }
+        return best;
+    }
+
+    private static void add(List<Way> out, String why, int node, int x, int y, int ms, boolean mid) {
+        Way w = new Way(why);
+        w.node = node;
+        w.x = x;
+        w.y = y;
+        w.ms = ms;
+        w.mid = mid;
+        out.add(w);
+    }
+
+    private static boolean inside(List<CoachStep.Cell> c, int k, int row) {
+        for (int p = c.get(k).up; p >= 0; p = c.get(p).up) if (p == row) return true;
+        return false;
+    }
+
+    /** 그 점을 누르면 이 줄이 받는지: 다른 이름의 단추(줄 안의 '⋮'나 위에 얹힌 막대)가 거기 없어야 한다. */
+    private static boolean free(List<CoachStep.Cell> c, int at, int px, int py) {
+        int row = at; // 이 글을 감싸는 가장 바깥 칸보다 뒤에 나온 것만 그 위에 얹힌 것
+        while (c.get(row).up >= 0) row = c.get(row).up;
+        for (int k = row + 1; k < c.size(); k++) {
+            CoachStep.Cell y = c.get(k);
+            if (k == at || !y.own && !y.edit || px < y.l || px >= y.r || py < y.t || py >= y.b || inside(c, at, k)) continue;
+            return false;
+        }
+        return true;
     }
 
     /** 끝내 못 했을 때 찰스님께 할 말: 무엇이 막혔고 무엇을 해 봤는지. */

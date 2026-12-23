@@ -260,12 +260,14 @@ final class CoachMemo {
         int was; // 켜고 끄는 단추: 누르기 전에 1 켜져 있었음, -1 꺼져 있었음, 0 그런 단추가 아님
         int slot; // 1 = text 가 시킨 말 속의 바뀔 수 있는 말
         boolean enter; // 1.36 글을 넣고 자판의 검색까지 누름
+        String way = ""; // 1.36 보통 누르기가 안 먹어 다른 방법으로 눌렀으면 그 방법 (CoachThink.ways)
 
         JSONObject json() {
             JSONObject o = new JSONObject();
             try {
                 o.put("t", type).put("p", pkg).put("l", label).put("x", text).put("d", desc).put("i", id).put("w", was).put("s", slot).put("r", dir);
                 if (enter) o.put("e", true);
+                if (!way.isEmpty()) o.put("y", way);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -286,6 +288,7 @@ final class CoachMemo {
             a.was = o.optInt("w", 0);
             a.slot = o.optInt("s", 0);
             a.enter = o.optBoolean("e", false);
+            a.way = CoachPolicy.cut(o.optString("y", ""), 20);
             return a;
         }
 
@@ -457,7 +460,10 @@ final class CoachMemo {
             if (a.type.endsWith("click")) {
                 if (a.target().isEmpty() || RISK.matcher(a.text + " " + a.desc).find()) return null;
                 Act p = l.isEmpty() ? null : l.get(l.size() - 1);
-                if (p != null && p.type.equals(a.type) && p.target().equals(a.target()) && p.pkg.equals(a.pkg) && a.was == 0) continue; // 안 눌려서 두 번 누른 것
+                if (p != null && p.type.equals(a.type) && p.target().equals(a.target()) && p.pkg.equals(a.pkg) && a.was == 0) { // 안 눌려서 두 번 누른 것
+                    if (!a.way.isEmpty()) p.way = a.way;
+                    continue;
+                }
             }
             if ("type".equals(a.type)) {
                 if (a.text.isEmpty() || !flat(said.toLowerCase()).contains(flat(a.text.toLowerCase()))) return null;

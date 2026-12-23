@@ -9,7 +9,7 @@ import java.util.*;
  */
 public class AppsApp implements Phone {
     static final int W = 1080, H = 2340;
-    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo";
+    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky";
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
     public String app = HOME, typed = "", next;
@@ -19,6 +19,13 @@ public class AppsApp implements Phone {
     public boolean ime = true; // 1.36 자판의 검색이 먹는지
     public int slow = 300; // 1.36 검색 화면이 뜨는 데 걸리는 시간
     public Runnable event = () -> { };
+    /** 1.36 처음 보는 날씨 앱의 고집 센 줄: slow 조금 길게 눌러야 · left 왼쪽만 눌림 · outer 바깥 칸의 누르기만 · bar 아래 막대에 깔림 · hand 사람 손만 · cover 안내 창이 덮음 · late 1.7초 뒤에 열림 · tiny 눌리는데 글 하나만 바뀜. 빈 글이면 보통 줄 */
+    public String stub = "";
+    int sky, hearts; // 목록을 넘긴 만큼 · tiny 가 눌린 횟수
+    boolean told2; // cover 의 안내 창을 닫았는지
+    public boolean banner; // 위에서 광고 글이 저절로 바뀌는 화면
+    long fingerMs = -1; // 지금 손가락이면 누른 시간
+    int fingerX, fingerY;
     String nextApp;
     long nextAt;
 
@@ -27,6 +34,90 @@ public class AppsApp implements Phone {
         at.put(TUBE, "main");
         at.put(SET, "main");
         at.put(MEMO, "main");
+        at.put(SKY, "main");
+    }
+
+    /** 찰스님이 손으로 그 줄을 누름. */
+    public synchronized void hand() {
+        ev.add("찰스님이 '부산'을 직접 누름");
+        go(SKY, "detail", 300);
+    }
+
+    private boolean stubborn(String city, String how) {
+        boolean finger = fingerMs >= 0;
+        if (!city.equals("부산")) {
+            ev.add("⚠ 다른 줄 '" + city + "' 누름");
+            return true;
+        }
+        boolean ok = stub.isEmpty() || stub.equals("cover") && told2 || stub.equals("late") || stub.equals("slow") && fingerMs >= 120 || stub.equals("left") && finger && fingerX < W * 0.3 || stub.equals("outer") && how.equals("card") && !finger || stub.equals("bar") && finger && fingerY < 2140;
+        if (stub.equals("tiny")) hearts++;
+        ev.add((finger ? "손가락(" + fingerMs + "ms, x" + fingerX + ")" : "접근성") + "으로 '부산' " + (ok ? "열림" : stub.equals("tiny") ? "♥ " + hearts : "안 먹힘"));
+        if (ok) go(SKY, "detail", stub.equals("late") ? 1700 : 300);
+        return true;
+    }
+
+    private void weather(String p) {
+        if (!p.equals("main")) {
+            button("뒤로", "back", 0, 110, () -> go(SKY, "main", 250));
+            top.add(node("부산 · 9도 · 구름 조금", null, "now", 60, 300, 1000, 400));
+            y = 450;
+            for (String t : new String[]{"내일 비 60%", "습도 40%", "바람 3m/s", "주간 예보", "미세먼지 보통"}) row(t, "item", () -> { });
+            return;
+        }
+        AccessibilityNodeInfo list = node(null, null, "list", 0, 220, W, 2140);
+        list.scroll = true;
+        top.add(list);
+        List<String> l = new ArrayList<>(Arrays.asList("서울", "대전", "대구", "광주", "울산", "제주", "강릉", "전주", "춘천"));
+        l.add(stub.equals("bar") ? 9 : 3, "부산");
+        if (banner) {
+            AccessibilityNodeInfo ad = node(new String[]{"우산 특가", "제주 항공권", "공기 청정기", "여름 휴가"}[(int) (System.currentTimeMillis() / 1300 % 4)], null, "ad", 60, 120, 1000, 200);
+            ad.click = true;
+            ad.on = a -> a == 16 && ev.add("⚠ 광고 누름");
+            top.add(ad);
+        }
+        int at = 260 - sky;
+        for (String s : l) {
+            int t0 = at;
+            at += 220;
+            if (t0 + 200 < 220 || t0 + 100 > H) continue;
+            AccessibilityNodeInfo card = node(null, null, "card", 0, t0, W, t0 + 210), r = node(null, null, "city_row", 24, t0 + 8, W - 24, t0 + 202);
+            card.click = stub.equals("outer");
+            card.on = a -> a == 16 && stubborn(s, "card");
+            r.click = true;
+            r.on = a -> a == 16 && stubborn(s, "row");
+            r.add(node(s, null, "city", W / 2 - 80, t0 + 20, W / 2 + 80, Math.min(H, t0 + 100)));
+            r.add(node(stub.equals("tiny") && s.equals("부산") ? "♥ " + hearts : "흐림", null, "sky", W / 2 - 80, t0 + 124, W / 2 + 80, t0 + 180));
+            card.add(r);
+            list.add(card);
+        }
+        int x = 0;
+        for (String s : new String[]{"목록", "지도", "설정"}) {
+            AccessibilityNodeInfo b = node(s, null, "tab", x, 2140, x + 360, H);
+            b.click = true;
+            b.on = a -> {
+                if (a == 16) ev.add("⚠ 아래 막대 '" + s + "' 누름");
+                return a == 16;
+            };
+            x += 360;
+            if (stub.equals("bar")) top.add(b);
+        }
+        if (stub.equals("cover") && !told2) {
+            AccessibilityNodeInfo d = node(null, null, "dim", 0, 0, W, H);
+            d.click = true;
+            d.on = a -> a == 16;
+            top.add(d);
+            d.add(node("새로워진 날씨를 만나 보세요", null, "notice", 140, 900, 940, 1000));
+            AccessibilityNodeInfo z = node("닫기", null, "close", 340, 1200, 740, 1320);
+            z.click = true;
+            z.on = a -> {
+                if (a != 16) return false;
+                ev.add("안내 창 닫음");
+                told2 = true;
+                event.run();
+                return true;
+            };
+            d.add(z);
+        }
     }
 
     synchronized void go(String a, String p, int ms) {
@@ -45,7 +136,7 @@ public class AppsApp implements Phone {
     }
 
     String name() {
-        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : "설정";
+        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : "설정";
     }
 
     int y;
@@ -126,6 +217,8 @@ public class AppsApp implements Phone {
             } else {
                 for (String s : new String[]{"구독", "좋아요", "공유", "오프라인 저장", "댓글 보기", "다음 동영상"}) row(s, "action", () -> { });
             }
+        } else if (app.equals(SKY)) {
+            weather(p);
         } else if (app.equals(MEMO)) {
             if (p.equals("main")) {
                 button("새 메모", "new_memo", 900, 1040, () -> go(MEMO, "edit", 300));
@@ -203,7 +296,7 @@ public class AppsApp implements Phone {
         if (a == 1) {
             String p = at.get(app);
             if (app.equals(TUBE) && !p.equals("main")) go(TUBE, "main", 250);
-            else if ((app.equals(SET) || app.equals(MEMO)) && !p.equals("main")) go(app, "main", 250);
+            else if ((app.equals(SET) || app.equals(MEMO) || app.equals(SKY)) && !p.equals("main")) go(app, "main", 250);
             else go(HOME, "home", 250);
         }
         return true;
@@ -213,10 +306,18 @@ public class AppsApp implements Phone {
         boolean was = deaf;
         deaf = false;
         try {
-            if (Math.abs(y1 - y0) > 20) return;
+            if (Math.abs(y1 - y0) > 20) {
+                if (app.equals(SKY)) sky = Math.max(0, Math.min(1200, sky - Math.round(y1 - y0)));
+                event.run();
+                return;
+            }
+            fingerMs = ms;
+            fingerX = (int) x0;
+            fingerY = (int) y0;
             tap(build(), (int) x0, (int) y0);
         } finally {
             deaf = was;
+            fingerMs = -1;
         }
     }
 
@@ -238,7 +339,7 @@ public class AppsApp implements Phone {
             return;
         }
         ev.add("앱 열기 " + p);
-        if (p.equals(TUBE) || p.equals(SET) || p.equals(MEMO)) {
+        if (p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY)) {
             if (!p.equals(TUBE)) at.put(p, "main");
             if (p.equals(TUBE) && tubeOnVideo) at.put(TUBE, "video"); // 지난번에 보던 영상으로 열림
             go(p, at.get(p), 500);

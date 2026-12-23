@@ -25,6 +25,7 @@ final class CoachStep {
         int l, t, r, b, up = -1; // up = 감싸는 칸의 차례 (없으면 -1)
         boolean click, edit, on, enabled = true; // click = 자기나 바로 바깥 작은 칸이 누를 수 있음, on = 이미 골라져 있음
         boolean box, radio; // 1.35 네모 칸(켜고 끄기) · 하나만 고르는 동그라미
+        boolean own; // 1.36 (바깥 칸이 아니라) 제가 직접 누를 수 있는 칸인지
 
         String s() {
             return (text.isEmpty() ? desc : text).replaceAll("[\\u200b-\\u200f\\u2060-\\u206f]", "").replaceAll("[\\s\\u00a0\\u202f\\u3000]+", " ").trim(); // 1.32 캐치테이블 달력은 '29' 뒤에 안 보이는 빈칸(nbsp)이 붙는다

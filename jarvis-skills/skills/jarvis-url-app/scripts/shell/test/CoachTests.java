@@ -954,6 +954,99 @@ public class CoachTests {
 
     // ---------- 1.36 예약이 끝난 것 알아보기 · 잘 찾아지는 말 · 신청서 옆 칸 ----------
 
+    /** 1.36 눌러도 그대로인 단추: 다른 방법들과, 누른 것이 먹혔는지. */
+    static java.util.List<CoachStep.Cell> list136(String mark, String ad, boolean cover, int cityTop) {
+        java.util.List<CoachStep.Cell> c = cs(ad + "@60,120,1000,200*", "서울@460,280,620,360*", "흐림@460,384,620,440*", "@24,768,1056,962*", "부산@460,780,620,860*", mark + "@460,884,620,940*", "목록@0,2140,360,2340*", "지도@360,2140,720,2340*");
+        for (CoachStep.Cell x : c) x.own = x.s().isEmpty() || x.t > 2000 || x.t < 200;
+        c.get(4).up = c.get(5).up = 3; // 글은 줄 안에
+        int d = cityTop - 768;
+        for (int i = 3; i < 6; i++) {
+            c.get(i).t += d;
+            c.get(i).b += d;
+        }
+        if (cover) {
+            c.addAll(cs("@0,0,1080,2340*", "새 기능을 만나 보세요@140,900,940,1000", "닫기@340,1200,740,1320*"));
+            c.get(c.size() - 3).own = c.get(c.size() - 1).own = true;
+        }
+        return c;
+    }
+
+    static String why(java.util.List<CoachThink.Way> l) {
+        StringBuilder b = new StringBuilder();
+        for (CoachThink.Way w : l) b.append(b.length() == 0 ? "" : ",").append(w.why).append(w.node >= 0 ? "#" + w.node : w.mid ? "" : "@" + w.x + "," + w.y);
+        return b.toString();
+    }
+
+    static void v136deaf() {
+        System.out.println("1.36 처음 하는 일에서 버튼이 안 먹을 때 (찰스님 \"한번도 해본적없던걸 요청해도 할수있는 능력이 있는거야?\")");
+        java.util.List<CoachStep.Cell> c = list136("흐림", "우산 특가", false, 768);
+        String w = why(CoachThink.ways(c, 4, W, H, true, ""));
+        check("가운데 칸: 조금 길게 → 줄의 왼쪽 → 오른쪽", w.equals("조금 길게@540,820,왼쪽 자리@168,820,오른쪽 자리@912,820"), w);
+        w = why(CoachThink.ways(c, 4, W, H, true, "왼쪽 자리"));
+        check("지난번에 된 방법이 맨 앞으로", w.startsWith("왼쪽 자리@168,820,조금 길게"), w);
+        java.util.List<CoachStep.Cell> d = list136("흐림", "우산 특가", false, 768);
+        CoachStep.Cell more = cs("더보기@860,780,1040,950*").get(0);
+        more.own = true;
+        more.up = 3;
+        d.add(6, more);
+        w = why(CoachThink.ways(d, 4, W, H, true, ""));
+        check("줄 끝에 다른 단추('더보기')가 있으면 그 자리는 안 누름", w.contains("왼쪽 자리") && !w.contains("오른쪽 자리"), w);
+        d = list136("흐림", "우산 특가", false, 768);
+        CoachStep.Cell card = cs("@0,760,1080,970*").get(0);
+        card.own = true;
+        d.add(3, card);
+        d.get(4).up = 3;
+        d.get(5).up = d.get(6).up = 4;
+        w = why(CoachThink.ways(d, 5, W, H, true, ""));
+        check("감싸는 바깥 칸이 따로 있으면 그것부터", w.startsWith("바깥 칸#3,조금 길게"), w);
+        w = why(CoachThink.ways(list136("흐림", "우산 특가", true, 768), 4, W, H, true, ""));
+        check("화면을 덮은 막이 있으면 손가락으로는 아무 데도 안 누름", w.isEmpty(), w);
+        check("덮은 막 뒤에 깔린 칸을 알아봄", CoachThink.behind(list136("흐림", "우산 특가", true, 768), 4) && !CoachThink.behind(c, 4), "");
+        w = why(CoachThink.ways(list136("흐림", "우산 특가", false, 2180), 4, W, H, true, ""));
+        check("아래 막대에 깔린 칸: 가운데로 옮기는 것부터, 막대는 안 누름", w.equals("화면 가운데로 옮겨서"), w);
+        w = why(CoachThink.ways(list136("흐림", "우산 특가", false, 2180), 4, W, H, false, ""));
+        check("넘길 수 없는 화면이면 막대를 누르느니 아무것도 안 함", w.isEmpty(), w);
+        w = why(CoachThink.ways(c, 7, W, H, false, ""));
+        check("아래에 붙박인 단추 자신은 조금 길게 눌러 볼 수 있음", w.startsWith("조금 길게@540,2240"), w);
+
+        int[] band = CoachThink.band(c, 4, H);
+        check("그대로 = 0", CoachThink.effect(c, list136("흐림", "우산 특가", false, 768), band) == 0, "");
+        check("위의 광고 글만 저절로 바뀜 = 0", CoachThink.effect(c, list136("흐림", "제주 항공권", false, 768), band) == 0, "" + CoachThink.effect(c, list136("흐림", "제주 항공권", false, 768), band));
+        check("누른 줄의 글이 바뀜(♥) = 1 → 또 누르지 않음", CoachThink.effect(c, list136("♥ 1", "우산 특가", false, 768), band) > 0, "");
+        check("광고가 바뀌면서 누른 줄도 바뀌면 먹힌 것", CoachThink.effect(c, list136("♥ 1", "제주 항공권", false, 768), band) > 0, "");
+        java.util.List<CoachStep.Cell> a = cs("좋아요 12@60,300,300,360*", "본문@60,500,1000,900", "댓글@60,1000,300,1060*", "공유@400,1000,600,1060*"), b = cs("좋아요 13@60,300,300,360*", "본문@60,500,1000,900", "댓글@60,1000,300,1060*", "공유@400,1000,600,1060*");
+        check("다른 자리의 숫자가 하나 늘어도 먹힌 것", CoachThink.effect(a, b, CoachThink.band(a, 3, H)) == 1, "" + CoachThink.effect(a, b, CoachThink.band(a, 3, H)));
+        a = cs("방금 전 10:21@60,300,300,360", "본문@60,500,1000,900", "공유@400,1000,600,1060*");
+        b = cs("방금 전 10:22@60,300,300,360", "본문@60,500,1000,900", "공유@400,1000,600,1060*");
+        check("시계는 세지 않음", CoachThink.effect(a, b, CoachThink.band(a, 2, H)) == 0, "");
+        b = cs("방금 전 10:21@60,300,300,360", "본문@60,500,1000,900", "공유@400,1000,600,1060*", "링크를 복사했어요@100,2000,900,2080");
+        check("'복사했어요' 알림이 뜨면 먹힌 것", CoachThink.effect(a, b, CoachThink.band(a, 2, H)) > 0, "");
+        check("다른 화면이면 2", CoachThink.effect(c, cs("부산 · 9도@60,300,1000,400", "습도 40%@60,450,1000,600", "바람 3m/s@60,650,1000,800"), band) == 2, "");
+        check("같은 글이 둘이면 가까운 것", CoachThink.near(cs("부산@0,100,100,200", "부산@0,900,100,1000"), "부산", 50, 940, 200) == 1, "");
+        check("멀리 있는 같은 글은 그 단추가 아님", CoachThink.near(cs("부산@0,100,100,200"), "부산", 50, 940, 200) == -1, "");
+
+        // 지금까지 한 일 한 줄
+        java.util.List<String> did = new java.util.ArrayList<>(java.util.Arrays.asList("날씨 열기", "'부산' 누름", "'부산' 누름", "아래로 넘김"));
+        String line = CoachPolicy.didLine(did);
+        check("지금까지 한 일을 순서대로, 되풀이는 ×로", line.contains("날씨 열기 → '부산' 누름 ×2 → 아래로 넘김"), line);
+        check("한 일이 없으면 보내지 않음", CoachPolicy.didLine(new java.util.ArrayList<>()).isEmpty(), "");
+        for (int i = 0; i < 40; i++) did.add("'아주 긴 이름의 단추 " + i + "' 누름");
+        check("길어도 240자를 넘지 않고 가장 최근 것이 남음 (PC 가 한 줄을 240자에서 자름)", CoachPolicy.didLine(did).length() <= 240 && CoachPolicy.didLine(did).contains("단추 39"), CoachPolicy.didLine(did).length() + "");
+        check("숫자만 바뀌는 단추의 되묻기에는 PC 의 되풀이 막기 말이 없음", !java.util.regex.Pattern.compile("\\(코치\\s*:[^)]*(?:다른\\s*방법|화면이\\s*바뀌지|2번\\s*했는데)").matcher(CoachPolicy.manyHint("인원 8명으로", "click '+'", 6)).find(), CoachPolicy.manyHint("인원 8명으로", "click '+'", 6));
+
+        // 배운 길에 '된 방법'이 남는다
+        CoachMemo.Act x = new CoachMemo.Act();
+        x.type = "click";
+        x.pkg = "com.example.sky";
+        x.text = "부산";
+        x.way = CoachThink.LEFT;
+        try {
+            check("된 방법이 저장됐다 돌아옴", CoachMemo.Act.of(new org.json.JSONObject(x.json().toString())).way.equals(CoachThink.LEFT), x.json().toString());
+        } catch (org.json.JSONException e) {
+            check("된 방법이 저장됐다 돌아옴", false, e.toString());
+        }
+    }
+
     private static void v136done() {
         System.out.println("1.36 예약이 끝난 것 알아보기·검색어·신청서 옆 칸 (기록 12:51~12:52)");
         CoachBook.Req r = req("문정송도갈비", "2026-12-24", "13:00", 4);
@@ -3130,6 +3223,7 @@ public class CoachTests {
         v136asking();
         v136cancel();
         v136done();
+        v136deaf();
         v135();
         v135memo();
         v135go();

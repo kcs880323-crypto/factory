@@ -13,6 +13,7 @@ import java.util.concurrent.*;
  * 상황: plain · nolink 유튜브가 검색 주소를 안 받음 · untold 영상 줄에 설명이 없음 · busy 결과 화면의 글이 계속 바뀜 · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
  * 1.36 PC 가 2026-12-23 에 바뀐 뒤: multi 확실하면 동작을 여러 개, pc26 답마다 2.6초 · blank·blank2 모델이 처음 한 번·두 번 답을 못 함 · okfalse 그때 ok:false · noime 자판의 검색이 안 먹음 · slowopen 검색 화면이 1.1초 뒤에 뜸
+ * 1.36 처음 보는 날씨 앱의 고집 센 줄("날씨 앱에서 부산 날씨 보여 줘"): xslow 조금 길게 눌러야 · xleft 왼쪽만 · xouter 바깥 칸만 · xbar 아래 막대에 깔림 · xhand 사람 손만 · xcover 안내 창이 덮음 · xlate 1.7초 뒤에 열림 · banner 위에서 광고가 저절로 바뀜 · xtiny 눌리는데 글 하나만 바뀜. 가짜 PC 도 진짜처럼 같은 누르기를 세 번째는 막는다.
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
 public class GoalMain {
@@ -31,6 +32,18 @@ public class GoalMain {
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
         JSONArray a = new JSONArray();
         JSONObject o = new JSONObject().put("ok", true).put("actions", a).put("source", "nvidia");
+        if (goal.contains("날씨")) {
+            if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));
+            if (t.contains("습도 40%")) return o.put("done", true).put("say", "부산은 지금 9도예요.");
+            String sig = pkg + "|" + String.join("|", t.subList(0, Math.min(18, t.size())));
+            int n0 = same.merge(sig, 1, Integer::sum);
+            if (n0 > 2 || goal.contains("(코치:") && goal.contains("다른 방법으로") && n0 > 1) { // 진짜 PC(mobile_coach.py)의 되풀이 막기
+                String q = "같은 버튼을 눌러도 화면이 바뀌지 않아요. 다른 앱으로 열거나 직접 눌러 주실래요?";
+                same.put(sig, n0 - 1);
+                return o.put("done", true).put("say", q).put("actions", a.put(new JSONObject().put("type", "ask_user").put("question", q).put("text", q)));
+            }
+            return o.put("actions", a.put(act("click", "부산", "")));
+        }
         if (goal.contains("메모")) {
             if (!pkg.equals(AppsApp.MEMO)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.MEMO).put("app_name", "메모")));
             String memo = goal.replaceAll(".*메모에 ", "").replaceAll(" ?(적어|써).*", "");
@@ -73,6 +86,7 @@ public class GoalMain {
     }
 
     static boolean done;
+    static final Map<String, Integer> same = new HashMap<>();
 
     static void set(Object o, String n, Object v) throws Exception {
         Field f = o.getClass().getDeclaredField(n);
@@ -99,6 +113,8 @@ public class GoalMain {
         f.told = !mode.contains("untold");
         f.ime = !mode.contains("noime");
         f.slow = mode.contains("slowopen") ? 1100 : 300;
+        for (String s : new String[]{"slow", "left", "outer", "bar", "hand", "cover", "late", "tiny"}) if (mode.contains("x" + s)) f.stub = s;
+        f.banner = mode.contains("banner");
         multi = mode.contains("multi");
         blanks = mode.contains("blank2") ? 2 : mode.contains("blank") || mode.contains("okfalse") ? 1 : 0;
         okFalse = mode.contains("okfalse");
@@ -107,6 +123,7 @@ public class GoalMain {
         ap.put(AppsApp.TUBE, "유튜브");
         ap.put(AppsApp.SET, "설정");
         ap.put(AppsApp.MEMO, "메모");
+        ap.put(AppsApp.SKY, "날씨");
         ap.put("com.kakao.talk", "카카오톡");
         ap.put("com.kbstar.kbbank", "KB스타뱅킹");
         HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -184,6 +201,25 @@ public class GoalMain {
         });
         no.setDaemon(true);
         no.start();
+        if (f.stub.equals("hand")) { // 코치가 한 번 눌러 달라고 하면 2초 뒤에 누른다
+            Method logs = Class.forName("app.jarvis.urlapp.CoachLog").getDeclaredMethod("all", android.content.Context.class);
+            logs.setAccessible(true);
+            Thread me = new Thread(() -> {
+                try {
+                    for (int seen = 0; ; Thread.sleep(200)) {
+                        int n = 0;
+                        for (Object s : (List<?>) logs.invoke(null, svc)) if (String.valueOf(s).contains("한 번 눌러 달라고 부탁")) n++;
+                        if (n <= seen) continue;
+                        seen = n;
+                        Thread.sleep(2000);
+                        f.hand();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            me.setDaemon(true);
+            me.start();
+        }
         Method go = cs.getDeclaredMethod("runGoal", String.class, boolean.class);
         go.setAccessible(true);
         for (int k = 1; k < a.length; k++) {

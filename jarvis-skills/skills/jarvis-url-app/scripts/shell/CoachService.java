@@ -1290,6 +1290,7 @@ public class CoachService extends AccessibilityService {
             log("길", "파일 정리 (옛 버전 " + fc[0] + " · 복사본 " + fc[1] + (cmd.fileNoPhotos ? " · 사진 파일 제외" : "") + (cmd.fileHere ? " · 지금 보이는 화면만" : "") + ") — 파일 목록이 보이면 폰 안에서 끝까지");
         }
         if (rel != CoachTalk.NEW) {
+            cmd.did.addAll(lastDid); // 1.36 앞에서 어디까지 했는지
             String n = CoachTalk.note(prev, text);
             extraHint = extraHint == null ? n : n + " " + extraHint;
             if (rel == CoachTalk.FIX && prev.open && CoachPolicy.looksLikeHint(text)) pendingHint = CoachPolicy.cut(text, CoachPolicy.TIP_MAX); // 설명대로 해서 되면 기억
@@ -1633,7 +1634,7 @@ public class CoachService extends AccessibilityService {
                 track(x);
             } else {
                 AccessibilityNodeInfo t = waitAct(x, before, 3500);
-                if (t == null && last != null && !planStop && byFinger(last, before)) t = waitAct(x, "", 3500);
+                if (t == null && last != null && !planStop && (byFinger(last, before) || lookNowText().equals(before) && moreWays(cmd, last.way))) t = waitAct(x, "", 3500);
                 last = null;
                 if (t == null && i > 0 && "open".equals(h.acts.get(i - 1).type)) { // 앱이 지난번에 보던 화면으로 열림 → 그 앱 안에서만 두 번까지 뒤로
                     for (int k = 0; k < 2 && t == null && !planStop; k++) {
@@ -1674,6 +1675,7 @@ public class CoachService extends AccessibilityService {
                 String r = click(a, null, cmd, "long_click".equals(x.type)); // 위험한 단추면 여기서 확인 카드
                 if (r != null) return r;
                 last = clickPlain && x.was == 0 ? x : null;
+                if (last != null && !x.way.isEmpty() && lookNowText().equals(before) && moreWays(cmd, x.way)) last = null; // 1.36 그때도 보통 누르기는 안 먹었다 → 그때 된 방법부터
                 if (x.was != 0) {
                     flips++;
                     if (same(x)) byFinger(x, lookNowText());
@@ -2176,6 +2178,8 @@ public class CoachService extends AccessibilityService {
         return null;
     }
 
+    private List<String> lastDid = new ArrayList<>(); // 1.36 바로 앞 일에서 마지막으로 한 동작들 ('이어서 해 줘'라고 하실 때 PC 에 알려 준다)
+
     private void runCommand(CoachPolicy.Command cmd) {
         if (planRunning) {
             ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
@@ -2202,6 +2206,8 @@ public class CoachService extends AccessibilityService {
             planRunning = false;
             runCmd = null;
             trail = null;
+            deafNode = null;
+            lastDid = new ArrayList<>(cmd.did.subList(Math.max(0, cmd.did.size() - 6), cmd.did.size()));
             quick(false);
         }
         String hint = pendingHint;
@@ -2247,7 +2253,10 @@ public class CoachService extends AccessibilityService {
         int fixes = 0;
         for (CoachPolicy.Action a : cmd.initial) {
             String r = exec(a, null, cmd);
-            if (r == null) continue;
+            if (r == null) {
+                did(cmd, a);
+                continue;
+            }
             String fb = cmd.goal.isEmpty() ? null : CoachPolicy.recover(r); // 1.26 첫 앱을 못 찾아도 포기하지 않고 다른 길로
             if (fb == null) return r;
             log("길", "못 함 → 까닭을 알려 주고 다른 길로: " + r);
@@ -2274,13 +2283,15 @@ public class CoachService extends AccessibilityService {
         }
         boolean nudge = false, nudged = false;
         java.util.Set<String> softWords = null; // 1.25
-        String softSig = "", doneSig = null;
-        int soft = 0;
+        String softSig = "", doneSig = null, manySig = "";
+        int soft = 0, many = 0;
         String repSig = "", repGoal = fixGoal; // 1.21 같은 화면에서 같은 동작 되풀이 (찰스님 기록: '네이버 메일 홈페이지' 6번)
         int rep = 0;
         java.util.Set<String> stillWords = null; // 1.28 예약: 했는데도 화면이 그대로인 횟수
         int still = 0, guards = 0, blanks = 0;
-        boolean acted = false;
+        boolean acted = false, hinted = false;
+        int turned = 0;
+        String didSig = ""; // 1.36 지난번에 본 화면 (한 일이 화면을 바꿨는지 PC 에 알리려고)
         final long loopAt = System.currentTimeMillis();
         waitFrom = 0;
         waitWhy = "";
@@ -2306,6 +2317,8 @@ public class CoachService extends AccessibilityService {
             }
             lastPkg = s.pkg;
             lastLabel = s.label;
+            if (step > 1 && didSig.equals(s.sig) && !cmd.did.isEmpty() && !cmd.did.get(cmd.did.size() - 1).endsWith(CoachPolicy.SAME_AFTER)) cmd.did.add(cmd.did.remove(cmd.did.size() - 1) + CoachPolicy.SAME_AFTER);
+            didSig = s.sig;
             if (cmd.book != null && cmd.book.pressed < 2 && !cmd.book.cancel) { // 1.28 안내 창 닫기·막힌 화면 풀기는 폰이 먼저 (취소는 cancelStep 이 제 창인지 먼저 본다)
                 java.util.Set<String> w0 = CoachPc.words(s.nodes);
                 still = acted && stillWords != null && CoachPc.sameScreen(stillWords, w0) ? still + 1 : 0;
@@ -2369,6 +2382,8 @@ public class CoachService extends AccessibilityService {
                     own.addAll(CoachPolicy.saidLines(cmd.said, last == null ? "" : last[0], last == null ? "" : last[1]));
                 }
                 own.addAll(cmd.notes); // 1.27 방금 끝낸 일 (지운 파일을 또 지우려 하지 않게)
+                String line = cmd.book != null ? "" : CoachPolicy.didLine(cmd.did); // 1.36 PC 는 앞에서 무엇을 했는지 모른다 (처음 하는 일에서 같은 자리를 맴돌던 까닭)
+                if (!line.isEmpty()) own.add(line);
                 if (cmd.book != null) own.addAll(CoachBook.rules(cmd.book)); // 1.25 예약 규칙 (날짜·시간·인원 그대로, 안 되면 '예약불가: …', 결제·로그인은 멈춤)
                 if (!own.isEmpty()) {
                     JSONArray l3 = new JSONArray();
@@ -2386,6 +2401,7 @@ public class CoachService extends AccessibilityService {
                 // 넣을 수 없는 값 없음
             }
             if (cmd.book != null && cmd.book.cancel && cmd.book.plans++ >= 6) return "여러 번 해 봤지만 취소 화면을 끝까지 가지 못했어요."; // 1.36
+            List<CoachStep.Cell> sawCells = cmd.book != null ? null : seen(new ArrayList<>()); // 1.36 이 계획을 물을 때의 화면
             if (cmd.book != null && !cmd.book.cancel && !CoachBook.brand(cmd.book).isEmpty() && cmd.book.pressed == 0 && (cmd.book.plans++ >= 3 || System.currentTimeMillis() - loopAt > 100_000)) {
                 log("길", "이 앱에서는 더 헤매지 않음 (PC 에 " + (cmd.book.plans - 1) + "번 물음, " + (System.currentTimeMillis() - loopAt) / 1000 + "초)"); // 1.35 (기록 08:52~08:56: PC 에 14번 묻고 4분을 헤맴)
                 return "여러 번 해 봤지만 예약 화면을 끝까지 가지 못했어요.";
@@ -2409,6 +2425,7 @@ public class CoachService extends AccessibilityService {
             if (!noAnswer.isEmpty()) {
                 log("PC", "모델이 답을 못 함 (" + noAnswer + ")" + (blanks == 0 ? " → 바로 한 번 더" : ""));
                 if (blanks++ == 0) {
+                    if (cmd.book != null && cmd.book.plans > 0) cmd.book.plans--;
                     if (!sleep(500)) return "■ 멈췄어요.";
                     step--;
                     continue;
@@ -2419,7 +2436,7 @@ public class CoachService extends AccessibilityService {
             // 멈추기·다른 방법(rep)은 예전처럼 똑같은 화면일 때만 — '인원 +'를 여러 번 누르는 일은 그대로 된다.
             java.util.Set<String> wordsNow = CoachPc.words(s.nodes);
             String softNow = s.pkg + "|" + la;
-            soft = la.length() > 0 && softNow.equals(softSig) && softWords != null && CoachPc.sameScreen(softWords, wordsNow) ? soft + 1 : 1;
+            soft = la.length() > 0 && softNow.equals(softSig) && softWords != null && (CoachPc.sameScreen(softWords, wordsNow) || still0()) ? soft + 1 : 1; // 1.36 광고 글만 저절로 바뀌는 화면도 같은 화면
             softSig = softNow;
             softWords = wordsNow;
             if (la.length() > 0 && !o.optBoolean("done", false) && sigNow.equals(repSig)) rep++;
@@ -2437,7 +2454,23 @@ public class CoachService extends AccessibilityService {
                     repGoal = null;
                     continue;
                 }
+                if (pressHelp(cmd)) { // 1.36
+                    rep = soft = 0;
+                    repSig = softSig = "";
+                    repGoal = null;
+                    doneSig = null;
+                    continue;
+                }
+                if (planStop) return "■ 멈췄어요.";
             }
+            many = la.length() > 0 && softNow.equals(manySig) ? many + 1 : 1; // 화면이 어떻게 바뀌든 똑같은 동작이 이어진 수
+            manySig = softNow;
+            if (cmd.book == null && many == CoachPolicy.MANY && rep < 3 && !la.toString().startsWith("scroll")) { // 1.36 글 하나만 바뀌는 단추를 스무 번 누르던 것 → 한 번 되묻고, 그래도 이어지면 멈춘다
+                repGoal = CoachPolicy.manyHint(cmd.goal, la.toString(), many - 1);
+                log("길", "같은 동작 " + (many - 1) + "번 → 원하는 만큼 됐는지 다시 물음");
+                continue;
+            }
+            if (cmd.book == null && soft >= CoachPolicy.TOO_MANY) return "같은 동작(" + CoachPolicy.cut(CoachPolicy.didText(CoachPolicy.actions(o.optJSONArray("actions")).get(0)), 40) + ")을 " + (soft - 1) + "번 했는데 끝나지 않아 멈췄어요. 지금 화면을 봐 주세요.";
             if (rep >= 4) return "같은 화면에서 같은 동작('" + CoachPolicy.cut(la.toString(), 40) + "')을 되풀이해도 바뀌지 않아 멈췄어요 — "
                     + "📘 학습시키기로 한 번 보여 주시면 다음엔 그대로 해요.";
             if (rep == 3) { // 세 번째는 하지 않고 다른 방법을 부탁
@@ -2455,21 +2488,74 @@ public class CoachService extends AccessibilityService {
             if (!o.optBoolean("ok", true) && noAnswer.isEmpty()) return say.isEmpty() ? "이 일은 할 수 없다고 해요." : say;
             if (!say.isEmpty() && noAnswer.isEmpty()) progress(say);
             List<CoachPolicy.Action> acts = CoachPolicy.actions(o.optJSONArray("actions"));
+            if (cmd.book == null && turned < 3 && !acts.isEmpty() && !acts.get(0).type.matches("open_app|home|wait|done")) { // 1.36 답을 기다리는 사이 앞의 누르기가 늦게 먹혀 화면이 넘어감 → 옛 화면의 계획으로 새 화면을 누르지 않는다
+                List<CoachStep.Cell> now = cells(appRoot(), new ArrayList<>());
+                if (!now.isEmpty() && CoachThink.effect(sawCells, now, null) == 2) {
+                    turned++;
+                    step--;
+                    tapOnce = false;
+                    log("길", "답을 기다리는 사이 화면이 넘어감 → 새 화면을 보고 다시");
+                    continue;
+                }
+            }
             boolean again = false;
+            Screen onto = s; // 1.36 마지막 동작을 한 화면
             for (CoachPolicy.Action a : acts) {
                 if (planStop) return "■ 멈췄어요.";
                 if ("ask_user".equals(a.type) && guards < 3 && CoachPolicy.stuckAsk(a.text + " " + a.reason)) { // 1.28 (찰스님 캡처) PC 의 '되풀이 막기' → 폰이 다른 방법으로 눌러 보고 계속
                     guards++;
                     log("길", "PC가 '화면이 안 바뀐다'고 멈추려 함 → 폰이 다른 방법으로 (" + guards + ")");
-                    if (otherWay(cmd, s) || unstick(cmd, s)) {
+                    if (!allTried(cmd, s) && otherWay(cmd, s) || unstick(cmd, s) || moreWays(cmd, "")) {
                         repGoal = null;
                         rep = 0;
                         again = true;
                         break;
                     }
+                    if (planStop) return "■ 멈췄어요.";
+                    if (cmd.book == null && !hinted && deafNode != null && !deafLabel.isEmpty()) { // 1.36 폰의 방법이 다 안 되면, 그 단추 말고 다른 길이 있는지 PC 에 한 번 더 묻고
+                        hinted = again = true;
+                        rep = 0;
+                        repGoal = CoachPolicy.repeatHint(cmd.goal, "click " + CoachPolicy.cut(deafLabel, 40), 2);
+                        log("길", "그 단추 말고 다른 길을 부탁");
+                        break;
+                    }
+                    if (pressHelp(cmd)) { // 그래도 없으면 한 번 눌러 달라고 하고 이어서
+                        repGoal = null;
+                        rep = 0;
+                        again = true;
+                        break;
+                    }
+                    if (planStop) return "■ 멈췄어요.";
+                }
+                if (cmd.book == null && "click".equals(a.type) && worn(cmd, s, a)) { // 1.36 폰의 방법이 다 안 된 그 단추를 또 누르라고 함 (화면 글이 저절로 바뀌면 PC 의 되풀이 막기가 안 걸린다)
+                    if (!hinted) {
+                        hinted = true;
+                        repGoal = CoachPolicy.repeatHint(cmd.goal, "click " + CoachPolicy.cut(deafName, 40), 2);
+                        log("길", "그 단추 말고 다른 길을 부탁");
+                    } else if (pressHelp(cmd)) repGoal = null;
+                    else return planStop ? "■ 멈췄어요." : "'" + CoachPolicy.cut(deafName, 40) + "'을(를) 여러 방법으로 눌러 봤지만 화면이 바뀌지 않았어요 — 직접 한 번 눌러 주신 뒤 '이어서 해 줘'라고 하시면 계속할게요.";
+                    rep = 0;
+                    again = true;
+                    break;
                 }
                 acted = true;
-                String res = exec(a, s, cmd);
+                Screen on = s;
+                if (a.at > 0 && !"wait".equals(a.type) && !"done".equals(a.type) && !"ask_user".equals(a.type)) { // 1.36 한 답의 둘째 동작부터: 앞 동작으로 화면이 바뀌었다
+                    if (cmd.book != null) { // 예약은 한 번에 하나만 하고 화면을 다시 본다
+                        again = true;
+                        break;
+                    }
+                    on = follow(a, s, cmd);
+                    if (planStop) return "■ 멈췄어요.";
+                    if (on == null) {
+                        log("길", CoachPolicy.logAction(a) + " — 앞 동작으로 바뀐 화면에 그 칸이 없음 → 다시 보고 정함");
+                        again = true;
+                        break;
+                    }
+                }
+                onto = on;
+                String res = exec(a, on, cmd);
+                if (res == null) did(cmd, a);
                 if (res != null) {
                     log("동작", CoachPolicy.logAction(a) + " → " + res);
                     String fb = CoachPolicy.recover(res); // 1.26 한 번 못 찾았다고 끝내지 않는다 (같은 실패가 이어지거나 세 번이면 멈춤)
@@ -2516,7 +2602,7 @@ public class CoachService extends AccessibilityService {
                 // 그대로면 바로 또 누르지 않고(재생·담기가 두 번 될 수 있다) PC 가 화면을 다시 보게 한다 — 이미 됐으면 끝, 또 같은 누르기면 그때 손가락으로.
                 CoachPolicy.Action lastA = acts.isEmpty() ? null : acts.get(acts.size() - 1);
                 if (lastA != null && "click".equals(lastA.type) && clickPlain) {
-                    boolean mv = moved(s, wordsNow, cmd);
+                    boolean mv = moved(onto, onto == s ? wordsNow : CoachPc.words(onto.nodes), cmd);
                     if (mv && finger) learnTap(s.pkg);
                     if (!mv && doneSig == null && step < maxSteps) {
                         log("동작", "눌렀는데 화면이 그대로 → PC가 다시 보고 판단");
@@ -2526,13 +2612,30 @@ public class CoachService extends AccessibilityService {
                     }
                     if (!mv && finger) {
                         log("동작", "손가락으로 눌러도 그대로");
+                        if (step < maxSteps && (moreWays(cmd, "") || pressHelp(cmd))) { // 1.36 포기하지 않고
+                            rep = soft = 0;
+                            repSig = softSig = "";
+                            repGoal = null;
+                            doneSig = null;
+                            nudge = false;
+                            continue;
+                        }
+                        if (planStop) return "■ 멈췄어요.";
                         return "'" + CoachPolicy.cut(lastA.targetText.isEmpty() ? "그 버튼" : lastA.targetText, 40) + "'을(를) 두 가지 방법으로 눌러 봤지만 화면이 바뀌지 않았어요 — "
                                 + "📘 학습시키기로 한 번 보여 주시면 다음엔 그대로 해요.";
                     }
                 }
                 return "✅ " + (say.isEmpty() ? "다 했어요." : say);
             }
-            if (finger && clickPlain && acts.size() == 1 && "click".equals(acts.get(0).type) && moved(s, wordsNow, cmd)) learnTap(s.pkg);
+            if (finger && clickPlain && acts.size() == 1 && "click".equals(acts.get(0).type)) {
+                if (moved(s, wordsNow, cmd)) learnTap(s.pkg);
+                else if (moreWays(cmd, "")) { // 1.36 PC 에 또 묻기 전에 폰이 다른 방법으로 눌러 본다
+                    rep = soft = 0;
+                    repSig = softSig = "";
+                    repGoal = null;
+                    doneSig = null;
+                }
+            }
             if (acts.isEmpty()) {
                 // 1.15 (찰스님 "방법을 알려 주고 멈추면 어떡해 — 진행까지"): 말만 오면 한 번 더 '동작으로' 부탁
                 if (!nudged) {
@@ -2545,7 +2648,43 @@ public class CoachService extends AccessibilityService {
             nudge = false;
         }
         if (cmd.book != null) return "여러 번 해 봤지만 예약 화면을 끝까지 가지 못했어요.";
-        return "스무 번까지 해 봤지만 끝나지 않아 멈췄어요. 남은 건 직접 해 주세요.";
+        return "스무 번까지 해 봤지만 끝나지 않아 멈췄어요. '이어서 해 줘'라고 하시면 계속할게요.";
+    }
+
+    /** 1.36 한 동작을 '지금까지 한 일'에 적는다. 대화·파일 앱에서 누른 것은 적지 않는다 (이름이 들어 있다). */
+    private void did(CoachPolicy.Command cmd, CoachPolicy.Action a) {
+        String t = cmd.book != null || CoachPolicy.messenger(lastPkg, lastLabel) || CoachPolicy.fileApp(lastPkg) ? "" : CoachPolicy.didText(a);
+        if (!t.isEmpty()) cmd.did.add(t);
+    }
+
+    /**
+     * 1.36 PC 가 한 번에 보낸 동작들의 둘째부터: 앞 동작으로 바뀐 지금 화면에서 그 칸을 글로 다시 찾는다 (1.8초까지). 못 찾으면 null.
+     * 그 답을 만들 때의 자리·차례 번호는 쓰지 않는다 — 다른 단추가 거기 와 있을 수 있다.
+     */
+    private Screen follow(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd) {
+        boolean click = a.type.endsWith("click");
+        if (click && a.targetText.isEmpty()) {
+            Integer i = s.index.get(a.targetId);
+            JSONObject o = i == null ? null : s.nodes.optJSONObject(i);
+            if (o != null) a.targetText = CoachPolicy.cut(o.optString("text", "").isEmpty() ? o.optString("desc", "") : o.optString("text", ""), 120);
+        }
+        a.bounds = null;
+        if (a.targetId.matches("n\\d+(#\\d+)?") || a.targetId.contains("#") || click && !a.targetText.isEmpty()) a.targetId = "";
+        long t0 = System.currentTimeMillis();
+        while (!planStop) {
+            Screen now = capture(cmd.kind, true, cmd);
+            if (now != null && (now.own || now.blocked)) return null;
+            if (now != null && !click) return now;
+            if (now != null) {
+                AccessibilityNodeInfo n = find(a, now);
+                if (n != null) {
+                    pressTarget = n;
+                    return now;
+                }
+            }
+            if (System.currentTimeMillis() - t0 > 1800 || !sleep(POLL_MS)) break;
+        }
+        return null;
     }
 
     /** 동작 하나. 계속하면 null, 멈추면 마지막 글. */
@@ -2581,7 +2720,7 @@ public class CoachService extends AccessibilityService {
                     cmd.notes.clear(); // '검색부터' 부탁은 끝남
                 }
                 String tr = typeText(a, s);
-                if (tr == null) typed(lastPkg, a.text, cmd.book == null && a.last && !CoachPolicy.messenger(lastPkg, lastLabel) && CoachMemo.entersAfter(typedMarks, cmd.said.isEmpty() ? cmd.goal : cmd.said));
+                if (tr == null) typed(typedPkg, a.text, cmd.book == null && a.last && !CoachPolicy.messenger(typedPkg, label(typedPkg)) && CoachMemo.entersAfter(typedMarks, cmd.said.isEmpty() ? cmd.goal : cmd.said));
                 return tr == null && planStop ? "■ 멈췄어요." : tr;
             case "scroll":
                 String w1 = lookNowText();
@@ -2748,7 +2887,7 @@ public class CoachService extends AccessibilityService {
             if (planStop || !sleep(150)) return true;
             Screen now = capture(cmd.kind, true, cmd);
             if (now == null || now.own || now.blocked || !now.pkg.equals(s.pkg) || !now.title.equals(s.title)) return true;
-            if (!CoachPc.sameScreen(before, CoachPc.words(now.nodes))) return true;
+            if (!CoachPc.sameScreen(before, CoachPc.words(now.nodes)) && !still0()) return true;
         }
         return false;
     }
@@ -2906,8 +3045,43 @@ public class CoachService extends AccessibilityService {
         if (clickPlain && n != null) {
             lastTap = n;
             lastTapWords = s == null ? null : CoachPc.words(s.nodes);
-        }
+            CoachStep.Cell own = new CoachStep.Cell(); // 1.36 화면이 그대로일 때 다른 방법으로 (moreWays)
+            own.text = str(n.getText()).trim();
+            own.desc = str(n.getContentDescription()).trim();
+            deafNode = n;
+            deafLabel = own.s();
+            deafName = !deafLabel.isEmpty() ? deafLabel : !a.targetText.isEmpty() ? a.targetText : "그림 단추";
+            deafCells = seen(new ArrayList<>());
+            if (a.targetText.isEmpty()) a.targetText = CoachPolicy.cut(deafLabel, 40);
+        } else deafNode = null;
         boolean known = !longPress && n != null && n.getPackageName() != null && tapApps().contains(n.getPackageName().toString());
+        if ((tapOnce || known) && clickPlain && deafNode != null && y >= 0) { // 1.36 아래 막대 같은 것에 깔린 칸을 손가락으로 누르면 그 막대가 눌린다 → 가운데로 옮겨서
+            int at = deafAt(deafCells), z[] = screenSize();
+            if (at >= 0 && (CoachStep.covered(deafCells, at) || CoachStep.barred(deafCells, at))) {
+                CoachStep.Cell c0 = deafCells.get(at);
+                List<AccessibilityNodeInfo> refs = new ArrayList<>();
+                List<CoachStep.Cell> c = deafCells;
+                int to = -1;
+                if (inScroll(n)) {
+                    String look = CoachStep.look(c);
+                    int d = toMiddle(c0, z);
+                    until(look, 60, 900);
+                    c = cells(appRoot(), refs);
+                    to = CoachThink.near(c, c0.s(), c0.cx(), c0.cy() + d, z[1] / 3);
+                }
+                if (planStop) return "■ 멈췄어요.";
+                if (to >= 0 && !CoachStep.covered(c, to) && !CoachStep.barred(c, to)) {
+                    log("동작", "다른 단추에 깔려 있어 화면 가운데로 옮긴 뒤 손가락으로");
+                    deafNode = n = refs.get(to);
+                    deafCells = c;
+                    x = c.get(to).cx();
+                    y = c.get(to).cy();
+                } else {
+                    log("동작", "다른 단추에 깔려 있어 손가락으로는 누르지 않음");
+                    tapOnce = known = false;
+                }
+            }
+        }
         if ((tapOnce || known) && !longPress && x >= 0 && y >= 0) {
             log("동작", tapOnce ? "같은 누르기 두 번째 — 손가락으로 톡" : "이 앱은 손가락으로 눌러야 되는 앱(기억) — 톡");
             tapOnce = false;
@@ -3291,7 +3465,7 @@ public class CoachService extends AccessibilityService {
                 c.desc = CoachPolicy.cut(str(n.getContentDescription()), 120);
             }
             c.edit = n.isEditable();
-            c.click = n.isClickable();
+            c.click = c.own = n.isClickable();
             if (c.text.isEmpty() && c.desc.isEmpty() && !c.click && !c.edit) continue;
             n.getBoundsInScreen(r);
             if (r.isEmpty() || r.centerX() < 0 || r.centerX() >= wide) continue; // 옆으로 넘기는 달력의 앞뒤 달
@@ -3350,7 +3524,7 @@ public class CoachService extends AccessibilityService {
 
     /** 화면을 덮은 안내·광고 창 닫기. 닫아 봤으면 true. */
     private boolean phonePopup(CoachPolicy.Command cmd, Screen s, boolean hard) {
-        CoachStep.Mem m = cmd.book == null ? new CoachStep.Mem() : cmd.book.mem;
+        CoachStep.Mem m = cmd.book == null ? cmd.pop : cmd.book.mem; // 1.36 다른 일에서도 같은 창은 한 번만 닫아 본다
         if (phoneMoves > CoachBook.PHONE_MOVES) return false;
         List<AccessibilityNodeInfo> roots = new ArrayList<>(appWindows(s.pkg));
         if (roots.size() > 1) roots = new ArrayList<>(roots.subList(0, 1)); // 맨 위 창
@@ -3546,11 +3720,7 @@ public class CoachService extends AccessibilityService {
                 until(look, 60, r.mem.form ? 450 : 900); // 밀기가 끝난 뒤라 신청서는 0.45초면 바닥인지 안다
                 break;
             case CoachStep.MIDDLE: // 1.35 그 가게 줄이 가운데로 오게 민다
-                float d = Math.max(-0.4f, Math.min(0.4f, 0.5f - (float) x.cy() / z[1])) * z[1], from = d > 0 ? z[1] * 0.38f : z[1] * 0.80f;
-                Path mid = new Path();
-                mid.moveTo(z[0] * 0.5f, from);
-                mid.lineTo(z[0] * 0.5f, from + d);
-                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(mid, 0, 600)).build());
+                toMiddle(x, z);
                 until(look, 60, 900);
                 break;
             case CoachStep.SHEET:
@@ -4066,11 +4236,165 @@ public class CoachService extends AccessibilityService {
         return false;
     }
 
+    /** 그 칸이 화면 가운데로 오게 민다. 돌려주는 값: 민 만큼(아래로 +). */
+    private int toMiddle(CoachStep.Cell x, int[] z) {
+        float d = Math.max(-0.4f, Math.min(0.4f, 0.5f - (float) x.cy() / z[1])) * z[1], from = d > 0 ? z[1] * 0.38f : z[1] * 0.80f;
+        Path p = new Path();
+        p.moveTo(z[0] * 0.5f, from);
+        p.lineTo(z[0] * 0.5f, from + d);
+        gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 600)).build());
+        return Math.round(d);
+    }
+
+    // ---------- 1.36 눌러도 그대로인 단추를 포기하지 않는다 (찰스님 "한번도 해본적없던걸 요청해도 할수있는 능력이 있는거야?") ----------
+
+    private AccessibilityNodeInfo deafNode; // 방금 누른 칸 (위험하거나 켜고 끄는 단추가 아닌 것만)
+    private String deafLabel = "", deafName = ""; // 그 칸의 글 · 찰스님께 보일 이름
+    private List<CoachStep.Cell> deafCells; // 누르기 전 화면
+
+    /** 방금 누른 칸이 지금 화면 어디에 있는지. 없으면(사라졌으면) -1. */
+    private int deafAt(List<CoachStep.Cell> c) {
+        Rect b = new Rect();
+        deafNode.getBoundsInScreen(b);
+        return CoachThink.near(c, deafLabel, b.centerX(), b.centerY(), dp(40));
+    }
+
+    /** 방금 누른 것이 아무 일도 안 했는지 (저절로 돌아가는 광고만 바뀐 화면도). 모르면 false. */
+    private boolean still0() {
+        if (deafNode == null || deafCells == null) return false;
+        List<CoachStep.Cell> c = cells(appRoot(), new ArrayList<>());
+        int at = deafAt(c);
+        return at >= 0 && CoachThink.effect(deafCells, c, CoachThink.band(c, at, screenSize()[1])) == 0;
+    }
+
+    /** 넘기는 목록(웹 화면 포함) 안의 칸인지 — 아래에 붙박인 막대의 단추는 밀어도 안 움직인다. */
+    private static boolean inScroll(AccessibilityNodeInfo n) {
+        for (int i = 0; n != null && i < 40; i++, n = n.getParent()) if (n.isScrollable() || str(n.getClassName()).endsWith("WebView")) return true;
+        return false;
+    }
+
+    /**
+     * 접근성으로도 손가락으로도 화면이 그대로인 단추: 안내 창이 덮었으면 닫고, 같은 칸을 다른 방법으로 하나씩 (CoachThink.ways). 화면이 바뀌면 true → 새 화면을 보고 잇는다.
+     * 조금이라도 먹힌 것 같으면 하지 않는다 (CoachThink.effect).
+     */
+    private boolean moreWays(CoachPolicy.Command cmd, String first) {
+        if (deafNode == null || deafCells == null || cmd.book != null || planStop || deafNode.isEditable()) return false;
+        List<AccessibilityNodeInfo> refs = new ArrayList<>();
+        List<CoachStep.Cell> c = cells(appRoot(), refs);
+        int at = deafAt(c);
+        int[] z = screenSize();
+        if (at < 0 || CoachThink.effect(deafCells, c, CoachThink.band(c, at, z[1])) > 0) return false;
+        Screen s = capture(cmd.kind, true, cmd);
+        if (s == null || s.own || s.blocked || cmd.think.ways >= 8 || !cmd.think.tried.add("방법|" + s.sig + "|" + deafLabel)) return false; // 같은 화면의 같은 단추에는 한 차례만
+        cmd.think.ways++;
+        String name = "'" + CoachPolicy.cut(deafName, 24) + "'", look = CoachStep.look(c);
+        progress("🤔 " + name + "이(가) 안 눌려서 다른 방법으로 해 보는 중…");
+        if (CoachThink.behind(c, at) && phonePopup(cmd, s, false) && !CoachStep.look(cells(appRoot(), new ArrayList<>())).equals(look)) {
+            cmd.think.note("안내 창 닫기");
+            refs = new ArrayList<>();
+            c = cells(appRoot(), refs);
+            at = deafAt(c);
+            if (planStop || at < 0 || CoachThink.behind(c, at)) return !planStop;
+            log("동작", "덮고 있던 창을 닫아서 " + name + " 다시 누름");
+            look = CoachStep.look(c);
+            if (press(refs.get(at), c.get(at).cx(), c.get(at).cy(), false)) until(look, 80, 900);
+            return !planStop;
+        }
+        List<CoachThink.Way> l = CoachThink.ways(c, at, z[0], z[1], inScroll(refs.get(at)), first.isEmpty() ? cmd.think.way : first);
+        List<CoachStep.Cell> seen = c; // 바로 앞에 본 화면 (저절로 바뀌는 곳을 견줄 때)
+        for (int k = 0; k < l.size(); k++) {
+            if (planStop) return false;
+            CoachThink.Way w = l.get(k);
+            CoachStep.Cell x = c.get(at);
+            int px = w.x, py = w.y;
+            if (w.mid) {
+                int d = toMiddle(x, z);
+                until(look, 60, 900);
+                refs = new ArrayList<>();
+                seen = c = cells(appRoot(), refs);
+                look = CoachStep.look(c);
+                at = CoachThink.near(c, x.s(), x.cx(), x.cy() + d, z[1] / 3);
+                if (at < 0) return !planStop; // 다른 화면이 됨 → 다시 보고
+                px = c.get(at).cx();
+                py = c.get(at).cy();
+                l = k > 0 ? new ArrayList<>() : CoachThink.ways(c, at, z[0], z[1], false, ""); // 깔려 있던 칸이면 옮긴 자리에서 나머지 방법도
+                k = -1;
+            }
+            boolean sent;
+            stillAt = 0;
+            if (w.node >= 0) {
+                try {
+                    sent = refs.get(w.node).isClickable() && refs.get(w.node).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                } catch (RuntimeException e) {
+                    sent = false;
+                }
+            } else sent = longTap(px, py, w.ms);
+            if (sent) until(look, 80, 900);
+            List<CoachStep.Cell> now = sent ? cells(appRoot(), new ArrayList<>()) : seen;
+            int e = sent ? CoachThink.effect(seen, now, CoachThink.band(c, at, z[1])) : 0;
+            log("동작", name + " 다른 방법 — " + w.why + " → " + (!sent ? "못 함" : e == 2 ? "화면이 바뀜" : e == 1 ? "조금 바뀜" : "그대로"));
+            seen = now;
+            look = CoachStep.look(now);
+            if (e == 0) continue;
+            List<CoachMemo.Act> t = trail; // 다음에 같은 일을 할 때는 이 방법부터
+            if (t != null && !t.isEmpty() && "click".equals(t.get(t.size() - 1).type)) t.get(t.size() - 1).way = w.why;
+            cmd.think.way = w.why;
+            cmd.think.note(name + " " + w.why);
+            deafNode = null;
+            return !planStop;
+        }
+        cmd.think.note(name + " 누르기 → 그대로");
+        cmd.think.tried.add("다함|" + s.pkg + "|" + s.title + "|" + deafLabel);
+        return !planStop && until(look, 0, 700) && CoachThink.effect(seen, cells(appRoot(), new ArrayList<>()), CoachThink.band(c, at, z[1])) > 0; // 늦게라도 바뀌었는지
+    }
+
+    /** 어떤 방법으로도 안 눌리는 단추: 찰스님께 한 번 눌러 달라고 하고, 화면이 넘어가면 이어서 한다 (30초까지). */
+    private boolean pressHelp(CoachPolicy.Command cmd) {
+        if (deafNode == null || deafCells == null || cmd.book != null || planStop) return false;
+        List<CoachStep.Cell> c = cells(appRoot(), new ArrayList<>());
+        int at = deafAt(c);
+        int[] band = at < 0 ? null : CoachThink.band(c, at, screenSize()[1]);
+        if (at < 0 || CoachThink.effect(deafCells, c, band) > 0) return false;
+        Screen s = capture(cmd.kind, true, cmd);
+        if (s == null || s.own || s.blocked || !cmd.think.tried.add("부탁|" + s.pkg + "|" + s.title + "|" + deafLabel)) return false;
+        String name = "'" + CoachPolicy.cut(deafName, 24) + "'";
+        log("동작", name + " 이(가) 어떤 방법으로도 안 눌림 → 한 번 눌러 달라고 부탁하고 지켜봄");
+        progress("👆 뒤 화면의 " + name + "을(를) 한 번 눌러 주세요 — 넘어가면 제가 이어서 할게요");
+        for (long t0 = System.currentTimeMillis(); System.currentTimeMillis() - t0 < 30_000 && sleep(300); ) {
+            stillAt = 0;
+            List<CoachStep.Cell> now = cells(appRoot(), new ArrayList<>());
+            if (now.isEmpty() || CoachThink.effect(c, now, band) == 0) continue;
+            trail = null; // 제 누르기로는 안 되는 단추가 든 길은 기억하지 않는다
+            log("동작", "찰스님이 눌러 주셔서 이어서 함");
+            cmd.did.add(name + " 누름(찰스님이 직접)");
+            progress("이어서 하는 중…");
+            until("", 0, 700);
+            return !planStop;
+        }
+        return false;
+    }
+
+    /** 폰이 이 화면의 이 단추에 할 수 있는 방법을 이미 다 해 봤는지. */
+    private boolean allTried(CoachPolicy.Command cmd, Screen s) {
+        return deafNode != null && cmd.think.tried.contains("다함|" + s.pkg + "|" + s.title + "|" + deafLabel) && still0();
+    }
+
+    /** PC 가 누르라는 것이 폰의 방법이 다 안 됐던 바로 그 단추인지. */
+    private boolean worn(CoachPolicy.Command cmd, Screen s, CoachPolicy.Action a) {
+        if (deafNode == null || !allTried(cmd, s)) return false;
+        AccessibilityNodeInfo n = find(a, s);
+        if (n == null) return false;
+        Rect r = new Rect(), was = new Rect();
+        n.getBoundsInScreen(r);
+        deafNode.getBoundsInScreen(was);
+        return r.left < was.right && was.left < r.right && r.top < was.bottom && was.top < r.bottom;
+    }
+
     /** 1.28 접근성으로 눌러 안 바뀐 곳을 손가락으로 (PC 의 되풀이 막기 때문에 두 번째 누르기 기회가 없던 것). */
     private boolean otherWay(CoachPolicy.Command cmd, Screen s) {
         AccessibilityNodeInfo n = lastTap;
         lastTap = null;
-        if (n == null || lastTapWords == null || !CoachPc.sameScreen(lastTapWords, CoachPc.words(s.nodes))) return false;
+        if (n == null || lastTapWords == null || !CoachPc.sameScreen(lastTapWords, CoachPc.words(s.nodes)) && !still0()) return false;
         Rect r = new Rect();
         try {
             if (!n.refresh() || !n.isVisibleToUser()) return false;
@@ -4112,7 +4436,7 @@ public class CoachService extends AccessibilityService {
         return done;
     }
 
-    private String typedMarks = ""; // 1.36 방금 글을 넣은 칸의 이름표·설명·흐린 글
+    private String typedMarks = "", typedPkg = ""; // 1.36 방금 글을 넣은 칸의 이름표·설명·흐린 글, 그 칸의 앱
 
     /** 글 넣는 칸이 무슨 칸인지 알려 주는 말 (이미 적혀 있는 글은 빼고). */
     private static String marks(AccessibilityNodeInfo n) {
@@ -4155,6 +4479,7 @@ public class CoachService extends AccessibilityService {
         if (n.isPassword()) return "🔒 비밀번호 칸은 직접 입력해 주세요 (코치는 넣지 않아요).";
         if (n.getPackageName() != null && getPackageName().contentEquals(n.getPackageName())) return "글을 넣을 칸을 찾지 못했어요.";
         typedMarks = marks(n);
+        typedPkg = n.getPackageName() == null ? lastPkg : n.getPackageName().toString();
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, a.text);
         boolean ok;

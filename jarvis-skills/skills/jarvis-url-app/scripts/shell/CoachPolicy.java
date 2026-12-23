@@ -333,15 +333,21 @@ final class CoachPolicy {
             a.at = out.size();
             out.add(a);
         }
-        if (!out.isEmpty()) out.get(out.size() - 1).last = true;
+        for (int i = out.size() - 1; i >= 0; i--) if (!out.get(i).type.equals("wait") && !out.get(i).type.equals("done")) { // 뒤에 붙은 '기다리기·끝'은 세지 않는다
+            out.get(i).last = true;
+            break;
+        }
         return out;
     }
 
     /** 1.36 PC 의 모델이 답하지 못한 까닭 (no_model·bad_json …). 화면을 보고 한 판단이 아니다. 동작이 있거나 막힌 화면이면 빈 글. */
     static String noAnswer(JSONObject o) {
         if (o == null || o.optBoolean("private", false) || o.optBoolean("blocked", false) || !actions(o.optJSONArray("actions")).isEmpty()) return "";
-        return cut(o.optString("reason", ""), 30);
+        String r = cut(o.optString("reason", ""), 30);
+        return NO_ANSWER.matcher(r).find() ? r : ""; // 사람 말로 적은 까닭('권한이 없어요')은 모델이 답한 것
     }
+
+    private static final Pattern NO_ANSWER = Pattern.compile("^(no_?model|no_?answer|bad_?json|empty|time_?out|error|http|quota|limit|rate|busy|down|offline)", Pattern.CASE_INSENSITIVE);
 
     /** /api/mobile_coach/analyze 의 답: state 와 팁 (제목 40자·팁 300자·할 일 80자). */
     static final class Tip {
@@ -381,6 +387,8 @@ final class CoachPolicy {
         String fileStuck = ""; // 1.30 고르기까지 하고 '삭제' 단추를 못 찾았을 때 할 말
         String fileLong = ""; // 1.27 계획대로 하다가 마지막으로 길게 누른 파일 (메뉴의 '삭제'가 지울 파일)
         final List<String> notes = new ArrayList<>(); // 1.27 방금 끝낸 일 — 계획에 알려 같은 일을 또 하지 않게
+        final List<String> did = new ArrayList<>(); // 1.36 이 일로 지금까지 한 동작들 (PC 는 앞에서 무엇을 했는지 모른다)
+        final CoachStep.Mem pop = new CoachStep.Mem(); // 1.36 닫아 본 안내 창 (같은 창을 되풀이해 닫지 않게)
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
         CoachMemo.Go go; // 1.35 그 앱의 검색 주소로 바로 가는 길
@@ -2412,6 +2420,51 @@ final class CoachPolicy {
         if ("type_text".equals(a.type)) return "type_text (" + (a.text == null ? 0 : a.text.length()) + "자)";
         String t = a.targetText == null || a.targetText.isEmpty() ? "" : " '" + cut(a.targetText, 40) + "'";
         return a.type + t + (a.confirmRequired ? " ⚠확인" : "");
+    }
+
+    /** 1.36 한 동작을 PC 에 알려 줄 말로 ("" = 알리지 않음). */
+    static String didText(Action a) {
+        if (a == null) return "";
+        String t = cut(a.targetText.isEmpty() ? "그림 단추" : a.targetText, 24);
+        switch (a.type) {
+            case "click":
+                return "'" + t + "' 누름";
+            case "long_click":
+                return "'" + t + "' 길게 누름";
+            case "type_text":
+                return "'" + cut(a.text, 24) + "' 입력";
+            case "scroll":
+                return "up".equals(a.direction) ? "위로 넘김" : "left".equals(a.direction) || "right".equals(a.direction) ? "옆으로 넘김" : "아래로 넘김";
+            case "back":
+                return "뒤로";
+            case "open_app":
+                return (a.appName.isEmpty() ? "앱" : cut(a.appName, 16)) + " 열기";
+            default:
+                return "";
+        }
+    }
+
+    static final String SAME_AFTER = "(화면 그대로)";
+
+    /** 1.36 '지금까지 한 일' 한 줄 (이어진 같은 일은 ×번수로, 마지막 여덟 개, 230자까지). 없으면 "". */
+    static String didLine(List<String> did) {
+        List<String> l = new ArrayList<>();
+        for (int i = 0; i < did.size(); ) {
+            int n = 1;
+            while (i + n < did.size() && did.get(i + n).equals(did.get(i))) n++;
+            l.add(did.get(i) + (n > 1 ? " ×" + n : ""));
+            i += n;
+        }
+        StringBuilder b = new StringBuilder();
+        for (int i = l.size() - 1, k = 0; i >= 0 && k < 8 && b.length() + l.get(i).length() < 170; i--, k++) b.insert(0, l.get(i) + (b.length() == 0 ? "" : " → "));
+        return b.length() == 0 ? "" : "이 일로 지금까지 한 것(순서대로): " + b + ". 되풀이하지 말고 다음 할 일만.";
+    }
+
+    static final int MANY = 7, TOO_MANY = 14;
+
+    /** 1.36 숫자만 바뀌는 화면에서 같은 것을 여러 번 누르는 중: '+'를 여덟 번 누르는 일일 수도, 맴도는 것일 수도 있어 한 번 되묻는다 (PC 의 되풀이 막기 말은 쓰지 않는다). */
+    static String manyHint(String goal, String acts, int times) {
+        return goal + " — (코치: 지금까지 '" + cut(acts, 60) + "'을 " + times + "번 했어요. 지금 화면을 보고 원하는 만큼 됐으면 done, 아직이면 계속, 효과가 없는 일이면 다른 단추로)";
     }
 
     /** 배운 방법 단계 중 파일 이름이 아닌 버튼(삭제·휴지통으로 이동 등) — 파일 정리에서 그 이름부터 찾는다. */
