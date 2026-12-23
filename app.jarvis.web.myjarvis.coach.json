@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 34,
- "version_name": "1.34",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v34.bin",
- "sha256": "9b8db39181b879aab982bb5d57829079c435e15966e40b3c50b7c2fd66818cfc",
- "size": 710225,
- "notes": "식당 예약에서 말한 지점 찾기 개선, 말한 종류의 파일만 정리, 안정성 개선",
- "published_at": "2026-12-22 23:42",
+ "version_code": 35,
+ "version_name": "1.35",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v35.bin",
+ "sha256": "1a251809eb5301186ce1e431975bff28599cbf60cce4f59ab49ee803d84069e0",
+ "size": 763473,
+ "notes": "더 빠르게, 한 번 한 일은 기억해서 바로, 예약 신청서 끝까지, 화면 보고 하는 제안과 중요 알림 개선",
+ "published_at": "2026-12-23 02:22",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "8308f3e79504760b59a142c898229817b91ae3364bcc756c32cbe8f078d6ab8d"
+ "apk_sha256": "b14ca7704602be7a439869f8bd1d760156dfa5c98003732636ab9634f58e0a9a"
 }
