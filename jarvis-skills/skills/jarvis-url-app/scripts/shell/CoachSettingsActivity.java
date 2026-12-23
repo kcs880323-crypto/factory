@@ -203,8 +203,8 @@ public class CoachSettingsActivity extends Activity {
         panel.addView(follow);
 
         CheckBox eyes = new CheckBox(this); // 1.38
-        eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자란 화면(지도·그림·글이 안 읽히는 화면)에서 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
-                + "PC가 바깥 AI(제미나이)에게 보여 줄 수 있어요. 금융·결제·비밀번호·대화·사진·파일·메일·연락처 앱은 찍지 않고, 사진은 폰에 저장하지 않아요" + (android.os.Build.VERSION.SDK_INT < 30 ? " (안드로이드 11부터 돼요)" : ""));
+        eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자랄 때(지도·그림, 이름 없는 그림 단추, '빨간 버튼'처럼 눈으로 봐야 아는 말, 예약하다 막힌 화면) 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
+                + "PC가 바깥 AI(제미나이)에게 보여 줄 수 있어요 (대화 앱 사진은 빼고). 금융·결제·비밀번호·사진·파일·메일·연락처 앱은 찍지 않고(대화 앱은 아래 💬 를 켰을 때만), 사진은 폰에 저장하지 않아요" + (android.os.Build.VERSION.SDK_INT < 30 ? " (안드로이드 11부터 돼요)" : ""));
         eyes.setTextSize(13.5f);
         eyes.setTextColor(INK);
         eyes.setChecked(CoachService.eyes(this));
@@ -213,11 +213,12 @@ public class CoachSettingsActivity extends Activity {
 
         // 1.23 찰스님 "카카오톡 화면 읽기는 허용해 주고, 카톡 오면 미리 보기로 알려 줄 수 있나? 중요 내용이라 판단되는 것들"
         CheckBox kread = new CheckBox(this);
-        kread.setText("💬 카톡 화면 읽기 — ✨ 지금 봐줘·🎙 시키기 때만 카톡 화면을 자비스 PC로 보내요 (자동 보기는 안 함, 텔레그램·문자·금융 앱은 계속 안 봄)");
+        kread.setText("💬 대화 앱 화면 보기 (카톡·텔레그램·문자) — ✨ 지금 봐줘·🎙 시키기 때만 대화 화면을 자비스 PC로 보내요 (위 📷 가 켜져 있으면 사진도). 자동으로는 안 봐요. 보내기·삭제·나가기는 확인 카드에서 승인해야 눌러요. "
+                + "🔒 대화 내용은 PC가 '바깥 AI(엔비디아·오픈라우터 등)로 안 보냄'을 확인해 준 때만 보내요");
         kread.setTextSize(13.5f);
         kread.setTextColor(INK);
-        kread.setChecked(CoachService.kakaoRead(this));
-        kread.setOnCheckedChangeListener((v, checked) -> CoachService.setKakaoRead(this, checked));
+        kread.setChecked(CoachService.chatRead(this));
+        kread.setOnCheckedChangeListener((v, checked) -> CoachService.setChatRead(this, checked));
         panel.addView(kread);
         CheckBox kalert = new CheckBox(this);
         kalert.setText("🔔 중요 카톡 바로 알림 — 일정·부탁·급한 일·1:1 질문·전화면 시킨 일을 하는 중에도 바로 카드로 (폰 안에서만 판단, 서버로 0바이트. 잠금 화면에는 안 띄우고 풀면 보여요). "
@@ -361,7 +362,7 @@ public class CoachSettingsActivity extends Activity {
 
         text("🔒 지키는 것", 14, INK, true);
         text("· 은행·증권·카드·간편결제·인증서·비밀번호 앱은 읽지도, 서버로 보내지도, 시키지도 않아요 (0바이트).\n"
-                + "· 카카오톡·메시지(문자)·텔레그램은 평소엔 보지 않아요. 🎙 시키기에서 그 앱 이름을 넣어 직접 시킬 때만(예: '메세지 열어서 안 읽은 거 다 읽음 처리') 그 앱을 읽고 눌러요 — 보내기·삭제는 확인 카드에서 승인해야 해요.\n"
+                + "· 카카오톡·메시지(문자)·텔레그램은 자동으로는 보지 않아요. ✨ 지금 봐줘·🎙 시키기를 누르셨을 때만 그 화면을 봐요 (위 💬 스위치로 끌 수 있어요). 인증번호는 가리고, 보내기·삭제·나가기는 확인 카드에서 승인해야 눌러요.\n"
                 + "· '○○ 채팅방 요약해 줘'라고 직접 시킬 때만 그 방에 보이는 대화를 자비스 서버(찰스님 PC)로 보내 요약해요. 답장은 [보내기 승인]을 눌러야 보내요.\n"
                 + "· 비밀번호 칸의 글자는 보내지 않고, 코치가 입력하지도 않아요.\n"
                 + "· 결제·구매·주문·송금·이체·전송·보내기·삭제·탈퇴 같은 버튼은 찰스님이 직접 [실행 허용]을 눌러야 눌러요.\n"
@@ -532,7 +533,8 @@ public class CoachSettingsActivity extends Activity {
                     s = "연결됨 · PC 쪽에서 모바일 코치가 꺼져 있어요";
                     color = GRAY;
                 } else {
-                    s = "연결됨 ✅" + (m == null ? "" : " · 오늘 팁 " + m.optInt("today_tips", 0) + "개 · 시키기 " + m.optInt("today_plans", 0) + "번");
+                    s = "연결됨 ✅" + (m == null ? "" : " · 오늘 팁 " + m.optInt("today_tips", 0) + "개 · 시키기 " + m.optInt("today_plans", 0) + "번")
+                            + (!CoachService.chatBroke(getApplicationContext()).isEmpty() ? "\n🔒 대화 보호: ⚠ PC가 바깥 AI를 써서 멈춤" : CoachPrivate.promised(r.body) ? "\n🔒 대화 보호: 카톡·문자는 바깥 AI로 안 보냄 ✅" : "\n🔒 대화 보호: PC 확인 전이라 카톡·문자 내용은 안 보내요");
                     color = GREEN;
                 }
             } else {

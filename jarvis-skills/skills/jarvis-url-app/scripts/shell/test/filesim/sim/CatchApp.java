@@ -30,7 +30,35 @@ public class CatchApp implements Phone {
     public boolean hand; // 찰스님이 9초 뒤 직접 체크하고 예약하기를 누름
     long holeFrom, holes;
 
+    // 1.39 poster: 글자로는 하나도 안 읽히는 그림 광고가 그 화면(shop·sheet·form)을 덮는다. 닫기(X)는 그림 속에만 있다
+    public String poster = "";
+    boolean posterUp;
+    static final int[] X = {1080, 330, 1180, 430};
+
+    @Override
+    public synchronized java.awt.image.BufferedImage picture(boolean window, int[] err) {
+        java.awt.image.BufferedImage i = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = i.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, W, H);
+        ev.add("사진 찍힘 (" + page + (posterUp ? " · 광고" : "") + ")");
+        if (posterUp) {
+            for (int k = 0; k < 8; k++) {
+                g.setColor(new java.awt.Color(60 + k * 20, 90, 160 - k * 10));
+                g.fillRect(80 + k * 120, 500 + k * 150, 300, 260);
+            }
+            g.setColor(new java.awt.Color(255, 130, 0));
+            g.fillRect(X[0], X[1], X[2] - X[0], X[3] - X[1]);
+        }
+        return i;
+    }
+
     void hole(String at) {
+        if (poster.equals(at)) {
+            posterUp = true;
+            poster = "";
+            ev.add("그림 광고가 덮음 (" + at + ")");
+        }
         if (hole.isEmpty() || holes > 0 || !holeAt.equals(at)) return;
         holes++;
         holeFrom = System.currentTimeMillis();
@@ -299,7 +327,7 @@ public class CatchApp implements Phone {
         cards.clear();
         AccessibilityNodeInfo root = n(null, null, 0, 0, W, H);
         root.cls = "android.webkit.WebView";
-        if (page.equals("blank") || page.equals("formload")) return root;
+        if (page.equals("blank") || page.equals("formload") || posterUp) return root;
         int fy = page.equals("form") ? 96 : H - 9; // 신청서에서는 사이트 맨 아래 링크들이 '닫기' 자리와 겹쳐 읽힌다 (기록 08:56:18: 그래서 1.34 가 안내 창의 닫기로 보고 눌렀다)
         btn(root, "catchtable_official", null, 24, fy, 300, fy + 3, () -> { });
         btn(root, "@catchtable_official", null, 300, fy, 600, fy + 3, () -> { });
@@ -721,6 +749,13 @@ public class CatchApp implements Phone {
         }
         if (next != null) { // 화면이 넘어가는 중에 누른 것은 사라진다
             ev.add("넘어가는 중에 누름 (사라짐)");
+            return;
+        }
+        if (posterUp) {
+            boolean x = x0 >= X[0] && x0 <= X[2] && y0 >= X[1] && y0 <= X[3];
+            posterUp = !x;
+            ev.add(x ? "그림 광고의 X 를 누름" : "⚠ 광고를 누름");
+            event.run();
             return;
         }
         AccessibilityNodeInfo hit = null;

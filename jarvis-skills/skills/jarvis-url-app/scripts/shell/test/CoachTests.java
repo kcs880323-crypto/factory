@@ -78,6 +78,63 @@ public class CoachTests {
     }
 
     /** 1.38 화면 사진: 찍어도 되는지 · 찍을 만한지 · 자리 값 · 같은 화면인지. */
+    static JSONObject js(String s) throws Exception {
+        return new JSONObject(s.replace('\'', '"'));
+    }
+
+    static JSONObject ic(String id, String text, int l, int t, int r, int b) throws Exception {
+        return CoachPolicy.node(id, text, "", "ImageView", true, false, false, l, t, r, b);
+    }
+
+    /** 1.39 찰스님 "화면 보는 기능을 통해 기존보다 더 똑똑하게". */
+    static void v139eye() throws Exception {
+        boolean all = true;
+        for (String s : new String[]{"빨간 버튼 눌러 줘", "오른쪽 위 톱니바퀴 눌러", "오른쪽 위에 있는 거 눌러 줘", "두 번째 사진 열어 줘", "하트 모양 눌러", "점 세 개 눌러 줘", "맨 아래 아이콘 눌러 줘"}) all &= CoachEye.looks(s) && !CoachEye.want("", false, false, 40, false, s, false).isEmpty();
+        check("색·자리·모양으로 말하면 처음부터 사진도", all, "");
+        all = true;
+        for (String s : new String[]{"유튜브에서 뉴스 틀어 줘", "새로 생긴 카페 찾아 줘", "내일 1시 4명 예약해 줘", "햄버거 메뉴 알려 줘", "오늘 날씨 어때", "빨간 구두 검색해 줘"}) all &= !CoachEye.looks(s);
+        check("보통 말은 하던 대로 글자만 (느려지지 않게)", all, "");
+        JSONArray bare = new JSONArray().put(ic("a1", "", 20, 100, 120, 200)).put(ic("a2", "", 960, 100, 1060, 200)).put(ic("t", "내 서재", 200, 100, 500, 200)).put(ic("row", "", 0, 400, 1080, 600)).put(ic("t2", "어젯밤 이야기", 40, 450, 700, 540));
+        check("그림 단추 세기: 글이 든 줄은 빼고", CoachEye.icons(bare, 1080, 2340) == 2, CoachEye.icons(bare, 1080, 2340));
+        check("시키신 것이 글에는 없고 그림 단추만 있으면 사진도", CoachEye.hidden("책방에서 설정 열어 줘", "책방", bare, 1080, 2340) && !CoachEye.want("", false, false, 40, false, "책방에서 설정 열어 줘", true).isEmpty(), "");
+        check("글에 있으면 글자로", !CoachEye.hidden("책방에서 어젯밤 이야기 열어 줘", "책방", bare, 1080, 2340), "");
+        JSONArray find = new JSONArray(bare.toString()).put(ic("s", "검색", 700, 100, 900, 200));
+        check("검색으로 찾으면 되는 일은 글자로, 설정·공유 같은 단추는 검색 칸이 있어도 사진도", !CoachEye.hidden("책방에서 어린 왕자 찾아 줘", "책방", find, 1080, 2340) && CoachEye.hidden("책방에서 설정 열어 줘", "책방", find, 1080, 2340), "");
+        CoachBook.Req r = new CoachBook.Req();
+        r.people = 4;
+        check("예약 중 사진으로 찾은 단추: 안 읽히는 화면의 예약·확인·이름 없는 자리는 확인 카드, 광고 닫기는 바로", CoachEye.finalSpot(r, "예약하기", "", "", true) && CoachEye.finalSpot(r, "확인", "", "", true) && CoachEye.finalSpot(r, "", "", "", true)
+                && CoachEye.finalSpot(r, "신청하기", "", "예약자 정보 홍길동 [필수] 약관 동의", false) && !CoachEye.finalSpot(r, "닫기", "", "", true) && !CoachEye.finalSpot(r, "오후 1:00", "", "", true), "");
+    }
+
+    /** 1.39 찰스님 "카톡이나 문자 등은 엔비디아·오픈라우터 AI 외부로 나가지 않게 관리". */
+    static void v139private() throws Exception {
+        boolean all = true;
+        for (String s : new String[]{"{'package':'com.kakao.talk','nodes':[]}", "{'package':'com.samsung.android.messaging'}", "{'package':'org.telegram.messenger'}", "{'package':'jp.naver.line.android','app_name':'LINE'}",
+                "{'package':'com.android.chrome','from_chat':true}", "{'package':'x','kind':'kakao_send'}", "{'package':'x','chat_log':['가']}", "{'text':'카톡에서 홍길동한테 늦는다고 보내 줘'}", "{'goal':'문자 온 거 읽어 줘','package':'com.sec.launcher'}",
+                "{'text':'홍길동한테 문자로 곧 간다고 보내 줘'}", "{'text':'메세지 안 읽은 거 다 읽음 처리'}"}) all &= CoachPrivate.carries(js(s));
+        check("대화 내용이 실린 부탁을 알아봄 (앱·종류·대화 기록·시킨 말)", all, "");
+        all = true;
+        for (String s : new String[]{"유튜브에서 위로의 메시지 영상 틀어 줘", "글자 문자 크기 키워 줘", "틱톡에서 영상 보내기 버튼 어디야", "송도갈비 내일 1시 4명 예약해 줘", "내 파일에서 옛 버전 지워 줘", "부산 날씨 알려 줘"}) all &= !CoachPrivate.text(s);
+        check("보통 부탁은 대화로 잘못 보지 않음 (하던 대로)", all && !CoachPrivate.carries(js("{'package':'com.google.android.youtube','goal':'뉴스 틀어 줘'}")), "");
+        JSONObject b = js("{'from_chat':false,'history':[{'said':'홍길동한테 보내 줘','result':'✅ 보냄: 늦어요','from_chat':true},{'said':'유튜브','result':'✅','from_chat':false}]}");
+        CoachPrivate.strip(b, false);
+        check("다른 부탁에는 앞서 한 대화 앱 일의 기록이 딸려 나가지 않음", b.getJSONArray("history").length() == 1 && !b.toString().contains("홍길동") && !b.toString().contains("from_chat"), b);
+        b = js("{'from_chat':true,'history':[{'said':'홍길동한테 보내 줘','result':'✅','from_chat':true}]}");
+        CoachPrivate.strip(b, true);
+        check("대화 앱 일에는 앞말이 이어짐", b.getJSONArray("history").length() == 1 && !b.toString().contains("from_chat"), b);
+        check("PC 의 약속은 분명한 true 만", CoachPrivate.promised(js("{'mobile_coach':{'chat_no_external_ai':true}}")) && !CoachPrivate.promised(js("{'mobile_coach':{'enabled':true}}")) && !CoachPrivate.promised(js("{'mobile_coach':{'chat_no_external_ai':'true'}}")) && !CoachPrivate.promised(js("{'mobile_coach':{'chat_no_external_ai':false}}")) && !CoachPrivate.promised(null), "");
+        all = true;
+        for (String s : new String[]{"{'source':'nvidia'}", "{'source':'gemini_vision','external_ai':false}", "{'source':'qwen/qwen4-35b-a3b'}", "{'source':'openrouter:x'}", "{'source':'antigravity'}", "{'external_ai':true}"}) all &= !CoachPrivate.broke(js(s)).isEmpty();
+        check("답에 바깥 AI 를 썼다고 적혀 있으면 알아챔", all && CoachPrivate.broke(js("{'source':'claude','external_ai':false}")).isEmpty() && CoachPrivate.broke(js("{'source':'local'}")).isEmpty() && CoachPrivate.broke(null).isEmpty(), "");
+        List<CoachPolicy.Tip2> tips = new ArrayList<>();
+        CoachPolicy.Tip2 t = new CoachPolicy.Tip2();
+        t.pkg = "com.samsung.android.messaging";
+        t.label = "메시지";
+        t.text = "홍길동 방부터 연다";
+        tips.add(t);
+        check("대화 앱에서 배운 요령은 다른 부탁에 딸려 나가지 않음", !CoachPolicy.learnedForCommand("위로의 메시지 영상 틀어 줘", tips).toString().contains("홍길동") && CoachPolicy.learnedForCommand("메시지 읽어 줘", tips).toString().contains("홍길동"), "");
+    }
+
     static void v138eye() throws Exception {
         System.out.println("1.38 화면 사진 (비전)");
         JSONArray none = new JSONArray();
@@ -91,10 +148,16 @@ public class CoachTests {
             System.out.println("     찍으면 안 되는데 찍음: " + x[0]);
         }
         check("금융·인증·비밀번호·대화·사진·파일·연락처·메일·건강·메모·홈은 찍지 않음", all, "");
-        boolean kr = CoachPolicy.kakaoRead;
-        CoachPolicy.kakaoRead = true;
-        check("카톡 화면 읽기를 켜셨어도 카톡은 사진으로는 안 찍음", !CoachEye.no("com.kakao.talk", "카카오톡", false, none).isEmpty(), "");
-        CoachPolicy.kakaoRead = kr;
+        boolean kr = CoachPolicy.chatRead;
+        CoachPolicy.chatRead = true;
+        all = true;
+        for (String x : new String[]{"com.kakao.talk", "org.telegram.messenger", "com.samsung.android.messaging", "com.google.android.apps.messaging"})
+            all &= CoachEye.no(x, "", false, new JSONArray().put(nd("홍길동", 0, 0, 9, 9)).put(nd("010-1234-5678", 0, 9, 9, 18)).put(nd("배송지 알려 줘", 0, 18, 9, 27))).isEmpty();
+        check("대화 앱 보기를 켜면 카톡·텔레그램·문자도 찍음 (찰스님 \"메신저는 볼 수 있게 해야 돼\")", all, "");
+        check("켜도 인증번호·카드·계좌가 보이는 대화는 사진으로 안 찍고, 다른 대화 앱·금융 앱도 그대로", !CoachEye.no("com.samsung.android.messaging", "메시지", false, new JSONArray().put(nd("[Web발신] 인증번호 [숫자]", 0, 0, 9, 9))).isEmpty()
+                && !CoachEye.no("com.kakao.talk", "카카오톡", false, new JSONArray().put(nd("계좌번호 [숫자]", 0, 0, 9, 9))).isEmpty() && !CoachEye.no("jp.naver.line.android", "LINE", false, none).isEmpty()
+                && !CoachEye.no("com.kbstar.kbbank", "KB스타뱅킹", false, none).isEmpty(), "");
+        CoachPolicy.chatRead = kr;
         all = true;
         for (String[] x : new String[][]{{"com.google.android.youtube", "YouTube"}, {"com.nhn.android.nmap", "네이버 지도"}, {"com.google.android.apps.maps", "지도"}, {"com.sec.android.app.sbrowser", "삼성 인터넷"}, {"com.android.settings", "설정"},
                 {"com.coupang.mobile", "쿠팡"}, {"co.catchtable", "캐치테이블"}, {"com.nhn.android.search", "NAVER"}, {"com.example.game", "게임"}}) if (!CoachEye.no(x[0], x[1], false, rows(3, 300, 100)).isEmpty()) {
@@ -114,8 +177,8 @@ public class CoachTests {
         check("0칸·지도처럼 가운데가 빈 화면은 글이 모자람", CoachEye.few(none, 0, 2340, 2340) && CoachEye.few(rows(3, 100, 90), 0, 2340, 2340)
                 && CoachEye.few(new JSONArray(rows(6, 60, 70).toString().replaceAll("]$", "," + rows(6, 1950, 60).toString().substring(1))), 0, 2340, 2340), "");
         check("글이 고루 있는 화면·작은 확인 창은 글자만으로 충분", !CoachEye.few(rows(9, 100, 250), 0, 2340, 2340) && !CoachEye.few(rows(30, 100, 70), 0, 2340, 2340) && !CoachEye.few(rows(3, 1000, 90), 900, 1400, 2340), "");
-        check("막혔으면 사진, 글자로 되면 사진 없음", CoachEye.want("못 찾음", false, false, 40, false, "").equals("못 찾음") && !CoachEye.want("", true, false, 40, false, "").isEmpty() && CoachEye.want("", false, false, 40, true, "다크 모드 켜 줘").isEmpty()
-                && !CoachEye.want("", false, false, 40, true, "이 그림 설명해 줘").isEmpty() && CoachEye.want("", false, false, 40, false, "이 그림 설명해 줘").isEmpty(), "");
+        check("막혔으면 사진, 글자로 되면 사진 없음", CoachEye.want("못 찾음", false, false, 40, false, "", false).equals("못 찾음") && !CoachEye.want("", true, false, 40, false, "", false).isEmpty() && CoachEye.want("", false, false, 40, true, "다크 모드 켜 줘", false).isEmpty()
+                && !CoachEye.want("", false, false, 40, true, "이 그림 설명해 줘", false).isEmpty() && CoachEye.want("", false, false, 40, false, "이 그림 설명해 줘", false).isEmpty(), "");
         check("화면을 묻는 말", CoachEye.asks("지금 화면에 뭐가 보여?") && CoachEye.asks("이 메뉴판 읽어 줘") && !CoachEye.asks("유튜브에서 뉴스 틀어 줘") && !CoachEye.asks("화면 밝기 올려 줘") && !CoachEye.asks("사진 정리해 줘"), "");
 
         CoachEye.Pic blank = pic(1080, 2340, 250, 60), map = pic(1080, 2340, 210, 60, new int[]{100, 1000, 500, 1100}, new int[]{600, 1500, 900, 1600});
@@ -146,15 +209,16 @@ public class CoachTests {
         check("스크롤·입력에는 사진 자리가 붙지 않음", !CoachPolicy.action(new JSONObject("{\"type\":\"scroll\",\"via\":\"vision\"}")).vision, "");
 
         a = CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"target_text\":\"리뷰 보기\",\"x\":1,\"y\":1}"));
-        check("평범한 단추는 바로, 이름을 모르면 확인", CoachEye.ask(a, "", "").isEmpty() && !CoachEye.ask(CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"x\":1,\"y\":1}")), "", "").isEmpty(), CoachEye.ask(a, "", ""));
-        check("그 자리의 진짜 글이 위험하면 확인 (사진이 이름을 잘못 읽음)", !CoachEye.ask(a, "삭제", "").isEmpty() && !CoachEye.ask(a, "예약 신청하기", "").isEmpty(), "");
+        check("평범한 단추는 바로, 이름을 모르면 확인", CoachEye.ask(a, "", "", false).isEmpty() && !CoachEye.ask(CoachPolicy.action(new JSONObject("{\"type\":\"click\",\"via\":\"vision\",\"x\":1,\"y\":1}")), "", "", false).isEmpty(), CoachEye.ask(a, "", "", false));
+        check("대화 앱: 글이 안 읽히는 단추·나가기는 늘 확인, 대화방 줄은 바로", !CoachEye.ask(a, "", "", true).isEmpty() && !CoachEye.ask(a, "채팅방 나가기", "", true).isEmpty() && CoachEye.ask(a, "홍길동", "", true).isEmpty() && CoachEye.ask(a, "나가기", "", false).isEmpty(), "");
+        check("그 자리의 진짜 글이 위험하면 확인 (사진이 이름을 잘못 읽음)", !CoachEye.ask(a, "삭제", "", false).isEmpty() && !CoachEye.ask(a, "예약 신청하기", "", false).isEmpty(), "");
         a.confirmRequired = true;
         a.reason = "보낼까요?";
-        check("PC 가 확인하라고 하면 확인", CoachEye.ask(a, "", "").equals("보낼까요?"), "");
+        check("PC 가 확인하라고 하면 확인", CoachEye.ask(a, "", "", false).equals("보낼까요?"), "");
         boolean risky = true;
         for (String x : new String[]{"삭제", "보내기", "송금하기", "구매하기", "탈퇴", "예약 확정하기"}) {
             CoachPolicy.Action k = CoachPolicy.action(new JSONObject().put("type", "click").put("via", "vision").put("target_text", x).put("x", 1).put("y", 1));
-            if (CoachEye.ask(k, "", "").isEmpty()) {
+            if (CoachEye.ask(k, "", "", false).isEmpty()) {
                 risky = false;
                 System.out.println("     묻지 않음: " + x);
             }
@@ -3187,15 +3251,18 @@ public class CoachTests {
 
 
         System.out.println("1.23 카톡 화면 읽기 허용 · 중요 카톡 미리보기 (찰스님 \"카톡 화면 읽기는 허용, 카톡 오면 중요한 것 미리보기로\")");
-        CoachPolicy.kakaoRead = false;
+        CoachPolicy.chatRead = false;
         check("기본: 카톡은 평소 보기에서 막힘", CoachPolicy.blockedForWatch("com.kakao.talk", "카카오톡"), "");
-        CoachPolicy.kakaoRead = true;
+        CoachPolicy.chatRead = true;
         check("허용하면 카톡은 보기·시키기에서 안 막힘", !CoachPolicy.blockedForWatch("com.kakao.talk", "카카오톡")
                 && !CoachPolicy.blockedForControl("com.kakao.talk", "카카오톡", ""), "");
-        check("허용해도 텔레그램·문자·금융 앱은 그대로 막힘", CoachPolicy.blockedForWatch("org.telegram.messenger", "Telegram")
-                && CoachPolicy.blockedForWatch("com.samsung.android.messaging", "메시지") && CoachPolicy.blockedForWatch("com.kbstar.kbbank", "KB스타뱅킹")
-                && CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", ""), "");
-        CoachPolicy.kakaoRead = false;
+        check("1.39 텔레그램·문자도 같이, 금융 앱과 다른 대화 앱은 그대로 막힘", !CoachPolicy.blockedForWatch("org.telegram.messenger", "Telegram")
+                && !CoachPolicy.blockedForWatch("com.samsung.android.messaging", "메시지") && !CoachPolicy.blockedForControl("org.telegram.messenger", "Telegram", "") && CoachPolicy.blockedForWatch("com.kbstar.kbbank", "KB스타뱅킹")
+                && CoachPolicy.blockedForControl("com.kbstar.kbbank", "KB스타뱅킹", "") && CoachPolicy.blockedForWatch("jp.naver.line.android", "LINE") && CoachPolicy.blockedForWatch("com.whatsapp", "WhatsApp"), "");
+        check("문자의 인증번호는 가려서 보냄, 다른 숫자는 그대로", CoachPolicy.clean("[Web발신] [네이버] 인증번호 [482913]를 입력해 주세요", false).equals("[Web발신] [네이버] 인증번호 [[숫자]]를 입력해 주세요")
+                && CoachPolicy.clean("Google 인증 코드: G-123456", false).equals("Google 인증 코드: G-[숫자]") && CoachPolicy.clean("OTP 1234", false).equals("OTP [숫자]") && CoachPolicy.clean("확인 번호는 문의 02-449-6628", false).contains("02-449-6628") && !CoachPolicy.clean("Your verification code is 123 456", false).contains("456") && CoachPolicy.clean("송도갈비 12월 24일 13:00 4명 35,000원", false).equals("송도갈비 12월 24일 13:00 4명 35,000원")
+                && CoachPolicy.clean("인증번호 6자리 입력 02:59", false).equals("인증번호 6자리 입력 02:59"), CoachPolicy.clean("Google 인증 코드: G-123456", false) + " / " + CoachPolicy.clean("인증번호 6자리 입력 02:59", false));
+        CoachPolicy.chatRead = false;
         java.util.List<String> nv = new java.util.ArrayList<>(), nm = new java.util.ArrayList<>();
         CoachPolicy.KakaoNote kn = CoachPolicy.judgeKakao("홍길동", "", "내일 3시 회의 자료 확인 부탁해요", false, nv, nm);
         check("1:1 '내일 3시 회의 자료 확인 부탁해요' → 중요 (일정·부탁·업무)", kn != null && kn.important && kn.why.contains("일정") && kn.why.contains("부탁"), kn == null ? "null" : kn.score + " " + kn.why);
@@ -3424,6 +3491,8 @@ public class CoachTests {
         System.out.println();
         v127(td);
         v138eye();
+        v139private();
+        v139eye();
         v128();
         v129();
         v132();

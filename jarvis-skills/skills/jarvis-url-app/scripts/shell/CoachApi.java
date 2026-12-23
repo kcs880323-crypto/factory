@@ -4,6 +4,7 @@ package app.jarvis.urlapp;
 //   GET  /api/mobile_coach/status
 //   POST /api/mobile_coach/analyze   {package, app_name, screen_title, nodes, manual, question, cooldown_sec}
 //   POST /api/mobile_coach/command   {text}
+//   1.39 대화 앱(카톡·문자 …)의 내용이 실린 것은 no_external_ai 를 붙이고, PC 가 status 에 chat_no_external_ai: true 를 줄 때만 보낸다 (CoachPrivate)
 //   POST /api/mobile_coach/plan      {goal, package, app_name, screen_title, nodes, step, explicit_command}
 //   1.25 PC 자비스에게 맡기기: /api/urlapp/ask · /api/jobs/active · /api/job/<id> · /api/agent/(answer|approve|run) — 부를 수 있는 길은 CoachPc.apiAllowed 만.
 // 다른 곳으로 넘기는 답(로그인 화면 등)은 따라가지 않는다. 백그라운드 스레드에서만 부른다.
@@ -31,6 +32,7 @@ final class CoachApi {
         int code;
         JSONObject body;
         String why = "";
+        boolean shut; // 1.39 대화 내용이라 폰이 보내지 않음 (why = 보여 드릴 말)
 
         boolean ok() {
             return code == 200 && body != null;
@@ -70,7 +72,55 @@ final class CoachApi {
     }
 
     static Res post(Context c, String path, JSONObject body, int readMs) {
-        return call(c, "POST", path, body, readMs);
+        if (body == null || !path.startsWith("/api/mobile_coach/") && !path.equals("/api/urlapp/ask")) return call(c, "POST", path, body, readMs);
+        boolean chat = CoachPrivate.carries(body); // 1.39 대화 내용은 바깥 AI 로 안 나가게
+        try {
+            CoachPrivate.strip(body, chat);
+            if (chat) body.put(CoachPrivate.FLAG, true);
+        } catch (org.json.JSONException e) {
+            Res r = new Res();
+            r.why = "보낼 글 오류";
+            return r;
+        }
+        if (!chat) return call(c, "POST", path, body, readMs);
+        Res g = chatGate(c);
+        if (!g.ok()) return g;
+        Res r = call(c, "POST", path, body, readMs);
+        String by = CoachPrivate.broke(r.body);
+        if (!by.isEmpty()) {
+            promisedAt = 0;
+            CoachService.setChatBroke(c, by);
+            CoachLog.add(c, "대화", "⚠ PC 가 바깥 AI(" + by + ")를 썼다고 답함 → 대화 내용 보내기를 멈춤");
+        }
+        return r;
+    }
+
+    private static volatile long promisedAt; // PC 의 약속을 본 때 (10분마다 다시 본다)
+
+    /** 대화 내용을 보내도 되는지: ok = 됨 · shut = 여기서 막음 · 그 밖 = PC 에 못 닿거나 로그인 필요. */
+    static Res chatGate(Context c) {
+        Res r = new Res();
+        String by = CoachService.chatBroke(c);
+        if (!by.isEmpty()) {
+            r.shut = true;
+            r.why = CoachPrivate.broken(by);
+            return r;
+        }
+        long now = System.currentTimeMillis();
+        if (promisedAt > 0 && now - promisedAt < 600_000) {
+            r.code = 200;
+            r.body = new JSONObject();
+            return r;
+        }
+        Res s = get(c, "/api/mobile_coach/status");
+        if (!s.ok()) return s;
+        if (CoachPrivate.promised(s.body)) {
+            promisedAt = now;
+            return s;
+        }
+        r.shut = true;
+        r.why = CoachPrivate.WAITING;
+        return r;
     }
 
     /**

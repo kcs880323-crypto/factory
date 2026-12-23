@@ -48,6 +48,7 @@ final class CoachEye {
     /** 화면 글에 이런 말이 있으면 사진에 카드·주소·인증번호가 같이 찍힌다. 글자 목록은 가려서 보내지만 사진은 가릴 수 없다. */
     private static final Pattern PRIVATE_TEXT = Pattern.compile("카드 ?번호|계좌 ?번호|주민 ?(등록 ?)?번호|인증 ?번호|비밀 ?번호|배송지|받는 ?(분|사람)|수령인|예약자|결제 ?(하기|수단|정보)|유효 ?기간|cvc|\\[숫자\\]|(?<!\\d)01[016789][-. ]?\\d{3,4}[-. ]?\\d{4}(?!\\d)|[\\w.+-]+@[\\w-]+\\.[\\w.]+",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern CHAT_TEXT = Pattern.compile("카드 ?번호|계좌 ?번호|주민 ?(등록 ?)?번호|(인증|보안) ?(번호|코드)|비밀 ?번호|cvc|\\botp\\b|\\[숫자\\]", Pattern.CASE_INSENSITIVE);
 
     /**
      * 찍지 않는 까닭 (찍어도 되면 빈 글). 요청서의 보안 규칙(금융·인증·비밀번호 앱, 대화 앱)에 더해, 글자처럼 가려서 보낼 수 없는 개인 화면도 뺀다.
@@ -56,7 +57,8 @@ final class CoachEye {
     static String no(String pkg, String label, boolean home, JSONArray nodes) {
         if (pkg == null || pkg.isEmpty()) return "앱을 모름";
         if (CoachPolicy.sensitive(pkg, label)) return "금융·인증 앱";
-        if (CoachPolicy.messenger(pkg, label)) return "대화 앱";
+        boolean chat = CoachPolicy.messenger(pkg, label);
+        if (chat && !(CoachPolicy.chatRead && CoachPolicy.chat(pkg))) return "대화 앱";
         if (home || pkg.contains("launcher")) return "홈 화면";
         if (CoachPolicy.fileApp(pkg)) return "파일 앱";
         if (PRIVATE_PKG.matcher(pkg.toLowerCase(java.util.Locale.ROOT)).find() || label != null && PRIVATE_LABEL.matcher(label.trim()).find()) return "사진·연락처·메일·메모 앱";
@@ -64,7 +66,10 @@ final class CoachEye {
             JSONObject n = nodes.optJSONObject(i);
             if (n == null) continue;
             if (n.optBoolean("is_password", false)) return "비밀번호 칸이 있는 화면";
-            if (PRIVATE_TEXT.matcher(n.optString("text", "") + "\n" + n.optString("desc", "")).find()) return "개인정보·결제 화면";
+            String t = n.optString("text", "") + "\n" + n.optString("desc", "");
+            if (chat) { // 1.39 대화 앱은 보이게 (찰스님) — 인증번호·카드·계좌가 떠 있을 때만 글자로 (글자는 가려서 보낸다)
+                if (CHAT_TEXT.matcher(t).find()) return "인증번호·카드·계좌가 보이는 대화";
+            } else if (PRIVATE_TEXT.matcher(t).find()) return "개인정보·결제 화면";
         }
         return "";
     }
@@ -77,6 +82,59 @@ final class CoachEye {
     /** 화면에 무엇이 보이는지를 묻는 말인지 ('이 그림 설명해 줘'). */
     static boolean asks(String said) {
         return said != null && ABOUT_SCREEN.matcher(said).find();
+    }
+
+    /** 1.39 색·자리·모양·몇 번째 그림처럼 눈으로 봐야 아는 것을 가리키는 말 ('빨간 버튼 눌러', '오른쪽 위 톱니바퀴', '두 번째 사진'). 글자 목록에는 색도 그림도 없다. */
+    private static final Pattern LOOKS = Pattern.compile("(빨간|빨강|파란|파랑|노란|노랑|초록|녹색|검은|검정|하얀|흰|회색|분홍|보라|주황)(색|색깔)? ?(버튼|단추|아이콘|글씨|네모|동그라미|거|것|걸|부분|표시|점|줄)"
+            + "|(왼쪽|오른쪽|맨 ?위|맨 ?아래|가운데|구석|위쪽|아래쪽|상단|하단)(에|의)? ?(위|아래|구석|끝)?(에|의)? ?(있는 ?)?(버튼|단추|아이콘|그림|사진|거|것|걸|표시)"
+            + "|아이콘|톱니|점 ?(세|3) ?개|(하트|별|돋보기|종|화살표|플러스|엑스|햄버거) ?(모양|표시|버튼|단추)|(첫|두|세|네|다섯|마지막|\\d) ?번째 ?(사진|그림|영상|썸네일|이미지)|썸네일");
+
+    static boolean looks(String said) {
+        return said != null && LOOKS.matcher(said).find();
+    }
+
+    /** 글도 설명도 없이 누를 수만 있는 작은 칸(그림 단추)의 수. 안에 글이 든 칸은 뺀다. */
+    static int icons(JSONArray nodes, int W, int H) {
+        int many = 0;
+        for (int i = 0; nodes != null && i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            JSONArray b = n == null ? null : n.optJSONArray("bounds");
+            if (b == null || !n.optBoolean("clickable") || n.optBoolean("editable") || !(n.optString("text", "") + n.optString("desc", "")).trim().isEmpty()) continue;
+            int l = b.optInt(0), t = b.optInt(1), r = b.optInt(2), d = b.optInt(3);
+            if (r - l < 20 || d - t < 20 || r - l > W * 0.3 || d - t > H * 0.12) continue;
+            boolean told = false;
+            for (int k = 0; k < nodes.length() && !told; k++) {
+                JSONObject m = k == i ? null : nodes.optJSONObject(k);
+                JSONArray c = m == null ? null : m.optJSONArray("bounds");
+                if (c == null || (m.optString("text", "") + m.optString("desc", "")).trim().isEmpty()) continue;
+                int x = (c.optInt(0) + c.optInt(2)) / 2, y = (c.optInt(1) + c.optInt(3)) / 2;
+                told = x >= l && x <= r && y >= t && y <= d;
+            }
+            if (!told) many++;
+        }
+        return many;
+    }
+
+    private static final Pattern FINDER = Pattern.compile("검색|찾기|search|find", Pattern.CASE_INSENSITIVE), BY_ICON = Pattern.compile("설정|메뉴|프로필|알림|공유|더 ?보기|장바구니|저장|필터|정렬|즐겨|좋아요|구독|캘린더|달력|카메라|다운로드|닫|편집|추가");
+
+    /**
+     * 1.39 시키신 것이 글자 목록에는 없고 이름 없는 그림 단추만 있는 화면인지 — 글자만 보내면 PC 가 못 찾겠다고 하거나 엉뚱한 것을 누른다. 그래서 막히기 전에 처음부터 사진을 같이 보낸다.
+     * 검색으로 찾으면 되는 일(검색 칸이 보임)은 글자로 충분하다.
+     */
+    static boolean hidden(String said, String label, JSONArray nodes, int W, int H) {
+        List<String> w = new ArrayList<>();
+        String app = label == null ? "" : label.replace(" ", "").toLowerCase(java.util.Locale.ROOT);
+        for (String x : CoachMemo.words(said)) if (x.length() >= 2 && !(!app.isEmpty() && (app.contains(x) || x.contains(app)))) w.add(x);
+        if (w.isEmpty() || icons(nodes, W, H) == 0) return false;
+        boolean finder = false;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null) continue;
+            String t = (n.optString("text", "") + " " + n.optString("desc", "")).replace(" ", "").toLowerCase(java.util.Locale.ROOT);
+            for (String x : w) if (t.contains(x)) return false;
+            finder |= FINDER.matcher(t + " " + n.optString("id", "")).find();
+        }
+        return !finder || BY_ICON.matcher(said).find();
     }
 
     /**
@@ -109,11 +167,13 @@ final class CoachEye {
      * 이번에 사진을 같이 보낼 까닭 (빈 글 = 글자만으로 충분). 글자로 다 되는 화면은 예전 그대로 글자만 보내 빠르다.
      * help = 앞에서 막힌 까닭(칸을 못 찾음·PC 가 못 찾겠다고 함), same = 방금 한 것으로 화면이 안 바뀜.
      */
-    static String want(String help, boolean same, boolean few, int nodes, boolean first, String said) {
+    static String want(String help, boolean same, boolean few, int nodes, boolean first, String said, boolean hidden) {
         if (help != null && !help.isEmpty()) return help;
         if (few) return FEW_WHY + "(" + nodes + "칸)";
         if (same) return "방금 한 것이 안 먹음";
         if (first && asks(said)) return "화면을 물어보심";
+        if (looks(said)) return "눈으로 봐야 아는 말";
+        if (hidden) return "이름 없는 그림 단추뿐";
         return "";
     }
 
@@ -163,12 +223,21 @@ final class CoachEye {
     }
 
     /** 사진으로 찾은 단추를 누르기 전에 물을 말 (빈 글 = 바로 누름). own = 그 자리에서 읽힌 글(없을 수 있음), screen = 화면 글 전체. */
-    static String ask(CoachPolicy.Action a, String own, String screen) {
+    static String ask(CoachPolicy.Action a, String own, String screen, boolean chat) {
         String t = a.targetText.trim();
         if (a.confirmRequired) return a.reason.isEmpty() ? "'" + (t.isEmpty() ? "이 자리" : t) + "' 을(를) 누를까요?" : a.reason;
         if (t.isEmpty() && own.trim().isEmpty()) return "사진에서 찾은 자리인데 무슨 단추인지 이름을 몰라요. 눌러도 될까요?";
-        if (CoachPolicy.danger(t, own) || CoachBook.bookingPress(t, screen) || CoachBook.bookingPress(own.trim(), screen)) return "'" + (t.isEmpty() ? CoachPolicy.cut(own.trim(), 40) : t) + "' 을(를) 누를까요?";
+        if (chat && own.trim().isEmpty()) return "대화 앱에서 사진으로 찾은 '" + t + "' 자리예요 (단추 이름이 안 읽혀요). 눌러도 될까요?"; // 이름 없는 단추가 보내기·나가기일 수 있다
+        if (chat && CoachPolicy.leave(t, own) || CoachPolicy.danger(t, own) || CoachBook.bookingPress(t, screen) || CoachBook.bookingPress(own.trim(), screen)) return "'" + (t.isEmpty() ? CoachPolicy.cut(own.trim(), 40) : t) + "' 을(를) 누를까요?";
         return "";
+    }
+
+    private static final Pattern BOOKISH = Pattern.compile("예약|신청|확정|취소|동의|완료|확인|결제|접수");
+
+    /** 1.39 예약 중 사진으로 찾은 단추를 누르기 전에 확인 카드가 필요한지. 글이 거의 안 읽히는 화면에서는 어느 단계인지 모르므로 이름만으로도 묻는다. */
+    static boolean finalSpot(CoachBook.Req r, String name, String own, String screen, boolean few) {
+        String o = own == null ? "" : own.trim();
+        return CoachBook.finalPress(r, name, screen) || !o.isEmpty() && CoachBook.finalPress(r, o, screen) || few && BOOKISH.matcher(name + " " + o).find() || name.trim().isEmpty() && o.isEmpty();
     }
 
     // ---------- 두 사진 견주기 ----------

@@ -7,6 +7,7 @@
 # 식당 예약: bash run.sh book <상황> "<시킬 말>" ["이어서 할 말"…]   예) bash run.sh book slow-mapo "내일 1시에 4명으로 문정역 송도갈비 예약" "문정역에 있어"
 #   상황(붙여 쓸 수 있음): plain · slow 가게가 4초 뒤 열림 · dead 눌러도 안 열림 · direct 이름으로 검색하면 바로 가게 · half 반쪽 창 · miss 첫 검색에 그 지점 없음 · none 아예 없음 · book 예약 단추 있음 · sep 이름·업종 따로 · mapo 캐치테이블 없음 · nav 네이버 앱도
 #   ct 를 붙이면 실제 신청서까지 흉내 낸 캐치테이블(예: "ct yes sure"): yes 카드 승인 · agree/sure/ask/pay 신청서 모양 · full 그 시간 자리 없음 · late/lag/dim/nolink/nochk/nostate · mute/race/race2/race3/shy/lostdtpk 1.36 영상의 확인 창 · '+'로 시작하는 말은 새로 시킨 두 번째 예약(기억한 것으로)
+#   1.39 poster@shop|sheet|form 글이 안 읽히는 그림 광고가 덮음 · seeing 사진을 보는 PC 를 켬 (press 를 붙이면 광고의 X 를 '예약하기'라고 답함 → 확인 카드가 떠야 함)
 # 예약 취소 (1.36, PC 꺼짐): bash run.sh undo <상황> "취소해줘" ["이어서 할 말"…]   예) bash run.sh undo log-cover "취소해줘"
 #   상황: log 코치로 한 예약 · old 어제 것 · app 직접 하신 예약 · gone 기록만 있음 · two/same/both 예약이 둘 · start/detail/ct 그 화면을 보고 있음 · no 카드에 '하지 않기' · nav 네이버 (자세한 것은 sim/UndoMain.java 와 CatchMine·NaverMine 위쪽)
 #   앱의 모양: on cover stuck nolist dead far split fee loss fail logout ring noring stale late nodock · nfee nlogin nempty nwhy nfail

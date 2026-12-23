@@ -9,7 +9,8 @@ import java.util.*;
  */
 public class AppsApp implements Phone {
     static final int W = 1080, H = 2340;
-    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky", PIX = "com.example.pixmap";
+    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky";
+    static final String PIX = Boolean.getBoolean("pixchat") ? "org.telegram.messenger" : "com.example.pixmap"; // 1.39 같은 그림 화면을 대화 앱으로
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
     public String app = HOME, typed = "", next;
@@ -304,7 +305,7 @@ public class AppsApp implements Phone {
             weather(p);
         } else if (app.equals(PIX)) {
             picmap(p);
-            if (pix.contains("byid") && p.equals("main")) { // 이름은 없지만 누를 수 있는 칸이 있음 (PC 가 칸 번호로 짚음)
+            if ((pix.contains("byid") || pix.contains("byspot")) && p.equals("main")) { // 이름은 없지만 누를 수 있는 칸이 있음 (PC 가 칸 번호로 짚음)
                 int[] b = pixButton();
                 AccessibilityNodeInfo e = node("", null, "btn_rv", b[0], b[1], b[2], b[3]);
                 e.click = e.focus = true;

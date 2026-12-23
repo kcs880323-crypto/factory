@@ -3,7 +3,7 @@ package app.jarvis.urlapp;
 // 모바일 라이브 코치(--coach, '자비스 코치' 앱)의 안전 규칙 — 안드로이드 없이 PC 자바로 시험한다 (test/CoachTests.java).
 // 찰스님이 정한 안전선 (PC 요청 20261221-145449-server-5c03 · 155709-server-2af8 · 193745-server-2e7a):
 //   1) 금융·은행·증권·간편결제·인증서·비밀번호 앱: 자동 코칭도, 말·채팅 제어도 폰에서 먼저 100% 막는다 (서버로 0바이트).
-//   2) 카카오톡·텔레그램(과 문자·다른 메신저): 평소 화면 보기는 막고, 찰스님이 직접 시킨 '카톡 보내기'(kind=kakao_send)일 때만 카톡을 연다.
+//   2) 카카오톡·텔레그램(과 문자·다른 메신저): 자동 보기는 막고(1.39 카톡·텔레그램·문자는 ✨·🎙 때만 보고, 설정에서 끄면), 찰스님이 직접 시킨 '카톡 보내기'(kind=kakao_send)일 때만 카톡을 연다.
 //   3) 비밀번호 칸(isPassword): 글자를 비워 보내고, 자동 입력하지 않는다.
 //   4) 위험 버튼(결제·구매·주문·송금·이체·전송·보내기·삭제·탈퇴·결재·승인·발행 …): 서버의 confirm_required 와 상관없이
 //      폰에서도 한 번 더 글자를 보고, 둘 중 하나라도 위험하면 찰스님이 확인 카드에서 직접 누를 때만 누른다.
@@ -131,10 +131,26 @@ final class CoachPolicy {
     }
 
     /**
-     * 1.23 찰스님이 켠 '카톡 화면 읽기' (코치 설정·잠금 카드의 [💬 카톡 허용], CoachService 가 prefs 에서 맞춘다).
-     * 켜면 카카오톡만 ✨ 지금 봐줘·🎙 시키기에서 읽는다 — 자동 보기는 여전히 하지 않고, 텔레그램·문자·금융 앱은 그대로 막는다.
+     * '대화 앱 화면 보기' (코치 설정, CoachService 가 prefs 에서 맞춘다). 1.23 에는 카톡만이었고,
+     * 1.39 찰스님 "메신저는 볼 수 있게 해야 돼"(연락 창구 20261223-183729-server-fc2a)로 텔레그램·문자까지.
+     * ✨ 지금 봐줘·🎙 시키기 때만 읽는다 — 자동 보기는 여전히 하지 않고, 금융·인증 앱과 그 밖의 대화 앱(라인·왓츠앱 …)은 그대로 막는다.
      */
-    static volatile boolean kakaoRead;
+    static volatile boolean chatRead;
+
+    private static final String[] CHATS = {KAKAO, "org.telegram.", "org.thunderdog.challegram", "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms", "com.android.messaging"};
+
+    /** 화면 보기를 허용할 수 있는 대화 앱: 카카오톡·텔레그램·문자. */
+    static boolean chat(String pkg) {
+        String p = lower(pkg);
+        if (!p.isEmpty()) for (String x : CHATS) if (p.equals(x) || p.startsWith(x.endsWith(".") ? x : x + ".")) return true;
+        return false;
+    }
+
+    /** 대화 앱에서 확인 카드가 꼭 필요한 단추 ('나가기'는 다른 앱에서는 평범한 말이라 대화 앱에서만). */
+    static boolean leave(String... texts) {
+        for (String s : texts) if (s != null && (s.contains("나가기") || lower(s).contains("leave"))) return true;
+        return false;
+    }
 
     static boolean isKakao(String pkg) {
         String p = lower(pkg);
@@ -144,7 +160,7 @@ final class CoachPolicy {
     /** 평소 화면 보기(analyze)에서 읽지도 보내지도 않는 앱. */
     static boolean blockedForWatch(String pkg, String label) {
         if (sensitive(pkg, label)) return true;
-        if (kakaoRead && isKakao(pkg)) return false;
+        if (chatRead && chat(pkg)) return false;
         return messenger(pkg, label);
     }
 
@@ -152,7 +168,7 @@ final class CoachPolicy {
     static boolean blockedForControl(String pkg, String label, String kind) {
         if (sensitive(pkg, label)) return true;
         if (!messenger(pkg, label)) return false;
-        if (kakaoRead && isKakao(pkg)) return false; // 1.23 카톡 화면 읽기를 켰으면 이름을 말하지 않아도
+        if (chatRead && chat(pkg)) return false; // 1.23 화면 보기를 켰으면 이름을 말하지 않아도 (1.39 텔레그램·문자도)
         return !((KIND_KAKAO.equals(kind) || KIND_KAKAO_REPLY.equals(kind)) && (KAKAO.equals(pkg) || lower(pkg).startsWith(KAKAO + ".")));
     }
 
@@ -172,7 +188,11 @@ final class CoachPolicy {
 
     private static final Pattern LONG_DIGITS = Pattern.compile("\\d[\\d \\-]{10,}\\d");
 
-    /** 보내기 전 노드 글자: 비밀번호 칸은 빈 값, 카드·계좌 번호 같은 긴 숫자(12자리 이상)는 [숫자], 줄바꿈은 한 칸, 80자까지. */
+    /** 1.39 문자·대화에 온 인증번호 (문자 화면도 보게 되어서). */
+    private static final Pattern CODE_WORD = Pattern.compile("(인증|확인|보안|승인|본인 ?확인) ?(번호|코드)|일회용|\\botp\\b|verification|(security|login|access) code|passcode", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CODE = Pattern.compile("(?<![\\d.,:/])(?<!\\d-)\\d{3} ?-? ?\\d{1,5}(?![\\d.,:/-]*\\d)(?! ?(원|월|일|년|시|분|명|개))");
+
+    /** 보내기 전 노드 글자: 비밀번호 칸은 빈 값, 카드·계좌 번호 같은 긴 숫자(12자리 이상)와 인증번호는 [숫자], 줄바꿈은 한 칸, 80자까지. */
     static String clean(String s, boolean password) {
         if (password || s == null) return "";
         String t = s.replaceAll("[\\u0000-\\u001f\\u007f]+", " ").replaceAll("\\s+", " ").trim();
@@ -184,6 +204,7 @@ final class CoachPolicy {
         }
         m.appendTail(b);
         t = b.toString();
+        if (CODE_WORD.matcher(t).find()) t = CODE.matcher(t).replaceAll("[숫자]");
         return t.length() > TEXT_MAX ? t.substring(0, TEXT_MAX - 1) + "…" : t;
     }
 
@@ -1404,6 +1425,7 @@ final class CoachPolicy {
         List<String> out = new ArrayList<>();
         String t = norm(text);
         if (tips != null) for (Tip2 x : tips) {
+            if (!x.pkg.isEmpty() && messenger(x.pkg, x.label) && !CoachPrivate.text(text)) continue; // 1.39 대화 앱 요령은 대화 앱 일에만
             if (x.pkg.isEmpty()) out.add("찰스님이 알려 준 요령: " + x.text);
             else if (norm(x.label).length() >= 2 && t.contains(norm(x.label))) out.add("찰스님이 알려 준 요령 (" + x.label + "): " + x.text);
         }

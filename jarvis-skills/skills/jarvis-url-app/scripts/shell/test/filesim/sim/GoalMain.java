@@ -15,7 +15,7 @@ import java.util.concurrent.*;
  * 1.36 PC 가 2026-12-23 에 바뀐 뒤: multi 확실하면 동작을 여러 개, pc26 답마다 2.6초 · blank·blank2 모델이 처음 한 번·두 번 답을 못 함 · okfalse 그때 ok:false · noime 자판의 검색이 안 먹음 · slowopen 검색 화면이 1.1초 뒤에 뜸
  * 1.36 처음 보는 날씨 앱의 고집 센 줄("날씨 앱에서 부산 날씨 보여 줘"): xslow 조금 길게 눌러야 · xleft 왼쪽만 · xouter 바깥 칸만 · xbar 아래 막대에 깔림 · xhand 사람 손만 · xcover 안내 창이 덮음 · xlate 1.7초 뒤에 열림 · banner 위에서 광고가 저절로 바뀜 · xtiny 눌리는데 글 하나만 바뀜 · fill (고집 없음) 목록이 나눠서 불러와짐. 가짜 PC 도 진짜처럼 같은 누르기를 세 번째는 막는다.
  * 1.38 그림으로만 된 지도 앱("그림지도에서 리뷰 보여 줘"): pix 뒤에 two icon move dead live keys secure black phone(AppsApp.pix), red 위험한 단추(pay 결제 · del 삭제 · noname 이름 모름), byid 칸 번호도 같이, wrong 자리 값이 어긋남,
- *   blindpc 사진을 안 보냈는데 자리를 보냄, noeyes 설정에서 끔. 가짜 PC 는 받은 사진에서 색으로 단추를 찾아 자리를 보내고, 알림이 찍혀 있으면 ⚠ 를 남긴다. 옛 폰은 -Dsdk=33 (SDK=33)
+ *   blindpc 사진을 안 보냈는데 자리를 보냄, noeyes 설정에서 끔. 가짜 PC 는 받은 사진에서 색으로 단추를 찾아 자리를 보내고, 알림이 찍혀 있으면 ⚠ 를 남긴다. 옛 폰은 -Dsdk=33 (SDK=33), 그 앱이 대화 앱(텔레그램)이면 -Dpixchat=true
  * alone xhand 인데 부탁해도 아무도 안 눌러 줌 → 나중에 '#'(찰스님이 그 줄을 누름) "이어서 해 줘"
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
@@ -131,6 +131,47 @@ public class GoalMain {
         return o.put("done", mode0.contains("dead") || mode0.contains("sure"));
     }
 
+    /** 1.39 예약 중에 쓰는, 사진을 보는 PC: 사진 속 주황 칸을 찾아 자리로 답하고, 사진이 없으면 못 찾았다고 한다. */
+    static void bookPc(List<String> ev, String name) throws Exception {
+        HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        pc.setExecutor(Executors.newCachedThreadPool());
+        pc.createContext("/", x -> {
+            byte[] in = x.getRequestBody().readAllBytes();
+            JSONObject o = new JSONObject();
+            try {
+                if (x.getRequestURI().getPath().endsWith("/plan")) {
+                    Thread.sleep(2600);
+                    JSONObject b = new JSONObject(new String(in, StandardCharsets.UTF_8));
+                    String raw = b.optString("screenshot_b64");
+                    ev.add("PC 에 물음 (칸 " + b.getJSONArray("nodes").length() + (raw.isEmpty() ? ", 사진 없음)" : ", 사진 있음)"));
+                    int n = 0;
+                    long sx = 0, sy = 0;
+                    java.awt.image.BufferedImage i = raw.isEmpty() ? null : javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(Base64.getDecoder().decode(raw)));
+                    for (int v = 0; i != null && v < i.getHeight(); v++) for (int u = 0; u < i.getWidth(); u++) {
+                        int c = i.getRGB(u, v);
+                        if ((c >> 16 & 255) < 200 || (c >> 8 & 255) < 100 || (c >> 8 & 255) > 160 || (c & 255) > 60) continue;
+                        n++;
+                        sx += u;
+                        sy += v;
+                    }
+                    if (n > 40) o.put("used_vision", true).put("actions", new JSONArray().put(new JSONObject().put("type", "click").put("via", "vision").put("target_id", "").put("target_text", name)
+                            .put("x", sx * b.optInt("screen_w") / n / i.getWidth()).put("y", sy * b.optInt("screen_h") / n / i.getHeight())));
+                    else o.put("done", true).put("actions", new JSONArray()).put("say", "화면에서 다음 버튼을 찾지 못했어요.");
+                } else o.put("text", "").put("matched", false);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            byte[] b = o.toString().getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, b.length);
+            x.getResponseBody().write(b);
+            x.close();
+        });
+        pc.start();
+        Field cc = Class.forName("app.jarvis.urlapp.CoachApi").getDeclaredField("cfgCache");
+        cc.setAccessible(true);
+        cc.set(null, new JSONObject().put("_origin", "http://127.0.0.1:" + pc.getAddress().getPort()));
+    }
+
     static boolean done;
     static final Map<String, Integer> same = new HashMap<>();
 
@@ -191,14 +232,16 @@ public class GoalMain {
                                 .put("say", "지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요. 화면을 조금 옮기거나 직접 눌러 주세요.").toString();
                     } else {
                         Thread.sleep(think);
-                        out = plan(new JSONObject(new String(in, StandardCharsets.UTF_8))).toString();
+                        JSONObject q = new JSONObject(new String(in, StandardCharsets.UTF_8));
+                        if (q.optBoolean("no_external_ai")) f.ev.add("PC: 바깥 AI 금지 표시");
+                        out = plan(q).put("source", mode.contains("leak") ? "nvidia" : "claude").toString();
                     }
                 } else if (p.endsWith("/command")) commands++;
                 else if (p.endsWith("/ask")) { // 스스로 판단(AI) 은 오래 걸린다 (찰스님 기록 08:55: 32초)
                     asks++;
                     Thread.sleep(8000);
                     out = "{\"text\":\"\"}";
-                }
+                } else if (p.endsWith("/status")) out = "{\"mobile_coach\":{\"enabled\":true" + (mode.contains("safe") ? ",\"chat_no_external_ai\":true" : "") + "}}";
             } catch (Exception e) {
                 e.printStackTrace();
             }
@@ -236,6 +279,9 @@ public class GoalMain {
             } catch (Exception ignored) {
             }
         };
+        Field chat = Class.forName("app.jarvis.urlapp.CoachPolicy").getDeclaredField("chatRead");
+        chat.setAccessible(true);
+        chat.set(null, true);
         if (mode.contains("noeyes")) {
             Method m = cs.getDeclaredMethod("setEyes", android.content.Context.class, boolean.class);
             m.setAccessible(true);
