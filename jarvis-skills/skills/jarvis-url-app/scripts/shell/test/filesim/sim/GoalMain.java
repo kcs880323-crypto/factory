@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 
 /**
  * 시키기(🎙)를 CoachService 코드 그대로: GoalMain <상황> "<시킬 말>" ["다음 말"…]  (1.35 한 번 한 일 기억하기)
- * 상황: plain · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
+ * 상황: plain · nolink 유튜브가 검색 주소를 안 받음 · untold 영상 줄에 설명이 없음 · renamed 두 번째 말부터 설정의 '디스플레이'가 다른 이름 · video 유튜브가 보던 영상으로 열림 · deaf 접근성 누르기가 안 먹는 유튜브 · dark 다크 모드가 이미 켜짐 · off PC 꺼짐
  * 가짜 PC 는 화면 글을 보고 한 걸음씩 답하고, 답마다 4초가 걸린다 (찰스님 기록: 3~9초).
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
@@ -28,6 +28,7 @@ public class GoalMain {
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
         JSONArray a = new JSONArray();
         JSONObject o = new JSONObject().put("ok", true).put("actions", a);
+        if (goal.contains("찾아봐") && t.contains("필터")) return o.put("done", true).put("say", "첫 번째는 '" + goal.replaceAll(".*유튜브에서 ", "").replaceAll(" ?\\d+개.*", "") + " 실시간 방송 1부'예요.");
         if (goal.contains("다크 모드") || goal.contains("배터리")) {
             if (!pkg.equals(AppsApp.SET)) a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SET).put("app_name", "설정"));
             else if (goal.contains("배터리")) {
@@ -79,6 +80,8 @@ public class GoalMain {
         f.tubeOnVideo = mode.contains("video");
         f.deaf = mode.contains("deaf");
         f.dark = mode.contains("dark");
+        f.link = !mode.contains("nolink");
+        f.told = !mode.contains("untold");
         Map<String, String> ap = android.content.pm.PackageManager.APPS;
         ap.put(AppsApp.TUBE, "유튜브");
         ap.put(AppsApp.SET, "설정");

@@ -16,6 +16,7 @@ public class CatchApp implements Phone {
     final List<String> ev;
     public Runnable event = () -> { }; // 접근성 이벤트
     // 상황: sure 최종 확정 창 · pay 결제 단추 · ask 글로 답할 질문 · full 그 시간이 마감 · nochk 꼭 확인할 것 없음 · nostate 네모 칸의 켜짐을 못 읽음 · agree 약관 동의 · late 약관을 안 해도 단추가 켜져 있고 누르면 알려 줌 · nolink 주소로 가게를 못 엶 · popup 신청서 위 안내
+    public boolean hid, low; // hid 가게 이름이 위쪽 걸러 보기 줄에 깔림 · low 맨 아래 탭 줄에 깔림 (기록 08:53: 보이는데 눌러도 안 열림)
     public boolean sure, pay, ask, full, nochk, nostate, agree, late, nolink, dim; // dim 회색 단추가 꺼진 단추로 읽힘
     public int net = 900;
 
@@ -25,6 +26,7 @@ public class CatchApp implements Phone {
     LocalDate day = LocalDate.now();
     boolean loaded, asked;
     final Set<String> on = new LinkedHashSet<>();
+    final List<AccessibilityNodeInfo> tabs = new ArrayList<>();
     static final String[] MUST = {"[필수] 예약 시간 10분 경과 시 자동 취소됩니다.", "[필수] 최대 이용 시간은 2시간입니다.", "[필수] 주차는 2시간 무료입니다."};
 
     CatchApp(MapApp map) {
@@ -158,8 +160,8 @@ public class CatchApp implements Phone {
     final Map<AccessibilityNodeInfo, Runnable> cards = new IdentityHashMap<>();
 
     void card(AccessibilityNodeInfo root, String t, String d, int l, int tp, int r, int b, Runnable tap) {
-        if (b < 320 || tp > H - 8) return;
-        AccessibilityNodeInfo x = n(t, d, l, Math.max(tp, 310), r, Math.min(b, H));
+        if (b < (hid ? 180 : 320) || tp > H - 8) return; // hid: 붙박이 막대 밑에 깔린 글도 자리가 그대로 읽힌다 (웹의 sticky)
+        AccessibilityNodeInfo x = n(t, d, l, hid ? tp : Math.max(tp, 310), r, Math.min(b, H));
         root.add(x);
         cards.put(x, tap);
     }
@@ -271,6 +273,13 @@ public class CatchApp implements Phone {
             x += 200;
         }
         if (!loaded) return root;
+        if (low) for (int k = 0; k < 5; k++) { // 아래 탭 줄 (목록 위에 떠 있음)
+            String w = new String[]{"홈", "검색", "저장", "예약", "마이"}[k];
+            tabs.add(btn(root, w, null, k * W / 5, H - 150, (k + 1) * W / 5, H, () -> {
+                ev.add("아래 탭 '" + w + "' 누름!");
+                go("home", 500);
+            }));
+        }
         int y = 330 - off;
         boolean exact = q.replace(" ", "").contains("문정송도갈비");
         String[][] shops = exact ? new String[][]{{"문정송도갈비", "4.5", "(275)", "문정 · 육류,고기요리"}}
@@ -576,8 +585,11 @@ public class CatchApp implements Phone {
     public synchronized void finger(float x0, float y0, float x1, float y1, long ms) {
         AccessibilityNodeInfo r = build();
         if (Math.abs(y1 - y0) > 20 || Math.abs(x1 - x0) > 20) {
-            int m = page.equals("form") ? max : page.equals("results") ? 1500 : 0;
+            int m = page.equals("form") ? max : page.equals("results") ? 2100 : 0;
+            boolean first = page.equals("results") && off == 0;
             off = Math.max(0, Math.min(m, off + (int) (y0 - y1)));
+            if (first && (hid || low)) off = 2130 - (hid ? 240 : H - 120); // 하필 가게 이름이 막대 밑에 깔린 자리에 멈춘다
+            if (page.equals("results")) ev.add("목록을 밀어 가게 줄이 " + (2130 - off) + " 자리");
             event.run();
             return;
         }
@@ -594,6 +606,8 @@ public class CatchApp implements Phone {
             st.addAll(n.kids);
         }
         if (hit == null) return;
+        if (hid && page.equals("results") && y0 < 310 && cards.containsKey(hit)) return; // 위쪽 줄이 가로챔
+        if (low && page.equals("results") && y0 >= H - 150) for (AccessibilityNodeInfo t : tabs) if (t.b.contains((int) x0, (int) y0) && r.kids.contains(t)) hit = t;
         if (cards.containsKey(hit)) cards.get(hit).run();
         else if (!hit.off || hit.text != null && hit.text.contains("예약")) hit.performAction(16);
         event.run();

@@ -650,6 +650,123 @@ final class CoachMemo {
         return null;
     }
 
+    // ---------- ④ 처음 시키는 일도 바로: '유튜브에서 뉴스 틀어 줘'는 그 앱이 여는 검색 주소로 (화면을 보며 한 걸음씩 묻지 않는다) ----------
+
+    static final class Go {
+        String pkg = "", label = "", query = "", url = "";
+        boolean play; // 첫 영상을 틀기까지
+        boolean more; // 결과를 보고 할 일이 남음 (읽어 주기·골라 누르기) → 거기서부터 PC 와
+    }
+
+    private static final String WEB = "https://www.google.com/search?q=";
+    private static final String[][] SEARCH = { // 앱 · 검색 주소 앞 · 뒤 ({me} = 이 앱)
+            {"com.google.android.youtube", "https://www.youtube.com/results?search_query=", ""}, {"com.google.android.apps.youtube.music", "https://music.youtube.com/search?q=", ""},
+            {CoachBook.NAVER, "naversearchapp://inappbrowser?url=", "&target=new&version=6"}, {CoachBook.NAVER_MAP, "nmap://search?query=", "&appname={me}"},
+            {"com.google.android.apps.maps", "geo:0,0?q=", ""}, {"com.android.vending", "market://search?c=apps&q=", ""}, {"net.daum.android.map", "kakaomap://search?q=", ""},
+            {"com.android.chrome", WEB, ""}, {"com.sec.android.app.sbrowser", WEB, ""}};
+    private static final Pattern GO_PLAY = Pattern.compile("^(.+?)\\s*(좀|을|를)?\\s*(틀어|재생|들려)(해|봐|보)?\\s*(줘|주세요|줄래|봐|보자|요|라|달라)*[.!?~ ]*$");
+    private static final Pattern GO_FIND = Pattern.compile("^(.+?)\\s*(좀|을|를)?\\s*(검색|서치|찾아)(해|봐|보)?\\s*(보여)?\\s*(줘|주세요|줄래|봐|보자|요|라|달라)*[.!?~ ]*$");
+    private static final Pattern GO_READ = Pattern.compile("^(.+?)\\s*(좀|을|를)?\\s*(알려|읽어|말해|정리해|요약해|찾아서 ?(알려|읽어|말해|요약해|정리해))\\s*(줘|주세요|줄래|봐|요|달라)*[.!?~ ]*$");
+    private static final Pattern GO_THEN = Pattern.compile("^(.+?)\\s*(좀|을|를)?\\s*(검색|찾)(해서|하고|아서|은 ?(다음|뒤)(에)?|한 ?(다음|뒤)(에)?)\\s+(.+)$");
+    private static final Pattern GO_COUNT = Pattern.compile("\\s*(\\d+|한|두|세|네|다섯|몇) ?(개|가지|건|편|곳)(만|씩|정도)?$");
+    private static final Pattern GO_NOT = Pattern.compile("^(이거|저거|그거|이것|저것|그것|여기|저기|거기|이 |그 |저 |방금|아까|지금|현재|아무|다음|이전|처음|첫|맨 ?위|다시|어제 ?본|보던|듣던)|(^|\\s)(내|나의|제|우리)\\s"
+            + "|메일|구독|기록|보관함|재생 ?목록|좋아요|알림|내역|주문|장바구니|찜|즐겨 ?찾기|저장|계정|프로필|댓글|쪽지|카페|설정|로그인|화면|단추|버튼|메뉴|탭$|추천|(고|서|면|다가|다음에|뒤에)\\s");
+
+    private static String enc(String s) {
+        try {
+            return java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return "";
+        }
+    }
+
+    /** '앱에서 무엇을 찾아/틀어 줘'면 그 앱의 검색 주소, 아니면 null (그 앱이 깔려 있을 때만). */
+    static Go go(String text, List<String[]> apps) {
+        if (text == null || text.length() > 80 || apps == null) return null;
+        String t = text.replaceAll("\\s+", " ").trim().replaceAll("^(자비스|코치)(야)?[, ]+", "");
+        String pkg = "", rest = "";
+        int most = 0;
+        List<String[]> names = new ArrayList<>(java.util.Arrays.asList(CALLED));
+        names.add(new String[]{"구글", "com.android.chrome"});
+        for (String[] a : apps) names.add(new String[]{a[1], a[0]});
+        for (String[] k : names) {
+            String n = k[0].replaceAll("\\s+", "");
+            if (n.length() < 2 || n.length() <= most) continue;
+            StringBuilder b = new StringBuilder("^");
+            for (char x : n.toCharArray()) b.append(Pattern.quote(String.valueOf(x))).append(" ?");
+            java.util.regex.Matcher m = Pattern.compile(b + "(앱|어플)?(에서|에다가?|으로|에|로)? +(.+)$", Pattern.CASE_INSENSITIVE).matcher(t);
+            if (!m.find()) continue;
+            most = n.length();
+            pkg = k[1];
+            rest = m.group(3).trim();
+        }
+        String[] way = null;
+        for (String[] s : SEARCH) if (s[0].equals(pkg)) way = s;
+        if (way == null) return null;
+        Go g = new Go();
+        for (String[] a : apps) if (a[0].equals(pkg)) g.label = a[1];
+        if (g.label.isEmpty()) return null; // 안 깔려 있음
+        java.util.regex.Matcher then = GO_THEN.matcher(rest), play = GO_PLAY.matcher(rest), find = GO_FIND.matcher(rest), read = GO_READ.matcher(rest);
+        if (then.matches()) {
+            g.query = then.group(1);
+            g.more = true;
+        } else if (play.matches()) {
+            g.query = play.group(1);
+            g.play = pkg.equals("com.google.android.youtube");
+            g.more = !g.play;
+        } else if (read.matches()) {
+            g.query = read.group(1);
+            g.more = true;
+        } else if (find.matches()) g.query = find.group(1);
+        else return null;
+        String q = GO_COUNT.matcher(g.query.trim()).replaceAll("").trim();
+        g.more |= !g.play && !q.equals(g.query.trim()); // '최근 뉴스 3개 찾아봐' → 찾아서 읽어 드려야 한다
+        g.query = q;
+        if (q.length() < 1 || q.length() > 40 || GO_NOT.matcher(q + " ").find() || !Pattern.compile("[0-9A-Za-z가-힣]").matcher(q).find()) return null;
+        g.pkg = pkg;
+        g.url = way[1] + (pkg.equals(CoachBook.NAVER) ? enc("https://m.search.naver.com/search.naver?query=" + enc(q)) : enc(q)) + way[2];
+        return g;
+    }
+
+    /** 찾은 말이 화면에 있는지 (빈칸 없이, 낱말마다). */
+    static boolean asked(List<CoachStep.Cell> c, String query) {
+        StringBuilder b = new StringBuilder();
+        for (CoachStep.Cell x : c) b.append(x.s().replaceAll("\\s+", "").toLowerCase()).append('\n');
+        for (String w : query.toLowerCase().split("\\s+")) if (b.indexOf(w) < 0) return false;
+        return true;
+    }
+
+    private static final Pattern VIDEO = Pattern.compile("(동영상 ?재생|play video)$|조회수 ?[\\d.,]+ ?(만|천|억)? ?회|[\\d.,]+ ?(만|천)? ?명 ?(이|가)? ?시청 ?중|[\\d.,]+[KMB]? (views|watching)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NO_VIDEO = Pattern.compile("광고|스폰서|sponsored|shorts|쇼츠|믹스|^재생목록", Pattern.CASE_INSENSITIVE);
+
+    /** 유튜브 검색 결과에서 맨 위 영상 (광고·쇼츠·재생목록은 빼고), 없으면 -1. */
+    static int video(List<CoachStep.Cell> c) {
+        int best = -1;
+        for (int i = 0; i < c.size(); i++) {
+            CoachStep.Cell x = c.get(i);
+            String s = x.s();
+            if (!x.click || !x.enabled || x.edit || s.length() < 12 || !VIDEO.matcher(s).find() || NO_VIDEO.matcher(s).find()) continue;
+            if (best < 0 || x.t < c.get(best).t) best = i;
+        }
+        return best;
+    }
+
+    /** '제목 - 4분 12초 - 채널로 이동 …'에서 제목만. */
+    static String videoTitle(String s) {
+        return CoachPolicy.cut(s.split("\\s[-–—]\\s(?=(\\d+ ?(시간|분|초|hour|minute|second)|채널로|실시간|조회수|go to))")[0].trim(), 40);
+    }
+
+    /** '다크 모드 켜 줘'인데 그 단추가 이미 켜져 있음 (on = 1 켜짐, -1 꺼짐, label = 단추 옆 글). 누르면 거꾸로 된다. */
+    static boolean already(String said, String label, int on) {
+        if (on == 0 || said == null) return false;
+        boolean up = said.contains("켜"), down = said.contains("꺼") || said.contains("끄");
+        if (up == down || up != on > 0) return false;
+        String t = said.toLowerCase().replaceAll("\\s+", "").replace("와이파이", "wi-fi").replace("블루투스", "bluetooth");
+        String l = label == null ? "" : label.toLowerCase().replace("와이파이", "wi-fi").replace("블루투스", "bluetooth");
+        for (String w : l.split("[^0-9a-z가-힣-]+")) if (w.length() >= 2 && t.contains(w)) return true;
+        return false;
+    }
+
     private static final String END = "(가기|가|돌아가|넘어가|나가|이동|열어|켜|보여|내려|펼쳐|띄워|눌러|해)?(줘|주세요|봐|자|요|줄래)*";
     private static final String[][] MOVES = {
             {"back", "(한번)?(뒤로|이전(화면)?으로|전화면으로)(한번)?" + END},

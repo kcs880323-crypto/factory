@@ -473,6 +473,70 @@ public class CoachTests {
         return t;
     }
 
+    /** 1.35 처음 시키는 검색도 바로 (찰스님 "빠르게 하고 싶어서 요청하는 건데"). */
+    static void v135go() {
+        System.out.println("1.35 검색은 그 앱의 주소로 바로");
+        List<String[]> apps = java.util.Arrays.asList(new String[]{"com.google.android.youtube", "YouTube"}, new String[]{"com.nhn.android.search", "네이버"}, new String[]{"com.nhn.android.nmap", "네이버 지도"},
+                new String[]{"com.android.chrome", "Chrome"}, new String[]{"com.android.vending", "Play 스토어"}, new String[]{"com.coupang.mobile", "쿠팡"}, new String[]{"com.google.android.apps.maps", "지도"});
+        String[][] yes = { // 말 · 앱 · 찾는 말 · play/more/-
+                {"유튜브에서 뉴스 틀어 줘", "com.google.android.youtube", "뉴스", "play"}, {"유튜브로 재즈 피아노 좀 틀어줘", "com.google.android.youtube", "재즈 피아노", "play"},
+                {"자비스야 유튜브에서 아이유 노래를 재생해 줘", "com.google.android.youtube", "아이유 노래", "play"}, {"유튜브에서 캠핑 브이로그 찾아 줘", "com.google.android.youtube", "캠핑 브이로그", "-"},
+                {"유튜브에서 엑셀 강의 찾아서 첫 번째 거 틀어 줘", "com.google.android.youtube", "엑셀 강의", "more"}, {"네이버에서 최근뉴스 3개 찾아봐", "com.nhn.android.search", "최근뉴스", "more"},
+                {"네이버에서 송도갈비 검색해 줘", "com.nhn.android.search", "송도갈비", "-"}, {"네이버 지도에서 문정역 주차장 찾아 줘", "com.nhn.android.nmap", "문정역 주차장", "-"},
+                {"네이버지도에서 문정역 주차장 찾아줘요", "com.nhn.android.nmap", "문정역 주차장", "-"}, {"크롬에서 환율 검색해 줘", "com.android.chrome", "환율", "-"},
+                {"구글에서 서울 날씨 알려 줘", "com.android.chrome", "서울 날씨", "more"}, {"플레이스토어에서 카메라 앱 찾아 줘", "com.android.vending", "카메라 앱", "-"}, {"구글 지도에서 강남역 찾아줘", "com.google.android.apps.maps", "강남역", "-"}};
+        for (String[] x : yes) {
+            CoachMemo.Go g = CoachMemo.go(x[0], apps);
+            check("바로 감: " + x[0], g != null && g.pkg.equals(x[1]) && g.query.equals(x[2]) && (g.play ? "play" : g.more ? "more" : "-").equals(x[3]), g == null ? "null" : g.pkg + " '" + g.query + "' " + g.play + g.more);
+        }
+        for (String x : new String[]{"유튜브 열어 줘", "유튜브에서 이거 틀어 줘", "유튜브에서 구독 목록 찾아 줘", "유튜브에서 내 영상 찾아 줘", "유튜브에서 다음 영상 틀어 줘", "유튜브에서 시청 기록 찾아 줘", "네이버에서 내 메일 접속해 줘", "네이버 메일 열어줘",
+                "네이버 메일 찾아 줘", "쿠팡에서 휴지 찾아 줘", "유튜브 꺼 줘", "내일 1시에 문정역 송도갈비 예약", "인스타에서 여행 사진 찾아 줘", "유튜브에서 아무거나 틀어 줘", "뉴스 틀어 줘", "유튜브에서 추천 영상 틀어 줘", "유튜브에서 노래 끄고 뉴스 틀어 줘"})
+            check("이 길로 안 감: " + x, CoachMemo.go(x, apps) == null, CoachMemo.go(x, apps) == null ? "" : CoachMemo.go(x, apps).query);
+        check("주소: 유튜브", CoachMemo.go("유튜브에서 재즈 피아노 틀어 줘", apps).url.equals("https://www.youtube.com/results?search_query=%EC%9E%AC%EC%A6%88%20%ED%94%BC%EC%95%84%EB%85%B8"), CoachMemo.go("유튜브에서 재즈 피아노 틀어 줘", apps).url);
+        check("주소: 네이버 앱 안에서", CoachMemo.go("네이버에서 환율 검색", apps).url.equals("naversearchapp://inappbrowser?url=https%3A%2F%2Fm.search.naver.com%2Fsearch.naver%3Fquery%3D%25ED%2599%2598%25EC%259C%25A8&target=new&version=6"), CoachMemo.go("네이버에서 환율 검색", apps).url);
+        check("안 깔린 앱이면 안 감", CoachMemo.go("유튜브에서 뉴스 틀어 줘", apps.subList(1, 3)) == null, "");
+
+        String tail = " - 채널로 이동 - 가짜방송 - 조회수 3.4만회 - 2시간 전 - 동영상 재생";
+        List<CoachStep.Cell> c = java.util.Arrays.asList(box("필터", true, 0, 100, 200, 180), box("광고 - 뉴스레터 구독 - 15초" + tail, true, 0, 200, 1080, 800), box("뉴스 한 토막, 조회수 12만회 - Shorts 동영상 재생", true, 0, 820, 500, 1300),
+                box("밤 9시 뉴스 다시 보기 - 1시간 2분" + tail, true, 0, 1900, 1080, 2300), box("[속보] 오늘의 뉴스 - 12분 3초" + tail, true, 0, 1320, 1080, 1880));
+        int v = CoachMemo.video(c);
+        check("맨 위 영상 (광고·쇼츠는 빼고)", v == 4 && CoachMemo.videoTitle(c.get(4).s()).equals("[속보] 오늘의 뉴스"), v + (v < 0 ? "" : " " + CoachMemo.videoTitle(c.get(v).s())));
+        check("영상이 아닌 단추만 있으면 누르지 않음", CoachMemo.video(c.subList(0, 3)) == -1, "");
+        check("찾은 말이 화면에 있어야 그 결과", CoachMemo.asked(c, "오늘의 뉴스") && !CoachMemo.asked(c, "재즈 피아노"), "");
+        check("켜 달라셨는데 이미 켜져 있음", CoachMemo.already("다크 모드 켜 줘", "다크 모드", 1) && CoachMemo.already("와이파이 꺼 줘", "Wi-Fi", -1), "");
+        check("아직이면 누름", !CoachMemo.already("다크 모드 켜 줘", "다크 모드", -1) && !CoachMemo.already("와이파이 꺼 줘", "Wi-Fi", 1), "");
+        check("다른 단추·켜고 끄는 말이 섞인 부탁은 전처럼 누름", !CoachMemo.already("다크 모드 켜 줘", "블루투스", 1) && !CoachMemo.already("와이파이 끄고 블루투스 켜 줘", "블루투스", 1) && !CoachMemo.already("다크 모드 켜 줘", "다크 모드", 0), "");
+    }
+
+    /** 1.35 가게 이름이 붙박이 막대에 깔려 눌러도 안 열리던 것 (기록 08:53:03~13). */
+    static void v135bar() {
+        System.out.println("1.35 막대에 깔린 가게 줄");
+        for (int[] k : new int[][]{{240, 1}, {200, 1}, {300, 0}, {900, 0}, {1840, 1}}) {
+            CoachBook.Req r = CoachBook.parse("내일 1시에 4명으로 문정송도갈비 예약해 줘", null, java.time.LocalDate.of(2026, 12, 23));
+            r.searched = true;
+            r.now = r.place;
+            r.query = "문정송도갈비";
+            List<CoachStep.Cell> l = new ArrayList<>();
+            l.add(box("문정송도갈비", true, 93, 90, 900, 170)); // 검색 막대
+            int x = 30, y = k[0];
+            for (String w : "추천순,필터 1,문정역,음식 종류,오늘방문,가격".split(",")) l.add(box(w, true, x += 200, 220, x + 180, 290));
+            l.add(box("문정송도갈비", false, 50, y, 420, y + 78));
+            l.add(box("4.5 리뷰 275개", false, 90, y + 88, 240, y + 130));
+            l.add(box("문정 · 육류,고기요리", false, 270, y + 88, 560, y + 130));
+            l.add(box("최대 12명 예약 가능", false, 90, y + 600, 380, y + 642));
+            l.add(box("점심 저녁 동일가 1 - 5만원", false, 90, y + 660, 480, y + 702));
+            l.add(box("다른 집 4.2 리뷰 31개", false, 90, 1500, 480, 1542));
+            CoachStep.Move m = CoachStep.next(r, l, 1248, 1972, r.mem, java.time.LocalDate.of(2026, 12, 23));
+            if (m == null) m = CoachStep.seek(r, l, r.query, 1972, r.mem);
+            String got = m == null ? "null" : m.kind + (m.cell < 0 ? "" : " " + l.get(m.cell).s());
+            check("이름이 " + y + " 자리 → " + (k[1] == 1 ? "가운데로 먼저" : "바로 누름"), got.equals((k[1] == 1 ? "middle" : "tap") + " 문정송도갈비"), got);
+            if (k[1] == 1 && y != 200) {
+                m = CoachStep.next(r, l, 1248, 1972, r.mem, java.time.LocalDate.of(2026, 12, 23));
+                check("옮겨지지 않아도 그다음은 누름 (한 번만 옮김)", m != null && m.kind.equals("tap"), m == null ? "null" : m.kind);
+            }
+        }
+    }
+
     /** 1.35 한 번 한 일은 기억했다가 바로 (찰스님 "한 번 한 건 기억해서 또 할 때는 엄청 빠른 학습형 비서"). */
     static void v135memo() {
         System.out.println("1.35 한 번 한 일 기억하기");
@@ -2706,6 +2770,8 @@ public class CoachTests {
         v132();
         v135();
         v135memo();
+        v135go();
+        v135bar();
         v135kakao();
         v135ideas();
         v134();

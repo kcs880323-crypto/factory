@@ -1335,6 +1335,18 @@ public class CoachService extends AccessibilityService {
         long now = System.currentTimeMillis();
         List<CoachMemo.Route> l = routes(this);
         CoachMemo.Hit h = CoachMemo.match(said, currentPkg(), l);
+        c.go = retry ? null : CoachMemo.go(said, apps()); // 다시 해 달라시면 이번엔 화면을 보며
+        boolean same = c.go != null && c.go.url.equals(goLast) && now - goAt < 60_000 && c.go.pkg.equals(currentPkg()); // 그 결과를 보고 계시면서 곧바로 같은 말을 또 하심 = 첫 결과가 아닌 것
+        if (same || c.go != null && prefs(this).getInt("go_miss_" + c.go.pkg, 0) >= 2) { // 두 번 연달아 안 열린 앱이면 이 길은 안 됨
+            log("길", same ? "방금 한 것과 같은 말 → 이번엔 화면을 보며" : c.go.label + "은(는) 검색 주소로 안 열렸던 앱 → 화면을 보며");
+            c.go = null;
+        }
+        if (c.go != null && (h == null || !h.whole || CoachMemo.again(h.route, false, now))) {
+            log("길", "검색 주소로 바로 — " + c.go.label + (c.go.play ? " · 첫 영상 틀기" : c.go.more ? " · 결과는 PC 와" : ""));
+            c.goal = said;
+            runCommand(c);
+            return true;
+        }
         if (h == null) return false;
         if (h.whole && CoachMemo.again(h.route, retry, now)) {
             l.remove(h.route);
@@ -1467,6 +1479,74 @@ public class CoachService extends AccessibilityService {
         if (!tap(b.centerX(), b.centerY()) || !until(was, 80, 1500)) return false;
         learnTap(x.pkg);
         return true;
+    }
+
+    private String goLast = "";
+    private long goAt;
+
+    private void goWorks(CoachMemo.Go g, boolean yes) {
+        String k = "go_miss_" + g.pkg;
+        prefs(this).edit().putInt(k, yes ? 0 : prefs(this).getInt(k, 0) + 1).apply();
+        if (!yes) return;
+        goLast = g.url;
+        goAt = System.currentTimeMillis();
+    }
+
+    /** 1.35 그 앱의 검색 주소로 바로 가서, 틀어 달라시면 첫 영상까지. null = 여기서부터 PC 와 이어서, 아니면 끝난 글. */
+    private String goSearch(CoachPolicy.Command cmd) {
+        CoachMemo.Go g = cmd.go;
+        if (CoachPolicy.blockedForControl(g.pkg, g.label, cmd)) return null;
+        long t0 = System.currentTimeMillis();
+        progress("⚡ " + g.label + "에서 '" + CoachPolicy.cut(g.query, 24) + "' 바로 찾기");
+        String was = lookNowText(), prev = null;
+        stillAt = 0;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(g.url.replace("{me}", getPackageName()))).setPackage(g.pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            log("길", "'" + g.label + "'이(가) 검색 주소를 안 받음 → 화면을 보며");
+            goWorks(g, false);
+            return null;
+        }
+        trail = null; // 다음에도 이 길이 제일 빠르다
+        while (System.currentTimeMillis() - t0 < 7000) {
+            if (planStop) return "■ 멈췄어요.";
+            AccessibilityNodeInfo root = appRoot();
+            List<AccessibilityNodeInfo> refs = new ArrayList<>();
+            List<CoachStep.Cell> c = root != null && g.pkg.contentEquals(str(root.getPackageName())) ? cells(root, refs) : new ArrayList<>();
+            String look = CoachStep.look(c);
+            boolean calm = look.equals(prev) && !look.equals(was) && c.size() >= 4 && !CoachStep.loading(c) && CoachMemo.asked(c, g.query);
+            prev = look;
+            int v = calm && g.play ? CoachMemo.video(c) : -1;
+            if (calm && (!g.play || v >= 0)) goWorks(g, true);
+            if (calm && !g.play) {
+                String took = (System.currentTimeMillis() - t0) / 100 / 10.0 + "초";
+                log("길", "검색 결과가 열림 (" + took + ")" + (g.more ? " → 결과는 PC 와 봄" : ""));
+                if (!g.more) return "✅ " + g.label + "에서 '" + g.query + "'을(를) 찾았어요 (" + took + ").";
+                extraHint = "이미 " + g.label + "에서 '" + g.query + "' 검색 결과를 열어 둔 화면이다. 다시 검색하지 말고 이 화면에서 이어서 한다.";
+                return null;
+            }
+            if (v >= 0) {
+                String title = CoachMemo.videoTitle(c.get(v).s());
+                CoachPolicy.Action a = new CoachPolicy.Action();
+                a.type = "click";
+                a.targetText = title;
+                pressTarget = refs.get(v);
+                String r = click(a, null, cmd, false);
+                if (r != null) return r;
+                if (!until(look, 80, 1500) && !planStop) { // 접근성 누르기를 안 받는 화면 → 손가락으로 한 번
+                    tap(c.get(v).cx(), c.get(v).cy());
+                    if (!until(look, 80, 2000)) return planStop ? "■ 멈췄어요." : null;
+                }
+                String took = (System.currentTimeMillis() - t0) / 100 / 10.0 + "초";
+                log("길", "첫 영상을 누름 (" + took + ")");
+                return "✅ '" + title + "'을(를) 틀었어요 (" + took + ").";
+            }
+            if (!sleep(POLL_MS)) return "■ 멈췄어요.";
+        }
+        log("길", "검색 결과를 못 알아봄 → 여기서부터 PC 와");
+        goWorks(g, false);
+        extraHint = "'" + g.query + "' 검색 주소로 " + g.label + "을(를) 열어 둔 화면이다.";
+        return null;
     }
 
     /** 전에 한 길 그대로. null = 여기서부터 PC 와 이어서, 아니면 끝난 글. */
@@ -2145,6 +2225,10 @@ public class CoachService extends AccessibilityService {
             String r = replay(cmd);
             if (r != null) return r;
         }
+        if (cmd.go != null) {
+            String r = goSearch(cmd);
+            if (r != null) return r;
+        }
         boolean nudge = false, nudged = false;
         java.util.Set<String> softWords = null; // 1.25
         String softSig = "", doneSig = null;
@@ -2682,6 +2766,11 @@ public class CoachService extends AccessibilityService {
         AccessibilityNodeInfo clickable = n;
         while (clickable != null && !clickable.isClickable()) clickable = clickable.getParent();
         String nodeText = (n == null ? "" : texts(n)) + (clickable == null || clickable == n ? "" : texts(clickable));
+        if (cmd.book == null && !longPress && n != null && CoachMemo.already(cmd.said.isEmpty() ? cmd.goal : cmd.said, nodeText, onOff(n))) { // 1.35 켜 달라셨는데 이미 켜져 있음 → 누르면 꺼진다
+            log("동작", "이미 그렇게 되어 있음 → 누르지 않음");
+            trail = null; // 마지막 누르기가 빠진 길은 기억하지 않는다
+            return "✅ 이미 " + (cmd.said.contains("켜") || cmd.said.isEmpty() && cmd.goal.contains("켜") ? "켜져" : "꺼져") + " 있어요.";
+        }
         if (cmd.book != null && !longPress) { // 1.25 예약·취소: 결제는 멈추고, 마지막 누르기는 화면에서 읽은 내용을 보여 주고 확인
             String own = n == null ? "" : (str(n.getText()) + " " + str(n.getContentDescription())).trim();
             String label = own.isEmpty() ? (a.targetText.isEmpty() ? CoachPolicy.cut(nodeText.trim(), 40) : a.targetText) : own;
@@ -3371,6 +3460,14 @@ public class CoachService extends AccessibilityService {
                     gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(u, 0, 450)).build());
                 } else scroll("down");
                 until(look, 60, r.mem.form ? 450 : 900); // 밀기가 끝난 뒤라 신청서는 0.45초면 바닥인지 안다
+                break;
+            case CoachStep.MIDDLE: // 1.35 그 가게 줄이 가운데로 오게 민다
+                float d = Math.max(-0.4f, Math.min(0.4f, 0.5f - (float) x.cy() / z[1])) * z[1], from = d > 0 ? z[1] * 0.38f : z[1] * 0.80f;
+                Path mid = new Path();
+                mid.moveTo(z[0] * 0.5f, from);
+                mid.lineTo(z[0] * 0.5f, from + d);
+                gesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(mid, 0, 600)).build());
+                until(look, 60, 900);
                 break;
             case CoachStep.SHEET:
                 res = sheetUp(mv.cell, mv.from) ? null : "■ 멈췄어요.";

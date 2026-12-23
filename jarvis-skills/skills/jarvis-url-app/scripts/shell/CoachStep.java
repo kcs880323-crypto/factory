@@ -79,6 +79,7 @@ final class CoachStep {
         String tel = "", from = "", label = "", seen = "", old = "", title = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
         boolean blind; // 1.32 골라진 날이 표시되지 않는 달력인지
         int hits; // 1.34 가게 줄을 누른 횟수
+        boolean mid; // 1.35 가게 줄을 가운데로 옮겨 봤는지
         String tapped = ""; // 1.34 가게 줄을 누를 때의 화면
         boolean tabbed; // 1.34 가게 화면의 탭을 봤는지
         int fresh, first3; // 1.32 그때 시간표가 바뀌기를 기다린 횟수 · 처음 시간표가 뜨기를 기다린 횟수
@@ -250,6 +251,18 @@ final class CoachStep {
             int a = y.up;
             while (a > i) a = c.get(a).up;
             if (a != i) return true; // 제 안의 칸이 아니면 덮은 것
+        }
+        return false;
+    }
+
+    /** 1.35 걸러 보기 단추 줄(한 줄에 셋 이상) 가운데 하나가 이 글과 겹쳐 있음 = 붙박이 막대 밑에 깔린 글. 누르면 막대가 받는다. */
+    static boolean barred(List<Cell> c, int i) {
+        Cell x = c.get(i);
+        for (Cell y : c) {
+            if (!y.click || y == x || y.s().isEmpty() || y.s().length() > 12 || y.s().equals(x.s()) || Math.min(x.r, y.r) - Math.max(x.l, y.l) < 8 || Math.min(x.b, y.b) - Math.max(x.t, y.t) < x.h() * 0.2) continue;
+            int n = 0;
+            for (Cell z : c) if (z.click && !z.s().isEmpty() && z.s().length() <= 12 && Math.abs(z.cy() - y.cy()) <= 6 && Math.abs(z.h() - y.h()) <= 6) n++;
+            if (n >= 3) return true;
         }
         return false;
     }
@@ -772,6 +785,7 @@ final class CoachStep {
 
     // ---------- 1.30 검색·결과 목록 (찰스님 기록 23:18: 지도에서 결과가 뜨기 전 화면을 보고 9초 만에 끝냄) ----------
 
+    static final String MIDDLE = "middle"; // 1.35 그 칸이 화면 가운데로 오게 밀기 (위쪽 막대나 아래 단추 줄에 깔린 가게 줄)
     static final String SHEET = "sheet", TYPE = "type", ENTER = "enter", REOPEN = "reopen", REQUERY = "requery";
     private static final Pattern CHIP = Pattern.compile("^(추천순|거리순|평점순|필터|지역|음식 ?종류|오늘 ?방문|가격|테이블 ?타입|분위기|편의 ?시설|내 ?주변)$");
     private static final Pattern NONE = Pattern.compile("(조건에 ?맞는|검색된|검색 ?결과|찾으시는).{0,14}(없어요|없습니다|없음)");
@@ -915,7 +929,18 @@ final class CoachStep {
             return up;
         }
         if (!listed(c, H) && !r.more.isEmpty() && (sh || r.searched)) return new Move(REQUERY, -1, "결과가 안 보임 → '" + r.more.get(0) + "'(으)로 다시 검색");
-        if (listed(c, H) && !CoachBook.brand(r).isEmpty() && m.downs++ < 3) return new Move(DOWN, -1, "결과 목록 내려 보기");
+        if (listed(c, H) && !CoachBook.brand(r).isEmpty()) {
+            for (int i = 0; i < c.size() && !m.mid; i++) { // 1.35 이름이 위쪽 막대 밑에 깔린 첫 가게 (넘길 때 하필 거기 멈춤) → 조금 내려서 본다
+                Cell x = c.get(i);
+                if (x.edit || x.cy() < H * 0.07 || x.cy() >= H * 0.13 || !flat(x.s()).contains(flat(base(CoachBook.brand(r)))) || !CoachBook.fits(r, x.s())) continue;
+                boolean bar = flat(x.s()).equals(flat(q)); // 찾은 말과 똑같은 글이 하나뿐이면 검색 막대
+                for (Cell y : c) if (y != x && y.cy() < x.cy() && flat(y.s()).equals(flat(q))) bar = false;
+                if (bar) continue;
+                m.mid = true;
+                return new Move(MIDDLE, i, "위쪽 막대에 가린 가게 줄을 가운데로 내림");
+            }
+            if (m.downs++ < 3) return new Move(DOWN, -1, "결과 목록 내려 보기");
+        }
         if (listed(c, H) && page && !CoachBook.brand(r).isEmpty() && (sh || r.searched))
             return r.more.isEmpty() ? m.requeries > 0 ? new Move(END, -1, "검색 결과를 끝까지 봐도 그 가게가 없음") : null : new Move(REQUERY, -1, "그 가게가 안 보임 → '" + r.more.get(0) + "'(으)로 다시 검색");
         return null;
@@ -1007,13 +1032,23 @@ final class CoachStep {
         }
         if (m.coming > 0 && !m.shop && key.equals(m.tapped)) { // 1.34 (기록 08:22:17 → 08:22:19) 눌렀는데 아직 그대로 → 다른 가게를 누르지 않고 기다린다
             m.coming--;
+            if (m.coming <= 0 && !m.mid && word(r, c, H) < 0) for (int i : shopCells(c, name, H)) if (CoachBook.fits(r, c.get(i).s()) && Math.abs(c.get(i).cy() - H / 2) > H * 0.12) { // 1.35 (기록 08:53:03~13: 보이는 가게를 눌러도 안 열림) 막대에 반쯤 깔렸을 수 있다 → 가운데로 옮겨 한 번 더
+                m.mid = true;
+                m.tapped = "";
+                m.coming = 0;
+                return new Move(MIDDLE, i, "눌러도 안 열림 → 가게 줄을 화면 가운데로 옮겨 다시");
+            }
             return new Move(WAIT, -1, "누른 가게가 열리기를 기다림");
         }
         List<Integer> cells = word(r, c, H) >= 0 ? new ArrayList<>() : shopCells(c, name, H); // 1.35 최근 검색어는 가게가 아니다
         for (int i : cells) {
             boolean here = r.searched || !CoachBook.needBranch(r) && flat(c.get(i).s()).equals(flat(name)); // 검색 전이면 지점까지 똑같은 이름만
             if (!CoachBook.fits(r, c.get(i).s())) continue; // 1.34 말하지 않은 지점은 누르지 않는다 (문정역을 부탁했는데 '송파가락점'을 눌렀다)
-            if (here && m.first("가게" + key + i) && (m.coming = m.hits == 0 ? 3 : 1) > 0) { // 1.35 처음 누른 것이 안 열렸으면 같은 가게의 다른 칸은 짧게만 본다
+            if (here && !m.mid && (c.get(i).cy() > H * 0.92 || covered(c, i) || barred(c, i))) { // 1.35 맨 아래에 걸쳤거나 다른 단추에 덮임 → 먼저 가운데로
+                m.mid = true;
+                return new Move(MIDDLE, i, "가게 줄이 가려져 있어 화면 가운데로 옮김");
+            }
+            if (here && m.first("가게" + key + i + m.mid) && (m.coming = m.hits == 0 ? 3 : 1) > 0) { // 1.35 처음 누른 것이 안 열렸으면 같은 가게의 다른 칸은 짧게만 본다
                 m.tapped = key;
                 m.hits++;
                 return new Move(TAP, i, "가게 '" + CoachPolicy.cut(c.get(i).s(), 30) + "'");

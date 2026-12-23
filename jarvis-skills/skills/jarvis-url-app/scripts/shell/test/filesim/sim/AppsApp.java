@@ -13,6 +13,7 @@ public class AppsApp implements Phone {
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
     public String app = HOME, typed = "", next;
+    public boolean told = true, link = true; // told 영상 줄에 '… 동영상 재생' 설명이 있음 · link 검색 주소를 받음
     public boolean dark, renamed, tubeOnVideo, deaf; // renamed 설정의 '디스플레이'가 다른 이름으로 바뀜 · deaf 접근성 누르기가 안 먹는 유튜브
     public Runnable event = () -> { };
     String nextApp;
@@ -112,7 +113,9 @@ public class AppsApp implements Phone {
                 else row("최근 본 검색어", "suggestion", () -> { });
             } else if (p.equals("results")) {
                 button("뒤로", "back", 0, 110, () -> go(TUBE, "search", 250));
-                row(typed + " 실시간 방송 1부", "video", () -> go(TUBE, "video", 700));
+                AccessibilityNodeInfo ad = row("광고 - " + typed + "레터 구독 - 15초 - 채널로 이동 - 가짜 광고주 - 동영상 재생", "video", () -> go(TUBE, "ad", 700));
+                AccessibilityNodeInfo one = row(typed + " 실시간 방송 1부", "video", () -> go(TUBE, "video", 700));
+                if (told) one.desc = typed + " 실시간 방송 1부 - 1시간 2분 - 채널로 이동 - 가짜방송 - 조회수 3.4만회 - 2시간 전 - 동영상 재생";
                 row(typed + " 모음 2시간", "video", () -> go(TUBE, "video", 700));
                 for (String s : new String[]{"필터", "채널", "재생목록", "업로드 날짜"}) row(s, "chip", () -> { });
             } else {
@@ -190,7 +193,17 @@ public class AppsApp implements Phone {
     }
 
     public synchronized void open(android.content.Intent i) {
-        String p = i.pkg;
+        String p = i.pkg, u = i.data == null ? "" : i.data.toString();
+        if (!u.isEmpty() && !link) throw new RuntimeException("받는 화면 없음");
+        if (p.equals(TUBE) && u.contains("search_query=")) {
+            try {
+                typed = java.net.URLDecoder.decode(u.replaceAll(".*search_query=", ""), "UTF-8");
+            } catch (java.io.UnsupportedEncodingException ignored) {
+            }
+            ev.add("검색 주소 '" + typed + "'");
+            go(TUBE, "results", 900);
+            return;
+        }
         ev.add("앱 열기 " + p);
         if (p.equals(TUBE) || p.equals(SET)) {
             if (p.equals(SET)) at.put(SET, "main");
