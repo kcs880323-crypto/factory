@@ -33,7 +33,7 @@ final class CoachPc {
     static boolean apiAllowed(String method, String path) {
         if (path == null || path.contains("..") || path.contains("//")) return false;
         if (path.startsWith("/api/mobile_coach/")) return true;
-        if ("GET".equals(method)) return path.equals("/api/jobs/active") || path.matches("/api/job/[0-9a-f]{12}\\?after=\\d{1,9}&wait=\\d{1,2}");
+        if ("GET".equals(method)) return CoachRoute.allowed(path) || path.equals("/api/jobs/active") || path.matches("/api/job/[0-9a-f]{12}\\?after=\\d{1,9}&wait=\\d{1,2}");
         if (!"POST".equals(method)) return false;
         return path.equals("/api/urlapp/ask") || path.equals("/api/agent/answer") || path.equals("/api/agent/approve")
                 || path.equals("/api/agent/run") || path.matches("/api/job/[0-9a-f]{12}/stop");

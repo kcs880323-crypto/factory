@@ -37,6 +37,7 @@ public class GoalMain {
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
         JSONArray a = new JSONArray();
         JSONObject o = new JSONObject().put("ok", true).put("actions", a).put("source", "nvidia");
+        if (goal.contains("안내 시작")) return t.contains("안내 종료") || !t.contains("출발!") ? o.put("done", true).put("say", t.contains("안내 종료") ? "안내를 시작했어요." : "버튼을 찾지 못했어요.") : o.put("actions", a.put(act("click", "출발!", "")));
         if (goal.contains("리뷰")) return picmap(b, t, o, a);
         if (goal.contains("편지")) { // 진짜 기록처럼: 목록에서 요약하지 않고 먼저 아래로 넘긴다
             boolean pic = !b.optString("screenshot_b64").isEmpty();
@@ -270,6 +271,9 @@ public class GoalMain {
             f.mail = mode.replaceAll("-.*", "");
             f.app = AppsApp.MAIL;
         }
+        f.map = mode;
+        if (mode.contains("deafmap")) f.deaf = true;
+        if (!mode.contains("nomap")) ap.put(AppsApp.MAP, "카카오맵");
         ap.put("com.kakao.talk", "카카오톡");
         ap.put("com.kbstar.kbbank", "KB스타뱅킹");
         HttpServer pc = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -277,6 +281,7 @@ public class GoalMain {
         pc.createContext("/", x -> {
             byte[] in = x.getRequestBody().readAllBytes();
             String p = x.getRequestURI().getPath(), out = "{\"ok\":true,\"matched\":false}";
+            int[] code = {200};
             try {
                 if (p.endsWith("/plan")) {
                     plans++;
@@ -302,13 +307,23 @@ public class GoalMain {
                         Thread.sleep(8000);
                         out = "{\"text\":\"\"}";
                     }
+                } else if (p.endsWith("/route/lookup")) { // 1.48 진짜 PC 의 모양 그대로 (server.py /api/route/lookup)
+                    String q = java.net.URLDecoder.decode(x.getRequestURI().getRawQuery(), StandardCharsets.UTF_8), d = q.replaceAll(".*destination=([^&]*).*", "$1");
+                    f.ev.add("장소 찾기 " + q);
+                    Thread.sleep(1200);
+                    JSONObject g = new JSONObject().put("name", d.equals("집") ? "우리 집" : d.equals("가온커피") ? "가온커피 부산서면점" : d.contains("엉뚱") ? "무지개주유소" : d).put("address", "서울 가상구 가상로 1").put("lat", 37.497942).put("lng", 127.027621);
+                    JSONObject rt = new JSONObject().put("mode", "car").put("start", new JSONObject().put("name", "서울역").put("lat", 37.55).put("lng", 126.97)).put("goal", g).put("duration_min", 25);
+                    if (mode.contains("many")) rt.put("candidates", new JSONArray().put(new JSONObject(g.toString()).put("name", "가온커피 문정점").put("lat", 37.48)).put(new JSONObject(g.toString()).put("name", "가온커피 장지점").put("lat", 37.47)));
+                    boolean no = d.contains("없는") || d.equals("집") && !q.contains("origin=");
+                    out = no ? "{\"error\":\"자동차 경로를 찾지 못했어요.\"}" : new JSONObject().put("route", rt).toString();
+                    if (no) code[0] = 404;
                 } else if (p.endsWith("/status")) out = "{\"mobile_coach\":{\"enabled\":true" + (mode.contains("safe") ? ",\"chat_no_external_ai\":true" : "") + "}}";
             } catch (Exception e) {
                 e.printStackTrace();
             }
             byte[] b = out.getBytes(StandardCharsets.UTF_8);
             x.getResponseHeaders().set("Content-Type", "application/json");
-            x.sendResponseHeaders(200, b.length);
+            x.sendResponseHeaders(code[0], b.length);
             x.getResponseBody().write(b);
             x.close();
         });

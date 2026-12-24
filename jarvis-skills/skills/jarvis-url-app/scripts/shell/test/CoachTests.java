@@ -249,6 +249,85 @@ public class CoachTests {
         check(label, cond, "");
     }
 
+    /** '목적지/출발지/탈것/안내까지/근처/가리킴' */
+    private static String nav(String text) {
+        CoachRoute.Nav n = CoachRoute.parse(text);
+        return show(n);
+    }
+
+    private static String show(CoachRoute.Nav n) {
+        return n == null ? "-" : n.dest + (n.from.isEmpty() ? "" : "<" + n.from) + (n.by.equals("car") ? "" : "/" + n.by) + (n.go ? "" : "/길만") + (n.near ? "/근처" : "") + (n.point.isEmpty() ? "" : "/" + n.point);
+    }
+
+    private static org.json.JSONObject json(String s) {
+        try {
+            return new org.json.JSONObject(s);
+        } catch (org.json.JSONException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static CoachRoute.Place spot(String name, String addr) {
+        CoachRoute.Place p = new CoachRoute.Place();
+        p.name = name;
+        p.address = addr;
+        p.lat = 37.497942;
+        p.lng = 127.027621;
+        return p;
+    }
+
+    private static void v148() {
+        System.out.println("1.48 카카오맵 길안내");
+        String[][] t = {{"강남역 길안내해줘", "강남역"}, {"강남역까지 길 안내해 줘", "강남역"}, {"강남역으로 길안내 부탁해", "강남역"}, {"자비스야 강남역 가는 길 안내해줘", "강남역"},
+                {"카카오맵으로 강남역 길안내해줘", "강남역"}, {"카카오맵 열어서 강남역까지 안내해줘", "강남역"}, {"강남역 카카오맵으로 안내해줘", "강남역"}, {"카카오지도로 서울숲 안내해줘", "서울숲"},
+                {"집으로 길안내해줘", "집"}, {"집까지 안내해줘", "집"}, {"집에 가는 길 안내해줘", "집"}, {"우리 집으로 안내해줘", "우리 집"}, {"회사까지 내비 켜줘", "회사"}, {"내비 켜줘 잠실역", "잠실역"},
+                {"을지로 길안내해줘", "을지로"}, {"을지로로 길안내해줘", "을지로"}, {"구로 길안내해줘", "구로"}, {"종로까지 길안내", "종로"}, {"롯데타워로 길안내해줘", "롯데타워"}, {"정의로8길 9 길안내해줘", "정의로8길 9"},
+                {"강남역 버스로 길안내해줘", "강남역/publictransit"}, {"지하철로 강남역 가는 길 알려줘", "강남역/publictransit/길만"}, {"서울숲까지 걸어서 길안내해줘", "서울숲/foot"}, {"강남역 길안내해줘 버스로", "강남역/publictransit"},
+                {"버스터미널로 길안내해줘", "버스터미널"}, {"동서울버스터미널 길찾기", "동서울버스터미널/길만"}, {"강남역에서 잠실역까지 길안내해줘", "잠실역<강남역"}, {"여기서 집까지 길안내해줘", "집"},
+                {"지금 있는 곳에서 회사까지 길안내해줘", "회사"}, {"회사에서 집까지 가는 길 알려줘", "집<회사/길만"}, {"길안내해줘 강남역까지", "강남역"}, {"길안내해줘", ""}, {"길 안내 시작해줘", ""},
+                {"근처 주유소 길안내해줘", "주유소/근처"}, {"제일 가까운 편의점으로 안내해줘", "편의점/근처"}, {"서울역 근처 주차장 길안내해줘", "서울역 주차장/근처"}, {"주차장까지 안내해줘", "주차장/근처"},
+                {"거기로 길안내해줘", "/there"}, {"예약한 식당으로 길안내해줘", "/there"}, {"예약한 데까지 안내해줘", "/there"}, {"여기로 길안내해줘", "/here"}, {"이 가게까지 길안내해줘", "/here"}, {"화면에 있는 주소로 길안내해줘", "/here"},
+                {"송도갈비 문정역점 길안내해줘", "송도갈비 문정역점"}, {"인천공항 제2터미널까지 길안내해줘", "인천공항 제2터미널"}, {"나 지금 강남역 가야 되는데 길안내 좀 해줘", "강남역"}, {"강남역 어떻게 가", "강남역/길만"}, {"강남역까지 어떻게 가", "강남역/길만"},
+                // 길안내가 아닌 말 → 있던 길로
+                {"설정 안내해줘", "-"}, {"내비 켜줘", "-"}, {"이 문제는 어떻게 가야 해", "-"}, {"네이버지도로 강남역 길안내해줘", "-"}, {"티맵으로 강남역 안내해줘", "-"}, {"엄마한테 강남역 길안내 보내줘", "-"}, {"길안내 꺼줘", "-"},
+                {"길안내 그만해", "-"}, {"강남역 길안내하고 음악 틀어줘", "-"}, {"송도갈비 내일 6시 예약하고 길안내해줘", "-"}, {"강남역까지 얼마나 걸려", "-"}, {"안내문 읽어줘", "-"}, {"카카오맵 열어줘", "-"}, {"카톡 열어줘", "-"},
+                {"유튜브에서 길찾기 영상 틀어줘", "-"}, {"문정동 송도갈비 내일 6명 예약해줘", "-"}, {"취소해줘", "-"}, {"내 파일에서 중복된 거 지워줘", "-"}, {"최근 편지 요약해줘", "-"}, {"주문 화면으로 안내해줘", "-"}};
+        for (String[] x : t) check("'" + x[0] + "'", nav(x[0]).equals(x[1]), nav(x[0]) + " ← " + x[1]);
+
+        CoachRoute.Nav p = CoachRoute.parse("강남역 길안내해줘");
+        String[][] f = {{"버스로", "강남역/publictransit"}, {"버스로 바꿔줘", "강남역/publictransit"}, {"걸어서 갈래", "강남역/foot"}, {"아니 역삼역", "역삼역"}, {"강남역 말고 역삼역으로", "역삼역"}, {"아니 우리 집으로", "우리 집"}, {"유튜브 열어줘", "-"}, {"고마워", "-"}, {"지금 몇 시야", "-"}, {"역삼역", "-"}};
+        for (String[] x : f) check("이어서 '" + x[0] + "'", show(CoachRoute.follow(x[0], p)).equals(x[1]), show(CoachRoute.follow(x[0], p)));
+        p = CoachRoute.parse("길안내해줘");
+        f = new String[][]{{"강남역", "강남역"}, {"강남역이요", "강남역"}, {"강남역으로 가자", "강남역"}, {"집으로 해줘", "집"}, {"응", "-"}, {"유튜브 열어줘", "-"}, {"카톡으로 엄마한테 보내줘", "-"}};
+        for (String[] x : f) check("'어디로요?'에 '" + x[0] + "'", show(CoachRoute.follow(x[0], p)).equals(x[1]), show(CoachRoute.follow(x[0], p)));
+        p = CoachRoute.parse("스타벅스 길안내해줘");
+        p.brand = "스타벅스";
+        p.open = true;
+        check("지점 이어 말하기", show(CoachRoute.follow("문정점으로", p)).equals("스타벅스 문정점") && show(CoachRoute.follow("아니 강남역", p)).equals("강남역") && show(CoachRoute.follow("아니 문정점", p)).equals("스타벅스 문정점") && show(CoachRoute.follow("스타벅스 문정점", p)).equals("스타벅스 문정점") && show(CoachRoute.follow("강남역 쪽", p)).equals("스타벅스 강남역"), show(CoachRoute.follow("강남역 쪽", p)));
+        p.asked.add(spot("스타벅스 문정점", "서울 송파구 법원로 1"));
+        p.asked.add(spot("스타벅스 장지점", "서울 송파구 충민로 2"));
+        ok47("여러 곳에서 고르기", CoachRoute.follow("2번", p).to == p.asked.get(1) && CoachRoute.follow("첫 번째로 가자", p).to == p.asked.get(0) && CoachRoute.follow("장지점으로", p).to == p.asked.get(1) && CoachRoute.pick("9번", p.asked) == -1);
+
+        ok47("찾은 곳이 맞는지", CoachRoute.fits("강남역", spot("강남역 2호선", "")) && CoachRoute.fits("인천공항", spot("인천국제공항 제1여객터미널", "")) && CoachRoute.fits("서울대병원", spot("서울대학교병원", "")) && CoachRoute.fits("집", spot("우리 집", ""))
+                && CoachRoute.fits("정의로8길 9", spot("가상빌딩", "서울 송파구 정의로8길 9")) && !CoachRoute.fits("가온식탁", spot("무지개주유소", "서울 강남구 가상로 3")));
+        ok47("지점이 여럿인 가게", CoachRoute.chain("스타벅스", spot("스타벅스 부산서면점", "")) && !CoachRoute.chain("스타벅스 문정점", spot("스타벅스 문정점", "")) && !CoachRoute.chain("강남역", spot("강남역 2호선", "")) && !CoachRoute.chain("코엑스", spot("코엑스", "")));
+        String look = CoachRoute.lookup("강남역 1번 출구", "");
+        ok47("자비스에 묻는 주소만 허용", CoachPc.apiAllowed("GET", look) && CoachPc.apiAllowed("GET", CoachRoute.lookup("집", "서울역")) && !CoachPc.apiAllowed("POST", look) && !CoachPc.apiAllowed("GET", look + "&x=1") && !CoachPc.apiAllowed("GET", "/api/route/lookup")
+                && !CoachPc.apiAllowed("GET", "/api/map/config") && CoachPc.apiAllowed("GET", CoachRoute.lookup("a&origin=b/c", "")));
+        CoachRoute.Nav n = CoachRoute.parse("강남역 버스로 길안내해줘");
+        n.to = CoachRoute.place(json("{\"name\":\"강남역\",\"lat\":37.497942,\"lng\":127.027621}"));
+        check("카카오맵 주소", CoachRoute.url(n).equals("kakaomap://route?ep=37.497942,127.027621&by=publictransit"), CoachRoute.url(n));
+        n.start = n.to;
+        n.by = "car";
+        check("출발지까지", CoachRoute.url(n).equals("kakaomap://route?sp=37.497942,127.027621&ep=37.497942,127.027621&by=car") && CoachRoute.place(json("{\"name\":\"x\",\"lat\":0,\"lng\":0}")) == null, CoachRoute.url(n));
+        java.util.List<CoachStep.Cell> c = cs("내 위치@40,100,900,180*", "강남역@40,190,900,270*", "자동차@40,300,200,380*", "안내시작@700,2000,1040,2120*");
+        ok47("안내 시작 단추", CoachRoute.startAt(c) == 3 && CoachRoute.noFrom(c) == -1 && CoachRoute.startAt(cs("안내 종료@1,1,90,90*", "안내시작@1,100,90,190")) == -1 && CoachRoute.noFrom(cs("출발지 입력@1,1,90,90*")) == 0 && CoachRoute.mine(cs("내 위치@1,1,90,90*")) == 0);
+        ok47("안내 중인 화면", CoachRoute.driving(cs("300m 앞 우회전@1,1,90,90", "안내 종료@1,100,90,190*")) && !CoachRoute.driving(c) && !CoachRoute.driving(cs("도착 예정 25분@1,1,90,90")));
+        ok47("화면의 주소 하나", CoachRoute.address(cs("가온식탁@1,1,90,90", "서울 송파구 정의로8길 9 1층@1,100,90,190", "정의로8길 9@1,200,90,290")).equals("서울 송파구 정의로8길 9") && CoachRoute.address(cs("서울 송파구 정의로8길 9@1,100,90,190", "서울 강남구 테헤란로 411@1,200,90,290")).isEmpty()
+                && CoachRoute.address(cs("도보로 5분@1,1,90,90")).isEmpty());
+        ok47("말끝", CoachRoute.to("강남역").equals("강남역으로") && CoachRoute.to("을지로").equals("을지로로") && CoachRoute.to("서울").equals("서울로"));
+    }
+
     private static CoachBook.Req naver(String date, int people) {
         CoachBook.Req r = req("가온식탁", date, "18:00", people);
         r.kind = "map";
@@ -4245,6 +4324,7 @@ public class CoachTests {
         v145();
         v146();
         v147();
+        v148();
         v128();
         v129();
         v132();

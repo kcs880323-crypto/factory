@@ -28,6 +28,29 @@ public class AppsApp implements Phone {
         if (!mail.contains("dead")) mailOld = false;
     }
 
+    /** 1.48 카카오맵(길찾기 주소로 열림): nofrom 출발지가 비어 있음 · nostart '안내시작' 단추가 없음 · oddstart 단추 이름이 다름 (PC 가 찾는다) · deafmap 접근성 누르기가 안 먹음 */
+    static final String MAP = "net.daum.android.map", PERM = "com.google.android.permissioncontroller";
+    public String map = "";
+
+    private void kakaomap(String p) {
+        if (p.equals("search")) {
+            for (String s : new String[]{"가온커피 문정점", "가온커피 장지점", "가온커피 가락점"}) row(s, "place", () -> go(MAP, "place", 400));
+            return;
+        }
+        if (p.equals("drive")) {
+            for (String s : new String[]{"300m 앞 우회전", "도착 예정 오후 3:20", "12.3km", "안내 종료"}) row(s, "drive", () -> { });
+            return;
+        }
+        if (p.equals("pick")) {
+            for (String s : new String[]{"장소, 주소 검색", "내 위치", "지도에서 선택", "집", "회사"}) row(s, "pick", () -> go(MAP, s.equals("내 위치") ? "route" : "pick", 500));
+            return;
+        }
+        row(p.equals("nofrom") ? "출발지 입력" : "내 위치", "from", () -> go(MAP, "pick", 400));
+        for (String s : new String[]{"도착지", "자동차", "대중교통", "도보", "자전거", "추천 경로 25분"}) row(s, "tab", () -> { });
+        if (p.equals("route") && map.contains("oddstart")) row("출발!", "start", () -> go(MAP, "drive", 600));
+        else if (p.equals("route") && !map.contains("nostart")) row("안내시작", "start", () -> go(MAP, "drive", 600));
+    }
+
     private void portal(String p) {
         if (p.equals("main")) {
             for (String s : new String[]{"검색어를 입력해 주세요", "쇼핑", "뉴스", "사전", "가계부", "지도"}) row(s, "menu", () -> { });
@@ -84,6 +107,8 @@ public class AppsApp implements Phone {
         at.put(SKY, "main");
         at.put(PIX, "main");
         at.put(MAIL, "main");
+        at.put(MAP, "route");
+        at.put(PERM, "perm");
     }
 
     /**
@@ -296,7 +321,7 @@ public class AppsApp implements Phone {
 
     boolean press(int a, String what, Runnable go) {
         if (a != 16) return false;
-        if (deaf && app.equals(TUBE)) return true; // '됨'이라 답하고 아무 일도 없음
+        if (deaf && (app.equals(TUBE) || app.equals(MAP))) return true; // '됨'이라 답하고 아무 일도 없음
         ev.add("누름 '" + what + "'");
         go.run();
         return true;
@@ -314,7 +339,9 @@ public class AppsApp implements Phone {
         top = node(null, null, null, 0, 0, W, H);
         y = 260;
         String p = at.get(app);
-        if (app.equals(MAIL)) portal(!drawing && mailOld ? "main" : p);
+        if (app.equals(PERM)) for (String s : new String[]{"카카오맵에서 내 기기 위치에 액세스하도록 허용하시겠습니까?", "앱 사용 중에만 허용", "이번만 허용", "허용 안함"}) row(s, "perm", () -> { });
+        else if (app.equals(MAP)) kakaomap(p);
+        else if (app.equals(MAIL)) portal(!drawing && mailOld ? "main" : p);
         else if (app.equals(HOME)) {
             for (String s : new String[]{"전화", "메시지", "카메라", "갤러리", "유튜브", "설정"}) {
                 String pk = s.equals("유튜브") ? TUBE : s.equals("설정") ? SET : null;
@@ -508,6 +535,16 @@ public class AppsApp implements Phone {
     public synchronized void open(android.content.Intent i) {
         String p = i.pkg, u = i.data == null ? "" : i.data.toString();
         if (!u.isEmpty() && !link) throw new RuntimeException("받는 화면 없음");
+        if (p.equals(MAP)) {
+            ev.add("카카오맵 " + java.net.URLDecoder.decode(u, java.nio.charset.StandardCharsets.UTF_8));
+            if (map.contains("perm")) go(PERM, "perm", 900);
+            else go(MAP, u.contains("//search") ? "search" : u.contains("by=publictransit") ? "bus" : map.contains("nofrom") && !u.contains("sp=") ? "nofrom" : "route", 900);
+            return;
+        }
+        if (p.isEmpty()) {
+            ev.add("인터넷 " + java.net.URLDecoder.decode(u, java.nio.charset.StandardCharsets.UTF_8));
+            return;
+        }
         if (p.equals(TUBE) && u.contains("search_query=")) {
             try {
                 typed = java.net.URLDecoder.decode(u.replaceAll(".*search_query=", ""), "UTF-8");

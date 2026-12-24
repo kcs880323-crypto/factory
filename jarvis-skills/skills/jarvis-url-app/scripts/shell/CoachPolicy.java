@@ -426,6 +426,8 @@ final class CoachPolicy {
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
         CoachMemo.Go go; // 1.35 그 앱의 검색 주소로 바로 가는 길
+        CoachRoute.Nav nav; // 1.48 카카오맵 길안내
+        String navShown = ""; // 길은 띄웠고 '안내 시작'을 PC 와 찾는 중이면 그때까지 된 일
         CoachMemo.Hit hit; // 1.35 전에 한 길 — 먼저 그대로 해 보고, 모르는 곳부터 PC 와
         CoachBook.Req book; // 1.25 폰에서 식당 예약·취소 (있으면 마지막 누르기는 늘 확인 카드, 결제 화면이면 멈춤)
     }

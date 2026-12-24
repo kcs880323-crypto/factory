@@ -1670,6 +1670,7 @@ public class CoachService extends AccessibilityService {
             startBook(bookTail);
             return;
         }
+        if (!fromTip && !teaching && pcAsk == null && routeSaid(text)) return; // 1.48 '강남역 길안내해 줘'
         if (!fromTip && pcAsk == null && bookFollowUp(text)) return; // 1.25 폰 예약 이야기 이어서 (시간·인원·가게 바꾸기)
         if (!fromTip && pcFollowUp(text)) return; // 1.25 PC 자비스와 하던 얘기 (물음에 답·'응'·날짜 바꾸기)
         if (learnGoal(text)) { // 1.14 배우기 (보여 주기·말로 가르치기·막힌 뒤 설명)
@@ -2073,6 +2074,175 @@ public class CoachService extends AccessibilityService {
             if (!still) return true;
         }
         return false;
+    }
+
+    // ---------- 1.48 카카오맵 길안내 ----------
+
+    private volatile CoachRoute.Nav navNow; // 방금 한 길안내 ('버스로'·'문정점으로'를 이어 듣는다)
+    private volatile long navAt;
+
+    /** 길안내를 시키신 말이면 해 드리고 true. 가르쳐 주신 방법이 있으면 그 길로 둔다. */
+    private boolean routeSaid(String text) {
+        CoachRoute.Nav n = CoachRoute.parse(text), p = navNow;
+        if (n == null && p != null && System.currentTimeMillis() - navAt < CoachRoute.OPEN_MS && !laterThan(navAt)) {
+            if (p.open && CoachPc.no(text)) {
+                navNow = null;
+                return false;
+            }
+            n = CoachRoute.follow(text, p);
+        }
+        if (n == null || CoachPolicy.matchRecipe(text, recipes(this)) >= 0) return false;
+        goRoute(text, n);
+        return true;
+    }
+
+    private void goRoute(String text, CoachRoute.Nav n) {
+        begin(text);
+        chatJob = false;
+        navNow = n;
+        log("길", "카카오맵 길안내 — " + (n.point.isEmpty() ? "'" + n.dest + "'" : n.point.equals("here") ? "화면에 보이는 곳" : "예약한 곳") + (n.from.isEmpty() ? "" : " · 출발 '" + n.from + "'") + " · "
+                + CoachRoute.how(n.by) + (n.near ? " · 가까운 곳 찾기" : "") + (n.go ? "" : " · 길만"));
+        CoachPolicy.Command c = new CoachPolicy.Command();
+        c.explicit = true;
+        c.said = c.heard = c.goal = text;
+        c.nav = n;
+        runCommand(c);
+        navAt = System.currentTimeMillis();
+    }
+
+    private String navAsk(CoachRoute.Nav n, String q) {
+        n.open = true;
+        return "❓ " + q;
+    }
+
+    /** 카카오맵으로: 어디인지 PC 자비스(카카오 장소 찾기)에게 묻고 → 길을 열고 → '안내 시작'까지. */
+    private String navigate(CoachPolicy.Command cmd) {
+        CoachRoute.Nav n = cmd.nav;
+        trail = null; // 늘 이 길이 제일 빠르다
+        n.open = false;
+        n.asked.clear();
+        if (n.point.equals("there")) {
+            CoachBook.Req b = bookCtx;
+            CoachMemo.Spot s = b != null && !b.place.isEmpty() && System.currentTimeMillis() - bookCtxAt < 6 * 3600_000L ? null : CoachMemo.last(spots(this), "");
+            n.dest = s != null ? (s.area.isEmpty() || s.name.contains(s.area) ? "" : s.area + " ") + s.name : b != null && !b.place.isEmpty() ? b.place : "";
+        } else if (n.point.equals("here") && !CoachPolicy.messenger(currentPkg(), "")) n.dest = CoachRoute.address(cells(appRoot(), new ArrayList<>()));
+        if (!n.dest.isEmpty() && !n.point.isEmpty()) log("길", (n.point.equals("here") ? "화면의 주소" : "예약한 가게") + "로 — '" + n.dest + "'");
+        if (n.dest.isEmpty()) return navAsk(n, (n.point.equals("here") ? "화면에서 주소를 하나로 못 정했어요. " : "") + "어디로 안내할까요? (예: 강남역)");
+        String note = "";
+        if (n.to == null && !n.near) {
+            progress("🗺 '" + n.dest + "' 찾는 중…");
+            note = findPlace(n);
+            if (planStop) return "■ 멈췄어요.";
+            if (!n.asked.isEmpty()) {
+                StringBuilder b = new StringBuilder("'" + n.dest + "'이(가) 여러 곳이에요. 어디로 안내할까요?");
+                for (int i = 0; i < n.asked.size(); i++) b.append("\n").append(i + 1).append(". ").append(n.asked.get(i).label());
+                return navAsk(n, b.toString());
+            }
+        }
+        boolean have = false;
+        for (String[] a : apps()) have |= a[0].equals(CoachRoute.APP);
+        if (have && CoachPolicy.blockedForControl(CoachRoute.APP, "카카오맵", cmd)) return "🔒 카카오맵은 시킬 수 없는 앱이에요.";
+        String url = have ? n.to == null ? CoachRoute.search(n.dest) : CoachRoute.url(n) : CoachRoute.web(n);
+        progress("🗺 카카오맵 여는 중…");
+        stillAt = 0;
+        long t0 = System.currentTimeMillis();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (have) i.setPackage(CoachRoute.APP);
+            anew(i);
+            startActivity(i);
+        } catch (RuntimeException e) {
+            log("동작", "카카오맵이 길찾기 주소를 안 받음 (" + e.getClass().getSimpleName() + ")");
+            return "카카오맵을 열지 못했어요. 카카오맵 앱을 한 번 열어 본 뒤 다시 시켜 주세요.";
+        }
+        log("동작", (have ? "카카오맵" : "카카오맵(인터넷)") + (n.to == null ? " 검색을 엶" : " 길찾기를 엶"));
+        if (n.to == null) {
+            n.open = !n.near;
+            return "✅ 카카오맵에 '" + n.dest + "' 검색을 열었어요." + (n.near || !n.brand.isEmpty() || !note.isEmpty() ? note : " (정확한 자리를 못 찾아서요.)") + "\n갈 곳을 누르시거나, "
+                    + (n.brand.isEmpty() ? "이름을 넣어 '○○ 길안내해 줘'라고" : "지점을 '문정점으로'처럼") + " 말씀해 주세요.";
+        }
+        String where = CoachRoute.to(n.to.name), addr = n.to.address.isEmpty() || n.to.name.contains(n.to.address) ? "" : "\n📍 " + n.to.address;
+        String tail = addr + (n.by.equals(CoachRoute.CAR) ? "\n'버스로'·'걸어서'라고 하시면 바꿔 드려요." : "");
+        if (!have) return "✅ 카카오맵 앱이 없어 인터넷으로 " + where + " 가는 길을 열었어요." + addr + "\n카카오맵 앱을 설치하시면 안내까지 바로 돼요.";
+        String shown = "✅ 카카오맵에 " + where + " 가는 길을 띄웠어요 (" + CoachRoute.how(n.by) + ").";
+        if (!n.go || n.by.equals(CoachRoute.TRANSIT)) return arrive(CoachRoute.APP, 350, 2500) ? shown + tail : "■ 멈췄어요.";
+        String look = "", did = "";
+        long since = t0;
+        while (System.currentTimeMillis() - t0 < 9000) {
+            if (planStop) return "■ 멈췄어요.";
+            AccessibilityNodeInfo root = appRoot();
+            String pk = root == null ? "" : str(root.getPackageName());
+            if (pk.contains("permissioncontroller") || pk.contains("packageinstaller")) return shown + "\n카카오맵이 위치 권한을 묻고 있어요. 허용해 주시면 지금 계신 곳에서 출발해요.";
+            List<AccessibilityNodeInfo> refs = new ArrayList<>();
+            List<CoachStep.Cell> c = pk.equals(CoachRoute.APP) ? cells(root, refs) : new ArrayList<>();
+            String now = CoachStep.look(c);
+            if (!now.equals(look) || c.size() < 4 || CoachStep.loading(c)) {
+                look = now;
+                since = System.currentTimeMillis();
+            }
+            long still = System.currentTimeMillis() - since;
+            int go = CoachRoute.startAt(c), me = did.contains("출발지") ? CoachRoute.mine(c) : -1, from = did.contains("출발지") ? -1 : CoachRoute.noFrom(c);
+            int k = from >= 0 ? from : me >= 0 && !did.contains("내 위치") ? me : go;
+            if (k >= 0 && still >= 250) {
+                CoachStep.Cell x = c.get(k);
+                log("길", k == from ? "출발지가 비어 있음 → 내 위치로" : "'" + x.s() + "' 누름 (" + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초)");
+                CoachPolicy.Action a = new CoachPolicy.Action();
+                a.type = "click";
+                a.targetText = x.s();
+                pressTarget = refs.get(k);
+                String r = click(a, null, cmd, false);
+                if (r != null) return shown + "\n" + r;
+                boolean moved = gone(x, 1800);
+                if (!moved && !planStop) {
+                    tap(x.cx(), x.cy());
+                    moved = gone(x, 2000);
+                }
+                if (planStop) return "■ 멈췄어요.";
+                if (k == go) return moved ? "✅ " + where + " 안내를 시작했어요." + tail : shown + "\n'" + x.s() + "'이(가) 안 눌려요. 한 번 눌러 주세요." + addr;
+                did += k == from ? "출발지" : "내 위치";
+                since = System.currentTimeMillis();
+                look = "";
+                continue;
+            }
+            if (c.size() >= 4 && still > 3000) break; // 다 떴는데 단추가 없음
+            if (!sleep(POLL_MS)) return "■ 멈췄어요.";
+        }
+        log("화면", "카카오맵에서 '안내 시작' 단추를 못 찾음 · " + windowLog());
+        cmd.navShown = shown + addr;
+        cmd.goal = "카카오맵에서 길안내 시작하기 ('안내 시작' 버튼 누르기)";
+        extraHint = "이미 카카오맵에 " + where + " 가는 길찾기 결과를 열어 둔 화면이다. 다시 검색하거나 목적지·출발지를 바꾸지 말고, 내비게이션 안내를 시작하는 버튼 하나만 누른다. 없으면 done 으로 끝낸다.";
+        return null;
+    }
+
+    /** 좌표 찾기. 한 곳으로 정해지면 n.to, 여럿이면 n.asked, 못 정하면 둘 다 비워 둔다 (카카오맵 검색으로). 돌려주는 말 = 결과에 덧붙일 까닭. */
+    private String findPlace(CoachRoute.Nav n) {
+        long t0 = System.currentTimeMillis();
+        String home = "서울역"; // 출발지는 좌표를 받는 데만 쓰인다: 집에서 집으로 물으면 PC 가 길을 못 찾았다고 하므로
+        String from = !n.from.isEmpty() ? n.from : n.dest.matches("(우리 ?|내 ?)?집") ? home : "";
+        CoachApi.Res r = CoachApi.get(this, CoachRoute.lookup(n.dest, from), 9000);
+        if (r.code == 404 && from.isEmpty() && !planStop) r = CoachApi.get(this, CoachRoute.lookup(n.dest, home), 9000);
+        JSONObject o = r.ok() && r.body != null ? r.body.optJSONObject("route") : null;
+        String took = " (" + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초)";
+        if (o == null) {
+            log("PC", "장소 찾기: 못 찾음 — " + r.code + " " + (r.code == 404 ? "" : r.why) + took + " → 카카오맵 검색으로");
+            return r.code == 401 ? " (자비스 코치 앱에서 로그인하시면 바로 안내해 드려요.)" : r.code == 404 || r.ok() ? "" : " (PC 자비스에 닿지 않아 검색만 했어요.)";
+        }
+        CoachRoute.Place p = CoachRoute.place(o.optJSONObject("goal"));
+        List<CoachRoute.Place> l = CoachRoute.places(o.optJSONArray("candidates"));
+        if (p == null || !CoachRoute.fits(n.dest, p)) {
+            log("PC", "장소 찾기: 다른 곳이 나옴" + (p == null ? "" : " '" + p.name + "'") + took + " → 카카오맵 검색으로");
+            return "";
+        }
+        if (CoachRoute.chain(n.dest, p)) { // 지점을 말씀하지 않으셨다 → PC 가 고른 먼 지점으로 안내하지 않는다
+            log("PC", "장소 찾기: 지점이 여럿 '" + p.name + "'…" + took + (l.size() > 1 ? " → 여쭘" : " → 카카오맵 검색으로"));
+            n.brand = n.dest;
+            if (l.size() > 1) n.asked.addAll(l);
+            return "";
+        }
+        n.to = p;
+        if (!n.from.isEmpty()) n.start = CoachRoute.place(o.optJSONObject("start"));
+        log("PC", "장소 찾기: '" + p.label() + "'" + took);
+        return "";
     }
 
     private String goLast = "";
@@ -2795,6 +2965,10 @@ public class CoachService extends AccessibilityService {
             lastDid = new ArrayList<>(cmd.did.subList(Math.max(0, cmd.did.size() - 6), cmd.did.size()));
             quick(false);
         }
+        if (!cmd.navShown.isEmpty() && !result.startsWith("■")) { // 1.48 PC 와 찾아도 '안내 시작'이 없었거나, 눌렀거나
+            boolean on = CoachRoute.driving(cells(appRoot(), new ArrayList<>()));
+            result = on ? "✅ " + CoachRoute.to(cmd.nav.to.name) + " 안내를 시작했어요." : cmd.navShown + "\n안내는 화면의 '안내 시작'을 눌러 주세요.";
+        }
         String hint = pendingHint;
         pendingHint = null;
         extraHint = null;
@@ -2803,7 +2977,7 @@ public class CoachService extends AccessibilityService {
             addTip(this, pkg, lb, hint);
             result += "\n📘 배웠어요" + (lb.isEmpty() ? "" : " (" + lb + ")") + ": " + hint + " — 다음부터 참고할게요.";
         }
-        final boolean stuckNow = CoachPolicy.stuck(result);
+        final boolean stuckNow = cmd.nav == null && CoachPolicy.stuck(result);
         if (stuckNow) {
             stuckGoal = cmd.goal.isEmpty() ? cmd.heard : cmd.goal;
             stuckHeard = cmd.heard.isEmpty() ? stuckGoal : cmd.heard;
@@ -2820,7 +2994,11 @@ public class CoachService extends AccessibilityService {
         final String shown = note == null || note.isEmpty() ? end : end + "\n" + note;
         ui(() -> {
             refreshRing();
-            if (stuckNow) showStuck(shown);
+            if (cmd.nav != null && !cmd.nav.asked.isEmpty()) {
+                pcCard = new String[]{"route", "🗺 어디로 갈까요?", shown};
+                showPcCard();
+            } else if (cmd.nav != null) showMessage("🗺 길안내", shown, false);
+            else if (stuckNow) showStuck(shown);
             else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : "시키기", shown, false);
         });
         afterTask(cmd.heard, end);
@@ -2849,6 +3027,10 @@ public class CoachService extends AccessibilityService {
             lastFix = r;
             fixes = 1;
             break;
+        }
+        if (cmd.nav != null) {
+            String r = navigate(cmd);
+            if (r != null) return r;
         }
         if (cmd.goal.isEmpty()) return "✅ " + (cmd.say.isEmpty() ? "했어요." : cmd.say);
         tapOnce = false;
@@ -2894,7 +3076,7 @@ public class CoachService extends AccessibilityService {
         lastTap = null;
         lastBookKey = "";
         final java.util.Set<String> empties = new java.util.HashSet<>();
-        final int maxSteps = cmd.book == null ? CoachPolicy.MAX_STEPS : CoachBook.STEPS; // 1.25 예약은 고를 것이 많다
+        final int maxSteps = cmd.nav != null ? 3 : cmd.book == null ? CoachPolicy.MAX_STEPS : CoachBook.STEPS; // 1.25 예약은 고를 것이 많다
         for (int step = 1; step <= maxSteps; step++) {
             if (planStop) return "■ 멈췄어요.";
             if (cmd.book != null) calm(700); // 1.35 예약은 폰이 화면을 이어서 보고 있어 따로 쉬지 않는다
@@ -3319,6 +3501,7 @@ public class CoachService extends AccessibilityService {
                 repGoal = null;
                 continue;
             }
+            if (lost && cmd.nav != null) return "⚠ 안내 시작 단추를 못 찾음"; // 1.48 길은 이미 띄워 드렸다 → 오래 붙잡고 있지 않는다
             if (lost || cmd.book != null && o.optBoolean("done", false) && cmd.book.pressed == 0 && !CoachBook.doneScreen(cmd.book, CoachBook.screenText(s.nodes))) {
                 log("길", (CoachThink.canned(say) ? "PC가 정해진 말로 답함 (화면을 본 판단이 아님)" : lost ? "PC가 못 하겠다고 함" : "끝이라는데 예약한 증거가 화면에 없음") + " → 스스로 판단");
                 String h = step >= maxSteps ? null : selfHelp(cmd, s, say);
@@ -8542,6 +8725,28 @@ public class CoachService extends AccessibilityService {
                 a.addView(pill("🎙 말로 답하기", ink, soft, v -> openAsk()));
                 a.addView(pill("✕ 그만", ink, soft, v -> {
                     bookReq = null;
+                    hideBalloon();
+                }));
+                break;
+            case "route": // 1.48 어디로 갈까요?
+                final CoachRoute.Nav nv = navNow;
+                if (nv != null) for (CoachRoute.Place o : new ArrayList<>(nv.asked)) {
+                    LinearLayout r = row();
+                    r.addView(pill(CoachPolicy.cut(o.label(), 40), ink, Color.rgb(219, 234, 254), v -> {
+                        hideBalloon();
+                        plan.post(() -> {
+                            if (navNow != nv || planRunning) return;
+                            CoachRoute.Nav n = CoachRoute.copy(nv);
+                            n.to = o;
+                            n.dest = o.name;
+                            goRoute(o.name, n);
+                        });
+                    }));
+                    rowPc.addView(r);
+                }
+                a.addView(pill("🎙 말로 답하기", ink, soft, v -> openAsk()));
+                a.addView(pill("✕ 그만", ink, soft, v -> {
+                    navNow = null;
                     hideBalloon();
                 }));
                 break;
