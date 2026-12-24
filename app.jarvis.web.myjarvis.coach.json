@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 47,
- "version_name": "1.47",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v47.bin",
- "sha256": "9364565b0b42df6e99797cc42852aa8499ff65b0c38caa2bb8f38543e9426bd2",
- "size": 878161,
- "notes": "네이버 예약 화면에서 멈추던 것 고침, 예약 상품을 읽고 고르기, 기록 보기 정리",
- "published_at": "2026-12-23 15:38",
+ "version_code": 48,
+ "version_name": "1.48",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v48.bin",
+ "sha256": "8b85b906bfc2d2d3f04c93f2a8aa15954e3a30a29cc668b90007a584ec9c4ddc",
+ "size": 890449,
+ "notes": "카카오맵 길안내 추가",
+ "published_at": "2026-12-24 03:25",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "ee25c88cebde2ff127d0274ab756e76740c3142db5efdb6c4cd9f845b3746a5c"
+ "apk_sha256": "3ebae89da95d414515a030a165903e2c9943f61ea2744a7229a4d11bb3cc7198"
 }
