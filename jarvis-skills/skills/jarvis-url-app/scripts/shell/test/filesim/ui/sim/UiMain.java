@@ -676,6 +676,55 @@ public class UiMain {
             if (n == 3) check("고친 뒤 다시 켜면 이어서 됨", got.size() == 1, got.size() + " " + t);
         }
         check("찍은 그림은 다 버림", android.graphics.Bitmap.live.isEmpty() && android.hardware.HardwareBuffer.open == 0, android.graphics.Bitmap.live.size() + "," + android.hardware.HardwareBuffer.open);
+        System.out.println("외국어 글·닫음 알림·긴 번역 (1.51)");
+        String en = "The quick brown fox jumps over the lazy dog and keeps running. ".repeat(10);
+        for (String k : new String[]{"com.example.event", "com.kbstar.kbbank"}) {
+            clean();
+            got.clear();
+            set("lastAnalyzeAt", 0L);
+            screen(new Drawn(k, en, "우리말 글이 길게 이어집니다. ".repeat(10)), k);
+            Object cap = call("capture", null, false);
+            Field bl = cap.getClass().getDeclaredField("blocked");
+            bl.setAccessible(true);
+            if (!(boolean) bl.get(cap)) call("analyze", cap, false);
+            else call("lookNow");
+            for (int i = 0; i < 40 && (i < 8 || (boolean) get("analyzing")); i++) Thread.sleep(50);
+            if (k.contains("bank")) check("은행 앱은 외국어 글도 0바이트", got.isEmpty(), got.size());
+            else {
+                int[] len = {0, 0};
+                org.json.JSONArray ns = got.isEmpty() ? new org.json.JSONArray() : got.get(0).optJSONArray("nodes");
+                for (int i = 0; i < ns.length(); i++) len[ns.optJSONObject(i).optString("text").startsWith("The quick") ? 0 : 1] = Math.max(len[ns.optJSONObject(i).optString("text").startsWith("The quick") ? 0 : 1], ns.optJSONObject(i).optString("text").length());
+                check("영어 칸은 400자, 우리말 칸은 80자로 보냄", len[0] == 400 && len[1] == 80, len[0] + "," + len[1]);
+            }
+        }
+        for (int n = 0; n < 5; n++) { // 0 스스로 뜬 것을 ✕ · 1 직접 부르신 답 · 2 종류 없음 · 3 시간이 지나 사라짐 · 4 번역
+            clean();
+            got.clear();
+            ((List<?>) get("toldTips")).clear();
+            screen(memo, "com.example.memo");
+            set("analyzePkg", "com.example.memo");
+            set("analyzeTexts", new ArrayList<>(Arrays.asList("메모", "회의 메모", "12월 24일 오후 1:00")));
+            Object r = res("회의 " + n, n == 4 ? "옮긴 글이 아주 길게 이어지는 문장입니다. ".repeat(24) : "‘회의 메모’에 12월 24일 오후 1:00 이 적혀 있어요.", "");
+            Field body = r.getClass().getDeclaredField("body");
+            body.setAccessible(true);
+            JSONObject tip = ((JSONObject) body.get(r)).getJSONObject("tip");
+            if (n != 2 && n != 4) tip.put("kind", "일정");
+            if (n == 4) tip.put("translated", "영어");
+            call("onAnalyzed", r, n == 1 || n == 4);
+            check("말풍선이 뜸 " + n, up("balloon") && text("bTitle").contains("회의 " + n), text("bTitle"));
+            if (n == 4) {
+                int max = ((TextView) get("bText")).maxLines;
+                check("긴 번역: 다 담고, 칸을 키우고, 밀어서 보라고 알림", text("bText").length() > 500 && max > 8 && sees("balloon", "밀면 끝까지"), text("bText").length() + " " + max);
+                call("showMessage", "시키기", "짧은 말", false);
+                check("다음 말풍선은 전처럼", ((TextView) get("bText")).maxLines == 8 && !sees("balloon", "밀면 끝까지"), ((TextView) get("bText")).maxLines);
+                continue;
+            }
+            if (n == 3) ((Runnable) get("autoHide")).run();
+            else press("balloon", "닫기");
+            for (int i = 0; i < 20 && (i < 6 || n == 0 && got.isEmpty()); i++) Thread.sleep(50);
+            if (n == 0) check("✕ → 앱·종류만 한 번 알림", got.size() == 1 && got.get(0).optString("package").equals("com.example.memo") && got.get(0).optString("kind").equals("일정") && got.get(0).optBoolean("closed") && got.get(0).length() == 3, got.toString());
+            else check("알리지 않음 " + n, got.isEmpty(), got.toString());
+        }
         System.out.println("화면 부품 시험: " + ok + "개 통과, " + bad + "개 실패");
         System.exit(bad == 0 ? 0 : 1);
     }

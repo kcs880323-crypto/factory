@@ -265,6 +265,56 @@ public class CoachTests {
         return a;
     }
 
+    private static org.json.JSONArray sent(String cls, boolean edit, boolean pw, String... raw) throws Exception {
+        org.json.JSONArray a = new org.json.JSONArray();
+        List<String[]> r = new ArrayList<>();
+        for (int i = 0; i < raw.length; i++) {
+            a.put(CoachPolicy.node("n" + i, raw[i], "", cls, false, edit, pw, 0, 0, 10, 10));
+            r.add(new String[]{raw[i], ""});
+        }
+        return CoachPolicy.longer(a, r);
+    }
+
+    private static int size(org.json.JSONArray a) {
+        int n = 0;
+        for (int i = 0; i < a.length(); i++) n += a.optJSONObject(i).optString("text").length() + a.optJSONObject(i).optString("desc").length();
+        return n;
+    }
+
+    private static void v151() throws Exception {
+        System.out.println("1.51 외국어 글 400자 · 번역은 끝까지 · 닫음 알림");
+        String en = "The quick brown fox jumps over the lazy dog and keeps running. ".repeat(12), ko = "가상의 우리말 문장이 길게 이어집니다. ".repeat(12), ja = "これは長い文章です。".repeat(60);
+        String t = sent("android.widget.TextView", false, false, en).optJSONObject(0).optString("text");
+        check("영어는 400자", t.length() == 400 && t.endsWith("…"), t.length());
+        check("일본어도 400자", sent("android.widget.TextView", false, false, ja).optJSONObject(0).optString("text").length() == 400, "");
+        check("한글이 있으면 80자", sent("android.widget.TextView", false, false, ko).optJSONObject(0).optString("text").length() == 80 && sent("x", false, false, en.substring(0, 300) + " 끝").optJSONObject(0).optString("text").length() == 80, "");
+        check("쓰는 칸은 80자", sent("android.widget.EditText", true, false, en).optJSONObject(0).optString("text").length() == 80, "");
+        check("비밀번호 칸은 빈 글", sent("android.widget.EditText", false, true, en).optJSONObject(0).optString("text").isEmpty(), "");
+        check("단추는 80자", sent("android.widget.Button", false, false, en).optJSONObject(0).optString("text").length() == 80, "");
+        check("주소 한 덩어리는 80자", sent("x", false, false, "https://example.com/a?token=" + "abc123".repeat(40)).optJSONObject(0).optString("text").length() == 80, "");
+        t = sent("x", false, false, en.substring(0, 120) + " Reset here https://example.com/reset?token=SECRETSECRET now. Your code is 482913 and card 1234 5678 1234 5678 thanks").optJSONObject(0).optString("text");
+        check("열쇠·코드·카드 번호는 가림", t.length() > 120 && !t.contains("SECRET") && !t.contains("482913") && !t.contains("5678"), t);
+        String[] many = new String[60];
+        java.util.Arrays.fill(many, en);
+        org.json.JSONArray a = sent("x", false, false, many);
+        check("화면 전체 8,000자까지", a.length() == 60 && size(a) <= 8000 && size(a) > 7900 && a.optJSONObject(59).optString("text").length() == 80, size(a));
+        org.json.JSONArray both = new org.json.JSONArray();
+        List<String[]> r = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            both.put(CoachPolicy.node("n" + i, ko, ko, "x", false, false, false, 0, 0, 1, 1));
+            r.add(new String[]{ko, ko});
+        }
+        check("짧은 글만으로 넘어도 8,000자까지", size(CoachPolicy.longer(both, r)) <= 8000, size(CoachPolicy.longer(both, r)));
+        org.json.JSONArray one = new org.json.JSONArray().put(CoachPolicy.node("n", en, en, "x", false, false, false, 0, 0, 1, 1));
+        org.json.JSONArray out = CoachPolicy.longer(one, java.util.Collections.singletonList(new String[]{en, en}));
+        ok47("같은 글은 한 번만 길게 · 원래 칸은 그대로", out.optJSONObject(0).optString("text").length() == 400 && out.optJSONObject(0).optString("desc").length() == 80 && one.optJSONObject(0).optString("text").length() == 80);
+        CoachPolicy.Tip p = CoachPolicy.tip(json("{}").put("state", "tip").put("tip", json("{}").put("title", "번역").put("tip", ko.repeat(3)).put("translated", "영어").put("kind", org.json.JSONObject.NULL)));
+        ok47("번역은 600자", p.tip.length() >= 590 && p.translated.equals("영어") && p.kind.isEmpty());
+        ok47("번역은 '화면에 없는 말'이라고 버리지 않음", CoachIdea.dull(p, java.util.Arrays.asList(en), new ArrayList<>()).isEmpty());
+        p = CoachPolicy.tip(json("{}").put("state", "tip").put("tip", json("{}").put("title", "가").put("tip", ko.repeat(3)).put("kind", "일정")));
+        ok47("다른 팁은 전처럼 300자 · 종류", p.tip.length() <= 300 && p.kind.equals("일정") && p.translated.isEmpty());
+    }
+
     private static void v150() {
         System.out.println("1.50 나와의 채팅: 다른 모양의 내 프로필 · 후보 줄 차례로 · 기록에 이름 안 남김");
         org.json.JSONArray me = talk("홍가상@300,1500,780,1600", "채팅@60,1900,500,1970*", "프로필 편집@560,1900,1000,1970*"), other = talk("이순신@300,1500,780,1600", "1:1 채팅@60,1900,500,1970*", "통화하기@560,1900,1000,1970*");
@@ -4384,6 +4434,7 @@ public class CoachTests {
         v148();
         v149();
         v150();
+        v151();
         v128();
         v129();
         v132();

@@ -1413,14 +1413,17 @@ public class CoachService extends AccessibilityService {
         lastSig = s.sig;
         analyzePkg = s.pkg;
         analyzeTexts = new ArrayList<>();
-        for (int i = 0; i < s.nodes.length(); i++) {
-            JSONObject n = s.nodes.optJSONObject(i);
+        List<String[]> raw = new ArrayList<>(); // 1.51 외국어 글은 400자까지 (비밀번호·쓰는 칸은 읽지도 않는다)
+        for (AccessibilityNodeInfo n : s.refs) raw.add(n.isPassword() || n.isEditable() ? null : new String[]{str(n.getText()), str(n.getContentDescription())});
+        final JSONArray nodes = CoachPolicy.longer(s.nodes, raw);
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
             if (n != null) for (String k : new String[]{"text", "desc"}) if (!n.optString(k, "").isEmpty()) analyzeTexts.add(n.optString(k));
         }
         setRing("think");
         final JSONObject body = new JSONObject();
         try {
-            body.put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", s.nodes)
+            body.put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", nodes)
                     .put("manual", manual).put("question", CoachIdea.brief(manual, toldTips)).put("cooldown_sec", 60);
             if (CoachPolicy.chatRead && CoachPolicy.isKakao(s.pkg)) body.put("user_allowed", "kakao_read"); // 1.23 폰에서 찰스님이 허용
         } catch (Exception ignored) {
@@ -1485,7 +1488,7 @@ public class CoachService extends AccessibilityService {
         String dull = tip ? CoachIdea.dull(t, analyzeTexts, new ArrayList<>()) : "";
         if (res != null) log("PC", "지금 봐줘 " + ms / 100 / 10.0 + "초·" + (pic ? "사진" : "글") + ": " + (!res.ok() ? res.code + " " + res.why : !tip ? "할 말 없음" : dull.isEmpty() ? "됨" : "넘김 — " + dull));
         if (lookTip != null) { // 앞의 답을 읽고 계신 중
-            if (!tip || !dull.isEmpty() || CoachIdea.alike(lookTip.title + " " + lookTip.tip, t.title + " " + t.tip) >= 0.5) return;
+            if (!tip || !dull.isEmpty() || !t.translated.isEmpty() && !lookTip.translated.isEmpty() || CoachIdea.alike(lookTip.title + " " + lookTip.tip, t.title + " " + t.tip) >= 0.5) return;
             if (balloon == null || balloon.getParent() == null || !tipUp || tipShown != lookTip && ideaUp == null) return;
             bText.setText(bText.getText() + "\n\n📷 " + t.tip);
             told(t);
@@ -7275,7 +7278,11 @@ public class CoachService extends AccessibilityService {
         bText.setMaxLines(8);
         bText.setMovementMethod(new ScrollingMovementMethod());
         bText.setPadding(0, dp(4), 0, dp(2));
-        bText.setOnTouchListener((v, e) -> ownHand(e));
+        bText.setOnTouchListener((v, e) -> {
+            if (ownHand(e)) return true;
+            main.removeCallbacks(autoHide); // 1.51 밀어서 읽으시는 중에 사라지지 않게
+            return false;
+        });
         balloon.addView(bText);
         bAction = new TextView(this);
         bAction.setTextSize(12);
@@ -7293,6 +7300,7 @@ public class CoachService extends AccessibilityService {
         rowMain2.addView(pill("📘 학습시키기", ink, soft, v -> openTeachAsk()));
         rowMain2.addView(pill("😴 30분", ink, soft, v -> snooze()));
         rowMain2.addView(pill("✕ 닫기", ink, soft, v -> {
+            closedTip();
             reacted(CoachIdea.CLOSED);
             lastIdea = null;
             hideBalloon();
@@ -7419,6 +7427,7 @@ public class CoachService extends AccessibilityService {
         rowKakaoAllow.setVisibility(View.GONE);
         rowKakaoSum.setVisibility(View.GONE);
         rowDo.setVisibility(View.GONE);
+        bText.setMaxLines(8);
         place();
         main.removeCallbacks(autoHide);
         try {
@@ -9686,11 +9695,45 @@ public class CoachService extends AccessibilityService {
         bAction.setText(t.action.isEmpty() ? "" : "👉 " + t.action);
         bAction.setVisibility(t.action.isEmpty() ? View.GONE : View.VISIBLE);
         showBalloon("main");
+        roomy(t);
         tipUp = true;
         lastIdea = null;
         tipShown = t;
+        tipFrom = autoShown ? analyzePkg : "";
         rowDo.setVisibility(t.action.isEmpty() || planRunning ? View.GONE : View.VISIBLE);
         if (autoShown) main.postDelayed(autoHide, TIP_SHOW_MS);
+    }
+
+    private String tipFrom; // 1.51 스스로 뜬 팁이 나온 앱 (직접 부르신 답이면 빈 글)
+
+    /** 1.51 스스로 뜬 말풍선을 ✕ 로 닫으심 → 그 종류를 PC 에 알린다 (앱 이름·종류만, 한 번만, 시간이 지나 사라진 것은 아님). */
+    private void closedTip() {
+        CoachPolicy.Tip t = tipShown;
+        String from = tipFrom;
+        if (!tipUp || ideaUp != null || t == null || t.kind.isEmpty() || from == null || from.isEmpty()) return;
+        tipFrom = "";
+        try {
+            JSONObject b = new JSONObject().put("package", from).put("kind", t.kind).put("closed", true);
+            net.execute(() -> {
+                CoachApi.Res r = CoachApi.post(this, "/api/mobile_coach/feedback", b, 10_000);
+                log("제안", "✕ 닫으심 (" + t.kind + ") → PC 에 알림" + (r.ok() ? "" : " 안 됨 " + r.code));
+            });
+        } catch (Exception ignored) {
+            // 못 알려도 다시 하지 않는다
+        }
+    }
+
+    /** 1.51 긴 글(번역)은 자리가 되는 만큼 크게, 그래도 넘치면 밀어서 끝까지 볼 수 있다고 알린다. */
+    private void roomy(CoachPolicy.Tip t) {
+        int need = CoachPolicy.lines(t.tip);
+        if (need <= 8 || faceLp == null) return;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        int space = faceLp.y > h / 2 ? faceLp.y : h - faceLp.y - dp(56);
+        int max = clamp((space - dp(230)) / dp(20), 8, 16);
+        bText.setMaxLines(max);
+        if (need <= max) return;
+        bAction.setText((t.action.isEmpty() ? "" : "👉 " + t.action + "\n") + "↕ 글을 위로 밀면 끝까지 보여요");
+        bAction.setVisibility(View.VISIBLE);
     }
 
     private void showMessage(String title, String text, boolean autoHideIt) {

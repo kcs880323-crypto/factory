@@ -194,6 +194,10 @@ final class CoachPolicy {
 
     /** 보내기 전 노드 글자: 비밀번호 칸은 빈 값, 카드·계좌 번호 같은 긴 숫자(12자리 이상)와 인증번호는 [숫자], 줄바꿈은 한 칸, 80자까지. */
     static String clean(String s, boolean password) {
+        return clean(s, password, TEXT_MAX);
+    }
+
+    private static String clean(String s, boolean password, int max) {
         if (password || s == null) return "";
         String t = s.replaceAll("[\\u0000-\\u001f\\u007f]+", " ").replaceAll("\\s+", " ").trim();
         Matcher m = LONG_DIGITS.matcher(t);
@@ -205,7 +209,76 @@ final class CoachPolicy {
         m.appendTail(b);
         t = b.toString();
         if (CODE_WORD.matcher(t).find()) t = CODE.matcher(t).replaceAll("[숫자]");
-        return t.length() > TEXT_MAX ? t.substring(0, TEXT_MAX - 1) + "…" : t;
+        return t.length() > max ? t.substring(0, max - 1) + "…" : t;
+    }
+
+    // ---------- 1.51 외국어 글은 더 길게 (찰스님 승인 2026-12-25: 한글이 없는 글은 칸마다 400자, 화면 전체 8,000자까지. /analyze 에만) ----------
+
+    static final int LONG_MAX = 400, LONG_TOTAL = 8000;
+    private static final Pattern HANGUL = Pattern.compile("[가-힣ㄱ-ㅎㅏ-ㅣ]"), CJK = Pattern.compile("[\\u3040-\\u30ff\\u3400-\\u9fff]");
+    private static final Pattern SECRET_WORD = Pattern.compile("\\b(code|pin|password|passcode|otp)\\b", Pattern.CASE_INSENSITIVE);
+
+    /** 번역할 만한 외국어 문장: 한글이 없고, 주소·열쇠 같은 한 덩어리가 아닌 80자 넘는 글. */
+    static boolean foreign(String s) {
+        String t = s == null ? "" : s.replaceAll("\\s+", " ").trim();
+        return t.length() > TEXT_MAX && !HANGUL.matcher(t).find() && (CJK.matcher(t).find() || t.matches("(?s).*\\p{L}{2,}.* .*\\p{L}{2,}.*"));
+    }
+
+    private static String cleanForeign(String s) {
+        String t = s.replaceAll("(https?://[^\\s?#]{1,80})\\S*", "$1"); // 주소 뒤에 붙은 열쇠는 보내지 않는다
+        if (SECRET_WORD.matcher(t).find()) t = t.replaceAll("(?<!\\d)\\d{3,4}[ -]?\\d{1,4}(?!\\d)", "[숫자]");
+        return clean(t, false, LONG_MAX);
+    }
+
+    /** 보낼 칸들의 사본: 외국어 글만 길게 (비밀번호·쓰는 칸·단추는 그대로 80자). raw[i] = 그 칸의 원래 {글, 설명}. */
+    static JSONArray longer(JSONArray nodes, List<String[]> raw) {
+        JSONArray out = new JSONArray();
+        int sum = 0;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n != null) sum += n.optString("text").length() + n.optString("desc").length();
+        }
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null) continue;
+            try {
+                JSONObject c = new JSONObject(n.toString());
+                String[] r = i < raw.size() ? raw.get(i) : null;
+                boolean may = r != null && !n.optBoolean("is_password") && !n.optBoolean("editable") && !n.optString("cls").endsWith("Button");
+                for (int k = 0; may && k < 2; k++) {
+                    String key = k == 0 ? "text" : "desc", was = n.optString(key);
+                    if (!foreign(r[k]) || !clean(r[k], false).equals(was)) continue; // 그 사이 글이 바뀐 칸은 손대지 않는다
+                    if (k == 1 && r[0] != null && r[0].trim().equals(r[1].trim())) continue; // 같은 글을 두 번 보내지 않는다
+                    String t = cleanForeign(r[k]);
+                    int room = LONG_TOTAL - sum + was.length();
+                    if (t.length() > room) t = room <= was.length() ? was : t.substring(0, room - 1) + "…";
+                    if (t.length() <= was.length()) continue;
+                    c.put(key, t);
+                    sum += t.length() - was.length();
+                }
+                out.put(c);
+            } catch (Exception e) {
+                out.put(n);
+            }
+        }
+        for (int i = out.length() - 1; i >= 0 && sum > LONG_TOTAL; i--) { // 짧은 글만으로 넘으면 뒤에서부터 설명을 뺀다
+            JSONObject c = out.optJSONObject(i);
+            if (c.optString("text").isEmpty()) continue;
+            sum -= c.optString("desc").length();
+            try {
+                c.put("desc", "");
+            } catch (Exception ignored) {
+                // 넣을 수 없는 값 없음
+            }
+        }
+        return out;
+    }
+
+    /** 말풍선 칸 하나에 이 글이 몇 줄쯤 되는지 (한 줄 20자쯤). */
+    static int lines(String s) {
+        int n = 0;
+        for (String l : s.split("\n", -1)) n += Math.max(1, (l.length() + 19) / 20);
+        return n;
     }
 
     /** "com.x:id/sort_btn" → "sort_btn". */
@@ -382,6 +455,7 @@ final class CoachPolicy {
     /** /api/mobile_coach/analyze 의 답: state 와 팁 (제목 40자·팁 300자·할 일 80자). */
     static final class Tip {
         String state = "", title = "", tip = "", action = "";
+        String kind = "", translated = ""; // 1.51 막힘·놓침·돈·위험·일정 (없으면 빈 글) · 번역이면 그 말 이름
         boolean vision; // 1.38 PC 가 화면 사진을 보고 한 말
     }
 
@@ -392,7 +466,10 @@ final class CoachPolicy {
         JSONObject x = o.optJSONObject("tip");
         if (x != null) {
             t.title = cut(x.optString("title", ""), 40);
-            t.tip = cut(x.optString("tip", ""), 300);
+            t.kind = x.isNull("kind") ? "" : cut(x.optString("kind", ""), 20);
+            t.translated = x.isNull("translated") ? "" : cut(x.optString("translated", ""), 20);
+            if ("false".equals(t.translated)) t.translated = "";
+            t.tip = cut(x.optString("tip", ""), t.translated.isEmpty() ? 300 : 600);
             t.action = cut(x.optString("action", ""), 80);
             if (promptTip(t.action)) t.action = "";
         }

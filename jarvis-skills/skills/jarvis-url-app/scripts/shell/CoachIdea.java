@@ -344,6 +344,10 @@ final class CoachIdea {
     static String dull(CoachPolicy.Tip t, List<String> screen, List<String> before) {
         String say = t.title + " " + t.tip + " " + t.action;
         if (CANNED.matcher(say).find()) return "정해진 말";
+        if (!t.translated.isEmpty()) { // 1.51 외국어 화면을 우리말로 옮긴 글은 화면의 글자와 겹치지 않는 것이 당연하다
+            for (String b : before) if (alike(b, t.title + " " + t.tip) >= 0.6) return "전에 한 말";
+            return "";
+        }
         int n = touches(say, screen);
         if (n == 0 && !t.vision) return "화면에 있는 것을 짚지 않음"; // 1.38 사진을 보고 한 말은 글자 목록에 없는 것을 짚을 수 있다
         if (n < 2 && BLAND.matcher(t.tip).find()) return "누구나 아는 말";
