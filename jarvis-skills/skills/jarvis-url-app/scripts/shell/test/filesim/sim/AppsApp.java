@@ -57,7 +57,7 @@ public class AppsApp implements Phone {
      */
     static final String TALK = "com.kakao.talk", CB = "com.google.android.cellbroadcastreceiver";
     public String talkText = "", talkFind = "";
-    boolean alerted;
+    boolean alerted, helping, fingered;
 
     private void talkTab(String s, int l, int r, String to) {
         AccessibilityNodeInfo n = node(null, s, "tab", l, H - 160, r, H - 20);
@@ -76,6 +76,13 @@ public class AppsApp implements Phone {
         };
         e.on = a -> true;
         return top.add(e);
+    }
+
+    /** 펼친 폰: 오른쪽에 남의 방이 이미 열려 있음 */
+    private void pane() {
+        if (!map.contains("pane")) return;
+        top.add(node("이순신 부장님", null, "title", 600, 90, 900, 180));
+        talkInput("메시지 입력", H - 300, s -> ev.add("⚠ 남의 방에 글 넣음"), "");
     }
 
     private void talk(String p) {
@@ -98,7 +105,7 @@ public class AppsApp implements Phone {
         }
         if (p.equals("search")) {
             talkInput("검색", 80, s -> talkFind = s, talkFind);
-            if (!talkFind.isEmpty()) for (String s : new String[]{"김민수 팀장", "박민수", "이순신", "가상가족방"}) if (s.replace(" ", "").contains(talkFind.replace(" ", "")))
+            if (!talkFind.isEmpty()) for (String s : new String[]{"김민수 팀장", "박민수", "이순신", "가상가족방", map.contains("noroom") ? "-" : "홍가상"}) if (s.replace(" ", "").contains(talkFind.replace(" ", "")))
                 row(s, "result", () -> go(TALK, (map.contains("prof") ? "profile:" : "room:") + s, slow));
             return;
         }
@@ -107,8 +114,9 @@ public class AppsApp implements Phone {
             top.add(node(who, null, "name", 300, 1500, 780, 1600));
             y = 1900;
             if (!p.equals("profile")) row("1:1 채팅", "chat", () -> go(TALK, "room:" + who, slow));
-            else if (!map.contains("lost")) row("나와의 채팅", "me", () -> go(TALK, "room:홍가상", slow));
-            row("프로필 편집", "edit", () -> { });
+            else if (!map.contains("lost")) row(map.contains("chatonly") ? "채팅" : "나와의 채팅", "me", () -> go(TALK, "room:홍가상", slow));
+            if (p.equals("profile")) row("프로필 편집", "edit", () -> { });
+            pane();
             return;
         }
         button("검색", "search", 700, 800, () -> {
@@ -131,11 +139,26 @@ public class AppsApp implements Phone {
         });
         if (p.equals("friends")) {
             top.add(node("친구", null, "head", 60, 90, 300, 180));
-            row("홍가상", "me", () -> go(TALK, "profile", slow));
+            if (map.contains("banner")) row("연말 소식 모아보기", "banner", () -> go(TALK, "profile:연말 소식 모아보기", slow));
+            row("홍가상", "me", () -> {
+                if (!map.contains("nude") || fingered) go(TALK, "profile", slow);
+            });
             for (String s : new String[]{"생일인 친구 1", "업데이트한 프로필 3", "이순신", "박민수"}) row(s, "friend", () -> go(TALK, "profile:" + s, slow));
         } else {
             top.add(node("채팅", null, "head", 60, 90, 300, 180));
             for (String s : new String[]{"가상가족방", "이순신"}) row(s, "chat", () -> go(TALK, "room:" + s, slow));
+        }
+        pane();
+        if (map.contains("help") && !helping) { // 부탁을 보시고 찰스님이 방을 여심
+            helping = true;
+            new Thread(() -> {
+                try {
+                    Thread.sleep(24_000);
+                    ev.add("👤 찰스님이 방을 여심");
+                    go(TALK, "room:홍가상", 0);
+                } catch (InterruptedException ignored) {
+                }
+            }).start();
         }
         talkTab("친구 탭", 0, 270, "friends");
         talkTab("채팅 탭", 270, 540, "chats");
@@ -595,6 +618,7 @@ public class AppsApp implements Phone {
 
     public synchronized void finger(float x0, float y0, float x1, float y1, long ms) {
         boolean was = deaf;
+        fingered = true;
         deaf = false;
         try {
             if (Math.abs(y1 - y0) > 20) {
@@ -617,6 +641,7 @@ public class AppsApp implements Phone {
             drawing = false;
             tap(real, (int) x0, (int) y0);
         } finally {
+            fingered = false;
             deaf = was;
             fingerMs = -1;
         }

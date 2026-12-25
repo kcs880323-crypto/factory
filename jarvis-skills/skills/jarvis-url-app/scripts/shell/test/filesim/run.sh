@@ -13,7 +13,7 @@
 #   네이버 예약 창(1.44, mapo-book-yes- 뒤에): bkok · bkstale 옛 화면이 읽힘 · bkveil '안 보임' 표시 · bknever 끝내 안 읽힘(사진을 보는 가짜 PC, -offby 다른 시간을 고르려 함) · -onestep 시간 다음이 바로 마지막 단추
 #     1.47: bkinner·bkwrap 감싼 칸만 '안 보임' · bkblink 읽혔다 안 읽혔다 함 · 뒤에 -tab 가게의 '예약' 탭이 먼저 나옴 + upfront 선결제뿐 · both 선결제와 아닌 것 · few 2~4인만 · offday 그 날은 이용불가 · stuck 상품이 안 열림 · lots 고를 것이 여럿
 #     (book 에 bk 를 안 붙이면 예약 단추가 아무 반응이 없는 네이버라 30초를 쓴다. 캐치테이블만 볼 때는 "ct-yes-…")
-#   카톡 보내기(1.49, GoalMain): kt-yes 승인 · kt-no 취소 + other 다른 방이 열린 채 · alert 재난문자가 6초 덮음 · stay 안 닫힘 · lost '나와의 채팅'이 없음 · prof 친구를 누르면 프로필 · nosend 전송이 안 먹음 · late 화면이 늦음 · private PC AI 가 답 못 함 · safe PC 가 바깥 AI 를 안 씀. mail-clip PC 답이 잘림
+#   카톡 보내기(1.49, GoalMain): kt-yes 승인 · kt-no 취소 + other 다른 방이 열린 채 · alert 재난문자가 6초 덮음 · stay 안 닫힘 · lost '나와의 채팅'이 없음 · prof 친구를 누르면 프로필 · nosend 전송이 안 먹음 · late 화면이 늦음 · private PC AI 가 답 못 함 · safe PC 가 바깥 AI 를 안 씀. mail-clip PC 답이 잘림. 1.50: chatonly 내 프로필의 단추가 '채팅' · banner 첫 줄이 광고 · nude 접근성 누르기가 안 먹음 · noroom 검색에도 없음 · help 찰스님이 방을 여심 · pane 오른쪽에 남의 방
 #   길안내(1.48, GoalMain): nofrom 출발지가 비어 있음 · nostart 단추가 없음 · oddstart 단추 이름이 다름 · deafmap 접근성 누르기가 안 먹음 · perm 위치 권한 창 · nomap 카카오맵 없음 · many PC 가 후보를 줌 · off PC 꺼짐
 #     BookMain 에서 '=말' 은 앱에서처럼 말의 갈래부터 (예약 뒤 '=거기로 길안내해줘')
 #   wing 펼친 폰처럼 가운데 좁은 창(1.45, 창 밖 단추도 읽히지만 안 눌림): 붙여 쓰기 flat 줄이 미는 칸이라고 안 나옴 · memo 시간표가 새로 읽어야 나옴 · unlisted 사진으로만 보임

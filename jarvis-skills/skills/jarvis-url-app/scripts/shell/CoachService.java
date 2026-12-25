@@ -2713,7 +2713,7 @@ public class CoachService extends AccessibilityService {
             if (root != null && CoachPolicy.KAKAO.equals(str(root.getPackageName()))) break;
             if (!alertGone() || !sleep(150)) return "■ 멈췄어요.";
         }
-        Screen s = self ? openSelf(why) : openRoom(who, cmd, why);
+        Screen s = self ? openSelf(why, cmd) : openRoom(who, cmd, why);
         if (planStop) return "■ 멈췄어요.";
         List<String> l = kakaoLike;
         if (s == null && l != null && l.size() > 1) {
@@ -2738,7 +2738,8 @@ public class CoachService extends AccessibilityService {
         if (room.isEmpty()) return null;
         String to = self ? "나와의 채팅" : room.equals(m.to) ? room : m.to.equals(who) ? room : m.to + "(" + room + ")";
         log("동작", "방을 엶 (" + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초) → 확인 카드");
-        if (!confirm("받는 사람: " + to + "\n보낼 말: " + m.text + "\n\n이대로 보낼까요?", true)) return planStop ? "■ 멈췄어요. 보내지 않았어요." : "취소했어요 — 보내지 않았어요.";
+        if (!confirm("받는 사람: " + (self ? CoachKakao.selfShown(room) : to) + "\n보낼 말: " + m.text + "\n\n이대로 보낼까요?", true)) return planStop ? "■ 멈췄어요. 보내지 않았어요." : "취소했어요 — 보내지 않았어요.";
+        if (self) keepMe(room);
         if (!alertGone()) return "■ 재난문자가 떠 있어 보내지 않았어요. 닫으신 뒤 다시 시켜 주세요.";
         String no = sendReply(room, m.text);
         if (no != null) return no.replace("답장을", "글을").replace("답장은", "글은");
@@ -2762,12 +2763,85 @@ public class CoachService extends AccessibilityService {
         }
     }
 
-    /** 나와의 채팅: 친구 탭 → 맨 위 내 프로필 → '나와의 채팅'. */
-    private Screen openSelf(String[] why) {
+    private String kakaoMe; // 1.50 '나와의 채팅' 방 이름 (폰에만)
+    private long selfAskAt;
+
+    private String kakaoMe() {
+        if (kakaoMe == null || kakaoMe.isEmpty()) {
+            try {
+                kakaoMe = prefs(this).getString("kakao_me", "");
+            } catch (RuntimeException e) {
+                kakaoMe = "";
+            }
+        }
+        return kakaoMe == null ? "" : kakaoMe;
+    }
+
+    /** 찰스님이 확인 카드에서 승인하신 방만 기억한다. */
+    private void keepMe(String room) {
+        if (room.isEmpty() || room.equals(kakaoMe())) return;
+        kakaoMe = room;
+        try {
+            prefs(this).edit().putString("kakao_me", room).apply();
+        } catch (RuntimeException ignored) {
+            // 못 적으면 다음에 다시 찾는다
+        }
+        log("배운", "'나와의 채팅' 방을 기억함");
+    }
+
+    /**
+     * 나와의 채팅 (1.50, 기록 15:57:21 내 프로필까지 갔는데 그 단추를 못 찾음):
+     * ① 기억한 방 → ② 친구 탭의 내 프로필(후보를 위에서부터) → ③ 내 이름으로 검색 → ④ 찰스님께 한 번 열어 달라고 하고 지켜봄.
+     */
+    private Screen openSelf(String[] why, CoachPolicy.Command cmd) {
         int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
-        boolean pressed = false, tab = false, me = false;
-        int backs = 0, looks = 0;
-        for (int step = 1; step <= 16; step++) {
+        cmd.me = true;
+        if (System.currentTimeMillis() - selfAskAt < CoachKakao.OPEN_MS) { // 방금 부탁드린 방을 열어 두고 다시 시키심
+            selfAskAt = 0;
+            Screen f = scanAll();
+            if (f != null && !CoachPolicy.currentRoom(f.nodes, h).isEmpty()) return f;
+        }
+        if (!kakaoMe().isEmpty()) {
+            Screen f = openMine(kakaoMe(), cmd, why, w, h);
+            if (f != null || planStop) return f;
+            log("화면", "기억한 '나와의 채팅' 방이 안 보임 → 내 프로필로");
+        }
+        String[] name = {""};
+        Screen f = selfByProfile(why, name, w, h);
+        if (f != null || planStop) return f;
+        if (!name[0].isEmpty()) {
+            log("길", "내 프로필에 '나와의 채팅'이 안 보임 → 내 이름으로 방 찾기");
+            f = openMine(name[0], cmd, why, w, h);
+            if (f != null || planStop) return f;
+        }
+        return askSelf(h);
+    }
+
+    /** 채팅 탭에서 그 이름의 방을 (없으면 검색으로). */
+    private Screen openMine(String room, CoachPolicy.Command cmd, String[] why, int w, int h) {
+        for (int i = 0; i < 3; i++) {
+            Screen f = scanAll();
+            if (f == null) return null;
+            if (CoachPolicy.inRoom(f.nodes, room, h)) return f;
+            int t = CoachKakao.chatsTab(f.nodes, w, h);
+            if (t >= 0) {
+                pressNode(f.refs.get(t));
+                if (!sleep(500)) return null;
+                break;
+            }
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            if (!sleep(500)) return null;
+        }
+        return openRoom(room, cmd, why);
+    }
+
+    /** 친구 탭 → 내 프로필 → '나와의 채팅'. 정말 내 프로필이었으면 name[0]에 내 이름. */
+    private Screen selfByProfile(String[] why, String[] name, int w, int h) {
+        boolean pressed = false, tab = false, finger = false;
+        String me = "", before = "";
+        List<String> tried = new ArrayList<>();
+        int backs = 0, looks = 0, retab = 0;
+        for (int step = 1; step <= 40; step++) {
             if (planStop) return null;
             settle(250, 350, 2000);
             if (!alertGone()) return null;
@@ -2776,52 +2850,111 @@ public class CoachService extends AccessibilityService {
                 if (!sleep(300)) return null;
                 continue;
             }
-            why[0] = "칸 " + f.nodes.length() + "개 · 친구 탭 " + tab + " · 내 프로필 " + me + " · 나와의 채팅 " + pressed;
-            if (pressed) {
-                if (!CoachPolicy.currentRoom(f.nodes, h).isEmpty()) return f;
-                if (looks++ > 6) return null;
+            why[0] = "칸 " + f.nodes.length() + "개 · 친구 탭 " + tab + " · 눌러 본 줄 " + tried.size() + "개 · 나와의 채팅 " + pressed;
+            String open = CoachPolicy.currentRoom(f.nodes, h);
+            if (pressed) { // 펼친 폰: 오른쪽에 먼저 열려 있던 남의 방을 내 방으로 알지 않는다
+                if (!open.isEmpty() && (!open.equals(before) || open.equals(me) || open.equals(kakaoMe()))) return f;
+                if (looks++ > 8) {
+                    log("화면", "'나와의 채팅'을 눌렀는데 방이 안 열림 — " + CoachKakao.shape(f.nodes));
+                    return null;
+                }
                 if (!sleep(300)) return null;
                 continue;
             }
+            boolean list = CoachKakao.friends(f.nodes, h) && CoachKakao.friendsTab(f.nodes, w, h) >= 0;
             int k = CoachKakao.toSelf(f.nodes);
             if (k >= 0) {
+                if (!me.isEmpty() && !list) name[0] = me;
                 pressed = true;
+                looks = 0;
+                before = open;
                 progress("💬 나와의 채팅 여는 중…");
                 pressNode(f.refs.get(k));
                 if (!sleep(400)) return null;
                 continue;
             }
-            if (me) { // 프로필이 열렸는데 '나와의 채팅'이 없음
-                if (looks++ < 4) {
+            if (!me.isEmpty()) {
+                if (CoachKakao.mine(f.nodes)) name[0] = me;
+                if (looks++ < 3) {
                     if (!sleep(300)) return null;
                     continue;
                 }
-                performGlobalAction(GLOBAL_ACTION_BACK);
-                return null;
-            }
-            int t = tab ? -1 : CoachKakao.friendsTab(f.nodes, w, h);
-            if (t >= 0) {
-                tab = true;
-                pressNode(f.refs.get(t));
-                if (!sleep(400)) return null;
-                continue;
-            }
-            if (tab) {
-                int r = CoachKakao.friends(f.nodes, h) ? CoachKakao.myRow(f.nodes, h) : -1;
-                if (r < 0) {
-                    if (looks++ > 6 || !sleep(300)) return null;
+                looks = 0;
+                if (list && !finger) { // 줄을 눌렀는데 그대로 → 같은 줄을 손가락으로
+                    finger = true;
+                    for (int i = 0; i < f.refs.size(); i++) if (CoachKakao.rowName(f.nodes.optJSONObject(i)).equals(me)) {
+                        Rect r = new Rect();
+                        f.refs.get(i).getBoundsInScreen(r);
+                        log("동작", "내 프로필 줄이 안 눌림 → 손가락으로");
+                        tap(r.centerX(), r.centerY());
+                        break;
+                    }
+                    if (!sleep(500)) return null;
                     continue;
                 }
-                me = true;
-                looks = 0;
-                pressNode(f.refs.get(r));
-                if (!sleep(500)) return null;
+                if (!list) {
+                    log("화면", tried.size() + "번째 줄을 열었는데 '나와의 채팅'이 없음 — " + CoachKakao.shape(f.nodes));
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    if (!sleep(500)) return null;
+                }
+                if (!name[0].isEmpty() || tried.size() >= 3) return null;
+                me = "";
                 continue;
             }
-            if (backs++ >= 3) return null; // 다른 방·검색 창이 열려 있어 아래 막대가 안 보임
-            performGlobalAction(GLOBAL_ACTION_BACK);
+            if (!tab || !list) {
+                int t = CoachKakao.friendsTab(f.nodes, w, h);
+                if (t >= 0 && (!tab || !tried.isEmpty() && retab++ < 3)) { // 프로필에서 돌아오니 채팅 탭인 폰
+                    tab = true;
+                    pressNode(f.refs.get(t));
+                    if (!sleep(400)) return null;
+                    continue;
+                }
+                if (!tab) {
+                    if (backs++ >= 3) return null; // 다른 방·검색 창이 열려 있어 아래 막대가 안 보임
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    if (!sleep(500)) return null;
+                    continue;
+                }
+            }
+            int r = CoachKakao.friends(f.nodes, h) ? CoachKakao.myRow(f.nodes, h, tried) : -1;
+            if (r < 0) {
+                if (looks++ > 6) {
+                    log("화면", "친구 탭에서 내 프로필 줄을 못 찾음 — " + CoachKakao.shape(f.nodes));
+                    return null;
+                }
+                if (!sleep(300)) return null;
+                continue;
+            }
+            me = CoachKakao.rowName(f.nodes.optJSONObject(r));
+            tried.add(me);
+            finger = false;
+            looks = 0;
+            pressNode(f.refs.get(r));
             if (!sleep(500)) return null;
         }
+        return null;
+    }
+
+    /** 어떻게 해도 못 찾음: 찰스님이 그 방을 한 번 열어 주시면 이어서 보내고, 승인하시면 그 방을 기억한다 (45초까지). */
+    private Screen askSelf(int h) {
+        Screen f = scanAll();
+        String before = f == null ? "" : CoachPolicy.currentRoom(f.nodes, h), last = "";
+        log("동작", "'나와의 채팅'을 못 찾음 → 한 번 열어 달라고 부탁하고 지켜봄");
+        progress("👆 카톡에서 '나와의 채팅' 방을 한 번만 열어 주세요 — 열리면 제가 이어서 보내고, 다음부터는 바로 찾아갈게요");
+        for (long t0 = System.currentTimeMillis(); System.currentTimeMillis() - t0 < 45_000 && sleep(400); ) {
+            stillAt = 0;
+            f = scanAll();
+            String now = f == null ? "" : CoachPolicy.currentRoom(f.nodes, h);
+            if (!now.isEmpty() && !now.equals(before) && now.equals(last)) {
+                log("동작", "찰스님이 방을 열어 주셔서 이어서 함");
+                return f;
+            }
+            if (now.isEmpty() && f != null) before = "";
+            last = now;
+        }
+        if (planStop) return null;
+        selfAskAt = System.currentTimeMillis();
+        kakaoNo = "그 방에서 한 번만 보내시면 기억해 두고, 다음부터는 제가 바로 찾아가요.";
         return null;
     }
 
@@ -2994,6 +3127,7 @@ public class CoachService extends AccessibilityService {
                 if (!sleep(500)) return null;
                 continue;
             }
+            if (cmd.me) return null;
             JSONObject body = new JSONObject();
             try {
                 body.put("goal", "카카오톡에서 '" + room + "' 채팅방을 찾아 열어 줘 (채팅 탭·검색). 채팅방이 열리면 done. 메시지는 쓰거나 보내지 마.")

@@ -265,6 +265,18 @@ public class CoachTests {
         return a;
     }
 
+    private static void v150() {
+        System.out.println("1.50 나와의 채팅: 다른 모양의 내 프로필 · 후보 줄 차례로 · 기록에 이름 안 남김");
+        org.json.JSONArray me = talk("홍가상@300,1500,780,1600", "채팅@60,1900,500,1970*", "프로필 편집@560,1900,1000,1970*"), other = talk("이순신@300,1500,780,1600", "1:1 채팅@60,1900,500,1970*", "통화하기@560,1900,1000,1970*");
+        ok47("내 프로필의 '채팅'", CoachKakao.mine(me) && CoachKakao.toSelf(me) == 1 && !CoachKakao.mine(other) && CoachKakao.toSelf(other) == -1);
+        org.json.JSONArray f = talk("친구@60,90,300,180", "연말 소식 모아보기@60,300,800,370*", "홍가상@60,470,800,540*", "생일인 친구 1@60,640,800,710*", "d:친구 탭@0,2180,270,2320", "d:채팅 탭@270,2180,540,2320");
+        ok47("후보 줄을 차례로", CoachKakao.myRow(f, 2340, new ArrayList<>()) == 1 && CoachKakao.myRow(f, 2340, java.util.Arrays.asList("연말 소식 모아보기")) == 2 && CoachKakao.myRow(f, 2340, java.util.Arrays.asList("연말 소식 모아보기", "홍가상")) == -1);
+        ok47("채팅 탭", CoachKakao.chatsTab(f, 1080, 2340) == 5 && CoachKakao.chatsTab(talk("채팅@60,90,300,180"), 1080, 2340) == -1);
+        String s = CoachKakao.shape(talk("홍가상@300,1500,780,1600", "프로필 편집@560,1900,1000,1970*", "내일 병원 예약@60,300,800,370"));
+        check("기록에는 이름·대화가 안 남음", s.equals("글3자, 프로필편집*, 글6자"), s);
+        ok47("확인 카드에 열린 방 이름", CoachKakao.selfShown("홍가상").contains("홍가상") && CoachKakao.selfShown("나와의 채팅").equals("나와의 채팅"));
+    }
+
     private static void v149() {
         System.out.println("1.49 카톡 보내기는 폰이 직접 · '○○ 안내해 줘' · 끊긴 답");
         String[][] t = {{"카카오톡으로 나한테 안녕이라 보내 봐", "나/안녕"}, {"카카오톡 열어서 나한테 안녕이라 보내 봐", "나/안녕"}, {"카톡으로 엄마한테 곧 도착해요 보내줘", "엄마/곧 도착해요"}, {"카톡으로 이순신에게 사랑해라고 보내줘", "이순신/사랑해"},
@@ -4371,6 +4383,7 @@ public class CoachTests {
         v147();
         v148();
         v149();
+        v150();
         v128();
         v129();
         v132();

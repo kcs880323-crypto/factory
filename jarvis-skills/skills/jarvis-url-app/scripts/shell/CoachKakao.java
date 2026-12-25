@@ -97,7 +97,35 @@ final class CoachKakao {
 
     /** '나와의 채팅' (내 프로필의 단추·목록의 방). */
     static int toSelf(JSONArray nodes) {
-        return find(nodes, (t, n) -> t.matches("나와의채팅(방|하기|버튼)*"));
+        int k = find(nodes, (t, n) -> t.matches("나와의(채팅|대화|톡)(방|하기|버튼|열기|시작하기)*"));
+        if (k >= 0 || !mine(nodes)) return k;
+        // 1.50 (기록 15:57:21) 단추 글이 다른 카톡: '프로필 편집'이 있는 내 프로필에서만 '채팅'도 같은 단추로 본다
+        return find(nodes, (t, n) -> t.matches("(1?1?채팅|메시지|톡)(하기|보내기|버튼)?|나에게(보내기|채팅|톡)?|셀프채팅"));
+    }
+
+    /** 내 프로필 화면인지 (남의 프로필에는 고치는 단추가 없다). */
+    static boolean mine(JSONArray nodes) {
+        return find(nodes, (t, n) -> t.matches("(내|나의)?프로필(편집|관리|꾸미기|수정)(하기|버튼)?")) >= 0;
+    }
+
+    /** 아래(펼친 폰은 왼쪽) 막대의 '채팅' 탭. */
+    static int chatsTab(JSONArray nodes, int w, int h) {
+        return find(nodes, (t, n) -> t.matches("채팅(탭.*|버튼|\\d+개중.*|선택됨.*|안읽은.*|새메시지.*|\\d+)?") && (at(n, 1) > h * 0.85 || at(n, 2) < w * 0.16 && at(n, 1) > h * 0.1));
+    }
+
+    private static final Pattern SAFE = Pattern.compile("친구|채팅|검색|설정|알림|메뉴|뒤로(가기)?|닫기|취소|확인|더보기|쇼핑|숏폼|지금|오픈채팅|소식|추천|선물하기|송금|통화하기|(내|나의|멀티)?프로필.{0,6}|나(와|에게).{0,8}|11채팅|채팅.{0,6}|친구.{0,6}|생일인친구\\d*|업데이트한프로필\\d*|즐겨찾기\\d*|배경.{0,4}|음악.{0,4}|상태메시지.{0,4}|큐알코드|qr코드|공유(하기)?|편집");
+
+    /** 기록에 남길 화면 모양: 정해진 단추 말만 그대로, 나머지(이름·대화)는 글자 수만. */
+    static String shape(JSONArray nodes) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; nodes != null && i < nodes.length() && i < 26; i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null) continue;
+            String t = flat(n.optString("text"));
+            if (t.isEmpty()) t = flat(n.optString("desc"));
+            b.append(b.length() == 0 ? "" : ", ").append(n.optBoolean("editable") ? "쓰는 칸" : SAFE.matcher(t).matches() ? t : "글" + t.length() + "자").append(n.optBoolean("row") ? "*" : "");
+        }
+        return b.toString();
     }
 
     /** 아래(펼친 폰은 왼쪽) 막대의 '친구' 탭. */
@@ -112,6 +140,30 @@ final class CoachKakao {
     }
 
     private static final Pattern NOT_ME = Pattern.compile("친구.*|검색|설정|알림|메뉴|생일.*|업데이트.*|즐겨찾기.*|채널.*|추천.*|더보기.*|채팅.*|오픈채팅|쇼핑|숏폼|지금.*|광고.*|ad|\\d*");
+
+    /** 1.50 내 프로필일 수 있는 줄들을 위에서부터 (맨 위가 광고·소식 줄일 수도 있다). 이미 눌러 본 글은 빼고. */
+    static int myRow(JSONArray nodes, int h, java.util.Collection<String> tried) {
+        JSONArray left = new JSONArray();
+        List<Integer> at = new ArrayList<>();
+        for (int i = 0; nodes != null && i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || tried.contains(rowName(n))) continue;
+            left.put(n);
+            at.add(i);
+        }
+        int k = myRow(left, h);
+        return k < 0 ? -1 : at.get(k);
+    }
+
+    static String rowName(JSONObject n) {
+        String t = n.optString("text").trim();
+        return t.isEmpty() ? n.optString("desc").trim() : t;
+    }
+
+    /** 확인 카드에 보일 받는 사람: 열린 방의 이름을 늘 같이 보인다. */
+    static String selfShown(String room) {
+        return room.isEmpty() || flat(room).startsWith("나와의채팅") ? "나와의 채팅" : "나와의 채팅 (열린 방: " + room + ")";
+    }
 
     /** 친구 탭 맨 위의 내 프로필 줄. 잘못 짚어도 프로필만 열리고, '나와의 채팅'이 없으면 거기서 멈춘다. */
     static int myRow(JSONArray nodes, int h) {
