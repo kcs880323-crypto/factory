@@ -249,6 +249,51 @@ public class CoachTests {
         check(label, cond, "");
     }
 
+    private static String msg(String s) {
+        CoachKakao.Msg m = CoachKakao.direct(s);
+        return m == null ? "-" : m.to + "/" + m.text;
+    }
+
+    private static org.json.JSONArray talk(String... s) { // 글@왼,위,오,아래[*줄][!쓰기]
+        org.json.JSONArray a = new org.json.JSONArray();
+        for (String x : s) {
+            String[] p = x.split("@"), b = p[1].replaceAll("[*!]", "").split(",");
+            org.json.JSONArray r = new org.json.JSONArray();
+            for (String v : b) r.put(Integer.parseInt(v));
+            a.put(json("{}").put(p[0].startsWith("d:") ? "desc" : "text", p[0].replaceFirst("^d:", "")).put("bounds", r).put("row", p[1].contains("*")).put("editable", p[1].contains("!")));
+        }
+        return a;
+    }
+
+    private static void v149() {
+        System.out.println("1.49 카톡 보내기는 폰이 직접 · '○○ 안내해 줘' · 끊긴 답");
+        String[][] t = {{"카카오톡으로 나한테 안녕이라 보내 봐", "나/안녕"}, {"카카오톡 열어서 나한테 안녕이라 보내 봐", "나/안녕"}, {"카톡으로 엄마한테 곧 도착해요 보내줘", "엄마/곧 도착해요"}, {"카톡으로 이순신에게 사랑해라고 보내줘", "이순신/사랑해"},
+                {"카톡으로 엄마한테 '오늘 늦어'라고 보내줘", "엄마/오늘 늦어"}, {"나한테 카톡으로 우유 사기 보내줘", "나/우유 사기"}, {"카톡으로 민수한테 밥 먹었어? 라고 보내줘", "민수/밥 먹었어?"},
+                {"카톡으로 엄마한테 늦는다고 보내줘", "-"}, {"카톡으로 엄마한테 빨리 오라고 보내줘", "-"}, {"카톡으로 엄마한테 사진 보내줘", "-"}, {"카톡으로 엄마한테 이거 보내줘", "-"}, {"카톡으로 김 대리님한테 안녕하세요 보내줘", "-"},
+                {"카톡으로 엄마한테 축하 메시지 보내줘", "-"}, {"엄마한테 문자로 안녕 보내줘", "-"}, {"카톡 열어줘", "-"}, {"카톡으로 엄마 대화 요약해서 답장 보내줘", "-"}, {"카톡으로 엄마한테 안녕 보내고 나서 유튜브 틀어줘", "-"}, {"카톡으로 엄마한테 돈 보내줘", "-"}};
+        for (String[] x : t) check("'" + x[0] + "'", msg(x[0]).equals(x[1]), msg(x[0]));
+        ok47("나", CoachKakao.self("나") && CoachKakao.self("나와의 채팅") && !CoachKakao.self("나영") && !CoachKakao.self("엄마"));
+        org.json.JSONArray f = talk("친구@60,90,300,180", "홍가상@60,300,800,370*", "생일인 친구 1@60,470,800,540*", "이순신@60,640,800,710*", "d:친구 탭@0,2180,270,2320", "d:채팅 탭@270,2180,540,2320");
+        ok47("채팅 목록에서는 내 프로필을 찾지 않음", CoachKakao.friends(f, 2340) && !CoachKakao.friends(talk("채팅@60,90,300,180", "가상가족방@60,300,800,370*", "d:친구 탭@0,2180,270,2320"), 2340));
+        ok47("친구 탭·내 프로필", CoachKakao.friendsTab(f, 1080, 2340) == 4 && CoachKakao.myRow(f, 2340) == 1 && CoachKakao.toSelf(f) == -1 && CoachKakao.toSelf(talk("나와의 채팅@60,1900,800,1970")) == 0);
+        f = talk("민수@120,80,880,190!", "김민수 팀장@60,300,800,370*", "박민수@60,470,800,540*", "민수야 내일 회의 자료 준비됐는지 알려줘@60,640,800,710*", "'민수' 검색 결과@60,800,800,870*");
+        ok47("비슷한 이름", CoachKakao.like(f, "민수", 2340).toString().equals("[김민수 팀장, 박민수]") && CoachKakao.pick("김민수 팀장", CoachKakao.like(f, "민수", 2340)) == 0 && CoachKakao.pick("2번", CoachKakao.like(f, "민수", 2340)) == 1 && CoachKakao.pick("박민수한테", CoachKakao.like(f, "민수", 2340)) == 1
+                && CoachKakao.pick("민수", CoachKakao.like(f, "민수", 2340)) == -1 && CoachKakao.pick("유튜브 열어줘", CoachKakao.like(f, "민수", 2340)) == -1);
+        ok47("프로필의 1:1 채팅", CoachKakao.profileChat(talk("박민수@300,1500,780,1600", "1:1 채팅@60,1900,800,1970*"), "박민수") == 1 && CoachKakao.profileChat(talk("이순신@300,1500,780,1600", "1:1 채팅@60,1900,800,1970*"), "박민수") == -1);
+        ok47("재난문자", CoachKakao.alert("com.google.android.cellbroadcastreceiver", "") && CoachKakao.alert("x", "재난문자") && !CoachKakao.alert("com.kakao.talk", "카카오톡") && !CoachKakao.alert("com.samsung.android.messaging", "메시지"));
+        for (String s : new String[]{"골목 안채 안내해 줘 봐", "송도갈비 문정역점 안내해줘", "가온식탁 안내해 줘"}) {
+            CoachRoute.Nav n = CoachRoute.parse(s);
+            ok47("'" + s + "' 는 그런 곳이 있으면 길안내", n != null && n.maybe && n.go);
+        }
+        for (String s : new String[]{"사용법 안내해줘", "설정 안내해줘", "하는 방법 안내해줘", "주문 화면으로 안내해줘", "천천히 안내해줘", "안내해줘", "환불 규정 안내해줘"}) ok47("'" + s + "' 는 길안내 아님", CoachRoute.parse(s) == null);
+        ok47("분명한 말은 그대로", !CoachRoute.parse("강남역 길안내해줘").maybe && !CoachRoute.parse("강남역까지 안내해줘").maybe);
+        ok47("그 이름의 곳인지", CoachRoute.sure("골목 안채", spot("골목안채", "경기 가상시")) && !CoachRoute.sure("골목 안채", spot("골목식당", "")) && CoachRoute.sure("송도갈비 문정역점", spot("송도갈비 문정역점", "")) && !CoachRoute.sure("신나는 음악", spot("음악학원", "")));
+        ok47("보이는 글에서 찾기", CoachRead.here("현재 화면에서 다른 계정이 권한 주문하면 찾아 줘") && CoachRead.here("이 목록에서 가장 최근 문서 찾아줘") && !CoachRead.here("현재 화면에서 설정 버튼 찾아줘") && !CoachRead.here("유튜브에서 뉴스 찾아줘") && !CoachRead.here("현재 화면에서 광고 찾아서 삭제해 줘"));
+        String cutSay = "현재 '공유됨' 탭에 표시된 공유 항목은 다음과 같아요. " + "가상 문서 이름이 길게 이어집니다, ".repeat(6) + "총 7개 파일/폴더가 공유되어 있습니다. 이 중 다른 계정이";
+        ok47("끊긴 답", CoachRead.clipped(cutSay) && CoachRead.whole(cutSay).endsWith("있습니다.") && !CoachRead.clipped("다 했어요") && !CoachRead.clipped(CoachRead.whole(cutSay)));
+        ok47("AI 가 답 못 할 때", CoachKakao.noModel("no_model_warming").contains("켜는 중") && !CoachPolicy.stuck(CoachKakao.noModel("no_model_private")) && !CoachPolicy.stuck(CoachKakao.noModel("no_model_warming")));
+    }
+
     /** '목적지/출발지/탈것/안내까지/근처/가리킴' */
     private static String nav(String text) {
         CoachRoute.Nav n = CoachRoute.parse(text);
@@ -4325,6 +4370,7 @@ public class CoachTests {
         v146();
         v147();
         v148();
+        v149();
         v128();
         v129();
         v132();

@@ -248,6 +248,7 @@ public class PhotoCleanActivity extends Activity {
             shots.addAll(shotList);
             dups.clear();
             dups.addAll(dupList);
+            CoachLog.add(this, "사진", "사진 " + total + "장에서 캡처 " + shotList.size() + "장 · 중복 " + dupList.size() + "장 찾음");
             showResult(total);
         });
     }
@@ -436,6 +437,7 @@ public class PhotoCleanActivity extends Activity {
 
     private void finishTrash(boolean all) {
         header();
+        CoachLog.add(this, "사진", moved == 0 ? all ? "옮길 사진이 없었음" : "안드로이드 확인 창에서 취소 — 지운 사진 없음" : "휴지통으로 " + moved + "장" + (all ? "" : " (나머지는 취소)")); // 1.49 기록에 결과가 안 남던 것
         if (moved == 0) say(all ? "옮길 사진이 없어요." : "취소했어요 — 지운 사진은 없어요.");
         else say("✅ " + moved + "장(" + mb(movedBytes) + ")을 휴지통으로 옮겼어요." + (all ? "" : " 나머지는 취소했어요.")
                 + "\n휴지통에서 30일 동안 되살릴 수 있어요.");
@@ -443,6 +445,7 @@ public class PhotoCleanActivity extends Activity {
     }
 
     private void close() {
+        if (!dead && moved == 0) CoachLog.add(this, "사진", "정리 창을 닫음 — 지운 사진 없음");
         dead = true;
         finish();
         overridePendingTransition(0, 0);

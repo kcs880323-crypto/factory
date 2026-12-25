@@ -38,6 +38,7 @@ final class CoachRoute {
         boolean near;         // '근처 주유소' — 한 곳으로 정해지지 않음
         String point = "";    // here '여기로' · there '거기로·예약한 데로'
         boolean open;         // 어디인지 여쭤 둔 상태
+        boolean maybe;        // 1.49 '골목 안채 안내해 줘' — 그런 곳이 정말 있을 때만 길안내
         Place to, start;
         final List<Place> asked = new ArrayList<>();
     }
@@ -60,6 +61,8 @@ final class CoachRoute {
     private static final Pattern POLITE = Pattern.compile("(안내|시작|부탁|드려|찾아|알려|보여|검색|실행|켜|틀어|찍어|열어|해|하|줄래|줄 ?수 ?있|주세요|주라|줘|줄|주|봐|보자|달라고|달라|라고|라니까|할래|할게|싶어|좀|한번|빨리|바로|지금|얼른|이요|요|으로|로|을|를|까지|좀만|야|자비스|코치|제발|어|아|기|니|가|데려다|[.!?~, ])*");
     private static final Pattern NEAR = Pattern.compile("(제일|가장|젤)? ?(가까운|가까이 ?있는|근처|주변|인근|부근)( ?에)?( ?있는)?");
     private static final Pattern KIND = Pattern.compile("(주유소|주차장|공영 ?주차장|편의점|약국|병원|은행|화장실|카페|커피숍|마트|충전소|전기차 ?충전소|세차장|식당|맛집|밥집|ATM|PC방|찜질방|사우나|빵집|문구점|휴게소|정류장|버스 ?정류장|지하철역|경찰서|소방서|우체국|주민센터|공원)", Pattern.CASE_INSENSITIVE);
+    /** 1.49 장소가 아닌 것을 안내해 달라는 말. */
+    private static final Pattern NOT_PLACE = Pattern.compile("설정|화면|사용|방법|기능|메뉴|버튼|단추|순서|절차|내용|날씨|뉴스|가격|요금|할인|이벤트|신청|가입|등록|주문|배송|결제|환불|규정|정책|코치|자비스|이거|그거|저거|이것|그것|어떻게|무엇|뭐|왜|전체|다음|단계|음성|도움말|업데이트|버전|처음|다시|계속|하나씩|차근차근|자세히|친절|천천히|.*(는지|하는 ?거|하는 ?법|할지|게|대로)$");
     private static final Pattern THERE = Pattern.compile("(아까 ?)?(거기|그 ?(곳|데|식당|가게|집|장소))");
     private static final Pattern HERE = Pattern.compile("여기|이곳|이 ?(곳|가게|식당|집|장소|주소|데)|(화면에?|여기) ?(있는|나온|보이는) ?(곳|데|가게|식당|주소|장소)");
     /** '로'로 끝나는 진짜 이름 (을지로 길안내). 그 밖의 '로'는 말끝. */
@@ -114,13 +117,27 @@ final class CoachRoute {
         String d = place(head, n);
         boolean placey = head.matches(".*\\S까지( 좀| 한번| 빨리| 지금)?$") || to && (PLACEY.matcher(d).find() || HERE.matcher(d).matches() || THERE.matcher(d).matches())
                 || word.matches("가는.*|어떻게.*") && PLACEY.matcher(d).find();
-        if (!strong && !kakao && !(drive && !d.isEmpty()) && !placey) return null; // '설정 안내해 줘'·'이 일을 어떻게 가야 해'
+        n.maybe = plain && !strong && !kakao && !placey && d.length() >= 2 && d.length() <= 20 && d.split(" ").length <= 4 && !NOT_PLACE.matcher(d).find();
+        if (!strong && !kakao && !(drive && !d.isEmpty()) && !placey && !n.maybe) return null; // '설정 안내해 줘'·'이 일을 어떻게 가야 해'
         if (d.isEmpty() && !strong) return null; // '내비 켜 줘' 는 앱 열기
         if (d.length() > 40) return null;
         n.go = plain || drive || t.contains("안내") || word.startsWith("데려");
         n.dest = d;
         settle(n);
+        if (n.maybe && (n.near || !n.point.isEmpty())) n.maybe = false;
         return n;
+    }
+
+    /** 1.49 말씀하신 이름이 통째로(띄어쓰기는 무시) 들어 있는 곳인지 — 길안내인지 확실하지 않은 말에 쓴다. */
+    static boolean sure(String dest, Place p) {
+        String n = flat(p.name), a = n + flat(p.address);
+        if (n.contains(flat(dest))) return true;
+        boolean in = false;
+        for (String w : dest.trim().split("\\s+")) {
+            if (!a.contains(flat(w))) return false;
+            in |= n.contains(flat(w));
+        }
+        return in;
     }
 
     /** 앞뒤의 군말을 떼고 목적지만 ('A에서 B까지'의 A 는 n.from 으로). */

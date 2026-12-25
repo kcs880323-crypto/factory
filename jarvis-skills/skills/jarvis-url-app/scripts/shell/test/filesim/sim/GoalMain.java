@@ -42,6 +42,7 @@ public class GoalMain {
         if (goal.contains("편지")) { // 진짜 기록처럼: 목록에서 요약하지 않고 먼저 아래로 넘긴다
             boolean pic = !b.optString("screenshot_b64").isEmpty();
             if (!pkg.equals(AppsApp.MAIL)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.MAIL).put("app_name", "포털")));
+            if (mode0.contains("clip") && t.contains("받은편지함")) return o.put("done", true).put("say", ("편지함에 보이는 편지는 " + "가짜은행 보안팀, 총무팀 김가상, 가짜쇼핑, ".repeat(8)).substring(0, 172) + " 그리고 이 중에"); // 1.49 180자에서 잘린 답
             if (t.contains("99+ 편지함")) return o.put("actions", a.put(act("click", "99+ 편지함", "")));
             if (t.isEmpty() || !t.contains("받은편지함")) return o.put("done", true).put("used_vision", pic).put("say", pic ? "사진으로 읽음: 보안 로그인 알림, 회의실 변경" : "편지함을 못 읽었어요.");
             return o.put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
@@ -272,6 +273,8 @@ public class GoalMain {
             f.app = AppsApp.MAIL;
         }
         f.map = mode;
+        if (mode.contains("other")) f.at.put(AppsApp.TALK, "room:이순신");
+        if (mode.contains("kt")) ap.put(AppsApp.CB, "재난문자");
         if (mode.contains("deafmap")) f.deaf = true;
         if (!mode.contains("nomap")) ap.put(AppsApp.MAP, "카카오맵");
         ap.put("com.kakao.talk", "카카오톡");
@@ -289,6 +292,10 @@ public class GoalMain {
                         Thread.sleep(300);
                         out = new JSONObject().put("ok", !okFalse).put("done", true).put("actions", new JSONArray()).put("source", "none").put("reason", "no_model")
                                 .put("say", "지금 화면에서 안전하게 실행할 다음 버튼을 찾지 못했어요. 화면을 조금 옮기거나 직접 눌러 주세요.").toString();
+                    } else if (mode.contains("kt")) { // 1.49 대화용 AI 가 답을 못 하던 날 (기록 2026-12-25 14:26)
+                        f.ev.add("PC 에 대화 화면 물음");
+                        Thread.sleep(3000);
+                        out = new JSONObject().put("ok", true).put("done", false).put("actions", new JSONArray()).put("source", "none").put("reason", mode.contains("private") ? "no_model_private" : "no_model_warming").put("say", "켜고 있어요").toString();
                     } else {
                         Thread.sleep(think);
                         JSONObject q = new JSONObject(new String(in, StandardCharsets.UTF_8));

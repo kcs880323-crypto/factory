@@ -25,8 +25,26 @@ final class CoachRead {
     /** 화면의 글을 읽고 답하면 되는 말인지 (무엇을 하라는 말이 섞이면 아님). */
     static boolean wants(String said) {
         String s = said == null ? "" : said.trim();
+        if (find(s)) return true;
         String d = PICK.matcher(s).replaceAll(" "); // 1.45 (기록 23:16:43 '최근에 온 메일 중에 가장 중요한 거 찾아 줘') 목록에서 골라 알려 달라는 말
         return !s.isEmpty() && s.length() <= 120 && (ASK.matcher(s).find() || !d.equals(s)) && !DO.matcher(d).find();
+    }
+
+    /** 1.49 (기록 14:03 '현재 화면에서 다른 계정이 … 찾아 줘') 보이는 글에서 찾아 달라는 말 → 누르지 않고 읽어서 답한다. 단추를 찾는 말은 아님. */
+    static boolean find(String s) {
+        return s.length() <= 120 && s.matches("(자비스야 |코치야 )?(현재|지금|이) ?(보이는 ?)?(화면|페이지|목록|메일|글)(에서|에|중에서?)? .{2,80}찾아 ?(줘|봐|줄래|주세요)[ 가-힣?.]{0,4}")
+                && !s.matches(".*(버튼|단추|메뉴|탭|아이콘).*|.*(보내|답장|삭제|지워|예약|주문|결제|구매|켜|꺼|눌러|재생|틀어|저장|옮겨|신청|취소|열어)(해|하)? ?(줘|주세요|고|서) .*");
+    }
+
+    /** 1.49 PC 가 180자에서 자른 말인지 (끝맺지 못함). */
+    static boolean clipped(String say) {
+        return say.length() >= 165 && !say.trim().matches("(?s).*([.!?…)」'\"\\]]|요|다|죠|음)");
+    }
+
+    /** 잘린 말은 마지막으로 끝맺은 데까지. */
+    static String whole(String say) {
+        int k = Math.max(say.lastIndexOf(". "), Math.max(say.lastIndexOf("! "), say.lastIndexOf("? ")));
+        return k > say.length() / 3 ? say.substring(0, k + 1) : say.trim() + "…";
     }
 
     /** 지금 보이는 화면에 대한 물음인지 (어디로 가라는 말이 없음). */

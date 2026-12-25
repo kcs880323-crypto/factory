@@ -1,0 +1,174 @@
+package app.jarvis.urlapp;
+
+// 1.49 (기록 14:26·15:15 '카카오톡으로 나한테 안녕이라 보내 봐' → PC 의 대화 전용 AI 가 답을 못 해 2분 넘게 헤매다 멈춤)
+// 카톡 보내기를 폰이 직접: 방 찾기 → 확인 카드 → 입력·전송. 대화 내용도 방 목록도 PC 로 나가지 않는다.
+// 여기에는 안드로이드를 쓰지 않는 판단만 둔다 (누르는 일은 CoachService.kakaoDirect).
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+final class CoachKakao {
+    static final long OPEN_MS = 180_000;
+
+    static final class Msg {
+        String to = "", text = "";
+        final List<String> asked = new ArrayList<>(); // 이름이 비슷한 방이 여럿일 때
+    }
+
+    private CoachKakao() {
+    }
+
+    private static final Pattern APP = Pattern.compile("(카카오톡|카톡)( ?앱)?( ?(을|를))?( ?(으로|로|에서|에|열어서|열어 ?가지고|열고|켜서|켜고|들어가서|가서)(?=\\s|$))*");
+    private static final Pattern TO = Pattern.compile("^(\\S{1,20}?) ?(한테다가|한테|에게|께) ?(.+)$");
+    private static final Pattern SEND = Pattern.compile("^(.+?) ?((좀|한번|한 번|빨리|바로) )*(보내|전송해|전송|전해)( ?(줘|주세요|주라|줄래|봐|볼래|라|요|줘요))*[.!~ ]*$");
+    private static final Pattern OTHER = Pattern.compile("문자|텔레그램|라인|디엠|DM|메일|답장|요약|예약(해|하고)|그리고 |그 ?다음|(한|하고|보내고) ?(다음|나서)|채팅 ?방|톡 ?방|단톡", Pattern.CASE_INSENSITIVE);
+    /** 무엇을 보낼지 정해지지 않은 말 ('사진 보내 줘'·'축하 메시지 보내 줘') → PC 와. */
+    private static final Pattern THING = Pattern.compile("^(이거|이것|그거|그것|저거|방금|아까|지금 ?화면|화면)( |$).*|.*(메시지|메세지|사진|파일|영상|동영상|링크|위치|주소|톡|글|내용|인사|안부|캡처|스크린샷|선물|이모티콘|스티커|거|것|걸|일정|번호|자료|문서|계좌|돈|원)(을|를|도|만)?$");
+
+    /** 누구한테 무슨 말을 보낼지 말씀 그대로 정해지면 그것, 조금이라도 모호하면 null (하던 대로 PC 가 읽는다). */
+    static Msg direct(String text) {
+        String s = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        if (s.length() > 240 || !APP.matcher(s).find() || OTHER.matcher(s).find()) return null;
+        s = APP.matcher(s).replaceFirst(" ").replaceAll("\\s+", " ").trim();
+        for (String was = ""; !was.equals(s); ) {
+            was = s;
+            s = s.replaceFirst("^(자비스야|자비스|코치야|코치|지금|그럼|저기|빨리|바로) ", "");
+        }
+        Matcher m = TO.matcher(s);
+        if (!m.matches()) return null;
+        Matcher e = SEND.matcher(m.group(3).trim());
+        if (!e.matches()) return null;
+        String t = quoted(e.group(1).trim());
+        if (t.isEmpty() || THING.matcher(t).matches()) return null;
+        Msg r = new Msg();
+        r.to = m.group(1);
+        r.text = t;
+        return r;
+    }
+
+    /** 옮겨 말하는 끝말을 뗀 말 ('안녕이라'→'안녕', '사랑해라고'→'사랑해'). 말투를 바꿔야 하는 말('늦는다고')은 빈 글. */
+    private static String quoted(String s) {
+        Matcher q = Pattern.compile("^[\"'“‘](.+)[\"'”’] ?(이?라고|이라|하고|고)?$").matcher(s);
+        if (q.matches()) return q.group(1).trim();
+        for (String x : new String[]{"이라고", "이라"}) if (s.endsWith(x) && s.length() > x.length() && batchim(s.charAt(s.length() - x.length() - 1))) return s.substring(0, s.length() - x.length()).trim();
+        if (s.endsWith("라고")) {
+            String b = s.substring(0, s.length() - 2).trim();
+            return b.matches(".*(해|요|야|어|아|지|네|다|줘|니|까|자)[.!?~]*") ? b : "";
+        }
+        return s.matches(".*(고|이라|달라)") ? "" : s;
+    }
+
+    private static boolean batchim(char c) {
+        return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 != 0;
+    }
+
+    static boolean self(String who) {
+        return who != null && who.trim().matches("나|내|저|제|나 ?자신|본인|나와의 ?(채팅|대화)( ?방)?");
+    }
+
+    // ---------- 카톡 화면 (CoachService.scanAll 의 칸들) ----------
+
+    private static String flat(String s) {
+        return s.replaceAll("[^\\p{L}\\p{N}]+", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static int at(JSONObject n, int k) {
+        JSONArray b = n.optJSONArray("bounds");
+        return b == null ? -1 : b.optInt(k, -1);
+    }
+
+    private interface Is {
+        boolean ok(String t, JSONObject n);
+    }
+
+    private static int find(JSONArray nodes, Is is) {
+        for (int i = 0; nodes != null && i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || n.optBoolean("editable")) continue;
+            if (is.ok(flat(n.optString("text")), n) || is.ok(flat(n.optString("desc")), n)) return i;
+        }
+        return -1;
+    }
+
+    /** '나와의 채팅' (내 프로필의 단추·목록의 방). */
+    static int toSelf(JSONArray nodes) {
+        return find(nodes, (t, n) -> t.matches("나와의채팅(방|하기|버튼)*"));
+    }
+
+    /** 아래(펼친 폰은 왼쪽) 막대의 '친구' 탭. */
+    static int friendsTab(JSONArray nodes, int w, int h) {
+        return find(nodes, (t, n) -> t.matches("친구(탭.*|버튼|\\d+개중.*|선택됨.*)?") && (at(n, 1) > h * 0.85 || at(n, 2) < w * 0.16 && at(n, 1) > h * 0.1));
+    }
+
+    /** 정말 친구 탭인지. 채팅 목록의 첫 줄을 내 프로필로 알고 누르면 남의 방이 열려 '읽음'이 된다. */
+    static boolean friends(JSONArray nodes, int h) {
+        return find(nodes, (t, n) -> t.equals("친구") && at(n, 1) >= 0 && at(n, 1) < h * 0.2 || t.matches("생일인친구.*|업데이트한(프로필|친구).*|친구\\d+|추천친구.*|내프로필.*")) >= 0
+                && find(nodes, (t, n) -> t.equals("채팅") && at(n, 1) >= 0 && at(n, 1) < h * 0.2) < 0;
+    }
+
+    private static final Pattern NOT_ME = Pattern.compile("친구.*|검색|설정|알림|메뉴|생일.*|업데이트.*|즐겨찾기.*|채널.*|추천.*|더보기.*|채팅.*|오픈채팅|쇼핑|숏폼|지금.*|광고.*|ad|\\d*");
+
+    /** 친구 탭 맨 위의 내 프로필 줄. 잘못 짚어도 프로필만 열리고, '나와의 채팅'이 없으면 거기서 멈춘다. */
+    static int myRow(JSONArray nodes, int h) {
+        int k = find(nodes, (t, n) -> t.startsWith("내프로필") || t.startsWith("나의프로필"));
+        if (k >= 0) return k;
+        for (int i = 0; nodes != null && i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || !n.optBoolean("row") || n.optBoolean("editable") || at(n, 1) < h * 0.08 || at(n, 1) > h * 0.4) continue;
+            String t = flat(n.optString("text"));
+            if (t.isEmpty() || NOT_ME.matcher(t).matches()) continue;
+            if (k < 0 || at(n, 1) < at(nodes.optJSONObject(k), 1)) k = i;
+        }
+        return k;
+    }
+
+    /** 검색에서 친구를 눌러 프로필이 열렸을 때의 '1:1 채팅' 단추. */
+    static int profileChat(JSONArray nodes, String room) {
+        if (find(nodes, (t, n) -> t.equals(flat(room))) < 0) return -1;
+        return find(nodes, (t, n) -> t.matches("11채팅(하기)?"));
+    }
+
+    /** 말씀하신 이름이 든 방·친구 이름들 ('민수' → '김민수 팀장', '박민수'). 대화 글이 섞이지 않게 짧은 줄만. */
+    static List<String> like(JSONArray nodes, String who, int h) {
+        List<String> l = new ArrayList<>();
+        String w = flat(who);
+        for (int i = 0; w.length() >= 2 && nodes != null && i < nodes.length() && l.size() < 6; i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || !n.optBoolean("row") || n.optBoolean("editable") || at(n, 1) < h * 0.1) continue;
+            String t = n.optString("text").replaceAll("\\s+", " ").trim(), f = flat(t);
+            if (f.contains(w) && f.length() <= w.length() + 8 && t.length() <= 24 && !f.matches(".*(검색|결과|더보기|찾기).*") && !l.contains(t)) l.add(t);
+        }
+        return l;
+    }
+
+    static int pick(String text, List<String> l) {
+        String t = flat(text == null ? "" : text).replaceAll("(한테|에게|께)?(보내줘|보내봐|보내|이요|요)?$", "");
+        Matcher m = Pattern.compile("^(\\d)번?(째)?$").matcher(t);
+        if (m.matches()) return m.group(1).charAt(0) - '1' < l.size() ? m.group(1).charAt(0) - '1' : -1;
+        int hit = -1;
+        for (int i = 0; t.length() >= 2 && i < l.size(); i++) {
+            String f = flat(l.get(i));
+            if (f.equals(t)) return i;
+            if (!f.contains(t)) continue;
+            if (hit >= 0) return -1;
+            hit = i;
+        }
+        return hit;
+    }
+
+    /** 재난문자(안전 안내문자) 창인지. */
+    static boolean alert(String pkg, String label) {
+        return pkg != null && pkg.contains("cellbroadcast") || label != null && label.matches("재난 ?문자|긴급 ?재난 ?문자|안전 ?안내 ?문자|긴급 ?경보.*");
+    }
+
+    /** PC 의 대화 전용 AI 가 답을 못 한다는 답 → 같은 것을 되풀이해 묻지 않는다. */
+    static String noModel(String reason) {
+        return reason.startsWith("no_model_warming") ? "⚠ PC 자비스가 대화용 AI를 켜는 중이에요 — 1~2분 뒤 '다시 해 줘'라고 해 주세요. (대화 내용은 바깥 AI로 보내지 않아요)"
+                : "⚠ PC 자비스의 대화용 AI(Claude·PC 안 AI)가 지금 답을 못 해요 — 잠시 뒤 '다시 해 줘'라고 해 주세요. (대화 내용은 바깥 AI로 보내지 않아요)";
+    }
+}

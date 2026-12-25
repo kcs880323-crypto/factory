@@ -426,6 +426,7 @@ final class CoachPolicy {
         List<String> fileButtons = new ArrayList<>(); // 1.16 배운 방법에서 찰스님이 누른 버튼 이름 (삭제·휴지통으로 이동…)
         List<Action> initial = new ArrayList<>();
         CoachMemo.Go go; // 1.35 그 앱의 검색 주소로 바로 가는 길
+        boolean direct; // 1.49 카톡 보내기를 폰이 직접 하는 중
         CoachRoute.Nav nav; // 1.48 카카오맵 길안내
         String navShown = ""; // 길은 띄웠고 '안내 시작'을 PC 와 찾는 중이면 그때까지 된 일
         CoachMemo.Hit hit; // 1.35 전에 한 길 — 먼저 그대로 해 보고, 모르는 곳부터 PC 와
@@ -1195,7 +1196,7 @@ final class CoachPolicy {
     static boolean stuck(String result) {
         if (result == null || result.isEmpty()) return false;
         for (String p : new String[]{"✅", "🔒", "■", "🔑", "취소", "📝", "💬", "👋"}) if (result.startsWith(p)) return false;
-        if (result.contains("코치 서버에 닿지") || result.contains("PC 자비스가")) return false;
+        if (result.contains("코치 서버에 닿지") || result.contains("PC 자비스가") || result.contains("대화용 AI")) return false;
         return true;
     }
 

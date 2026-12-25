@@ -51,6 +51,96 @@ public class AppsApp implements Phone {
         else if (p.equals("route") && !map.contains("nostart")) row("안내시작", "start", () -> go(MAP, "drive", 600));
     }
 
+    /**
+     * 1.49 카카오톡(친구·채팅 탭, 내 프로필, 검색, 방). kt 뒤에: other 다른 방이 열린 채 시작 · alert 검색을 누르면 재난문자가 6초 덮음 · stay 재난문자가 안 닫힘 ·
+     * lost 내 프로필에 '나와의 채팅'이 없음 · prof 검색에서 친구를 누르면 프로필이 열림 · nosend 전송이 안 먹음 · late 화면이 늦게 바뀜
+     */
+    static final String TALK = "com.kakao.talk", CB = "com.google.android.cellbroadcastreceiver";
+    public String talkText = "", talkFind = "";
+    boolean alerted;
+
+    private void talkTab(String s, int l, int r, String to) {
+        AccessibilityNodeInfo n = node(null, s, "tab", l, H - 160, r, H - 20);
+        n.click = true;
+        n.on = a -> press(a, s, () -> go(TALK, to, map.contains("late") ? 1200 : 350));
+        top.add(n);
+    }
+
+    private AccessibilityNodeInfo talkInput(String hint, int t, java.util.function.Consumer<String> put, String now) {
+        AccessibilityNodeInfo e = node(now.isEmpty() ? hint : now, null, "input", 120, t, 880, t + 110);
+        e.cls = "android.widget.EditText";
+        e.edit = e.click = e.focus = true;
+        e.put = s -> {
+            put.accept(s);
+            ev.add("글 넣음 '" + s + "'");
+        };
+        e.on = a -> true;
+        return top.add(e);
+    }
+
+    private void talk(String p) {
+        int slow = map.contains("late") ? 1200 : 350;
+        if (p.startsWith("room:")) {
+            top.add(node(p.substring(5), null, "title", 160, 90, 700, 180));
+            button("검색", "in_room_search", 760, 860, () -> ev.add("⚠ 방 안의 대화 검색"));
+            row("어제 그 이야기 말인데요", "msg", () -> { });
+            row("민수 형이랑 셋이 저녁 어때", "msg", () -> { });
+            talkInput("메시지 입력", H - 200, s -> talkText = s, talkText);
+            AccessibilityNodeInfo n = node(null, talkText.isEmpty() ? "음성 메시지" : "전송", "send", 900, H - 200, 1040, H - 90);
+            n.click = true;
+            n.on = a -> press(a, talkText.isEmpty() ? "음성 메시지" : "전송", () -> {
+                if (talkText.isEmpty() || map.contains("nosend")) return;
+                ev.add("📤 [" + p.substring(5) + "] " + talkText);
+                talkText = "";
+            });
+            top.add(n);
+            return;
+        }
+        if (p.equals("search")) {
+            talkInput("검색", 80, s -> talkFind = s, talkFind);
+            if (!talkFind.isEmpty()) for (String s : new String[]{"김민수 팀장", "박민수", "이순신", "가상가족방"}) if (s.replace(" ", "").contains(talkFind.replace(" ", "")))
+                row(s, "result", () -> go(TALK, (map.contains("prof") ? "profile:" : "room:") + s, slow));
+            return;
+        }
+        if (p.startsWith("profile")) {
+            String who = p.equals("profile") ? "홍가상" : p.substring(8);
+            top.add(node(who, null, "name", 300, 1500, 780, 1600));
+            y = 1900;
+            if (!p.equals("profile")) row("1:1 채팅", "chat", () -> go(TALK, "room:" + who, slow));
+            else if (!map.contains("lost")) row("나와의 채팅", "me", () -> go(TALK, "room:홍가상", slow));
+            row("프로필 편집", "edit", () -> { });
+            return;
+        }
+        button("검색", "search", 700, 800, () -> {
+            talkFind = "";
+            go(TALK, "search", slow);
+            if (!map.contains("alert") || alerted) return;
+            alerted = true;
+            new Thread(() -> {
+                try {
+                    Thread.sleep(700);
+                    ev.add("📢 재난문자가 뜸");
+                    String was = at.get(TALK);
+                    go(CB, "alert", 0);
+                    Thread.sleep(map.contains("stay") ? 90_000 : 6000);
+                    ev.add("재난문자를 닫으심");
+                    go(TALK, was, 0);
+                } catch (InterruptedException ignored) {
+                }
+            }).start();
+        });
+        if (p.equals("friends")) {
+            top.add(node("친구", null, "head", 60, 90, 300, 180));
+            row("홍가상", "me", () -> go(TALK, "profile", slow));
+            for (String s : new String[]{"생일인 친구 1", "업데이트한 프로필 3", "이순신", "박민수"}) row(s, "friend", () -> go(TALK, "profile:" + s, slow));
+        } else {
+            top.add(node("채팅", null, "head", 60, 90, 300, 180));
+            for (String s : new String[]{"가상가족방", "이순신"}) row(s, "chat", () -> go(TALK, "room:" + s, slow));
+        }
+        talkTab("친구 탭", 0, 270, "friends");
+        talkTab("채팅 탭", 270, 540, "chats");
+    }
+
     private void portal(String p) {
         if (p.equals("main")) {
             for (String s : new String[]{"검색어를 입력해 주세요", "쇼핑", "뉴스", "사전", "가계부", "지도"}) row(s, "menu", () -> { });
@@ -108,6 +198,8 @@ public class AppsApp implements Phone {
         at.put(PIX, "main");
         at.put(MAIL, "main");
         at.put(MAP, "route");
+        at.put(TALK, "chats");
+        at.put(CB, "alert");
         at.put(PERM, "perm");
     }
 
@@ -341,6 +433,8 @@ public class AppsApp implements Phone {
         String p = at.get(app);
         if (app.equals(PERM)) for (String s : new String[]{"카카오맵에서 내 기기 위치에 액세스하도록 허용하시겠습니까?", "앱 사용 중에만 허용", "이번만 허용", "허용 안함"}) row(s, "perm", () -> { });
         else if (app.equals(MAP)) kakaomap(p);
+        else if (app.equals(TALK)) talk(p);
+        else if (app.equals(CB)) for (String s : new String[]{"안전 안내문자", "[가상시] 대설주의보, 운전에 주의하세요", "확인"}) row(s, "alert", () -> ev.add("⚠ 재난문자를 대신 닫음"));
         else if (app.equals(MAIL)) portal(!drawing && mailOld ? "main" : p);
         else if (app.equals(HOME)) {
             for (String s : new String[]{"전화", "메시지", "카메라", "갤러리", "유튜브", "설정"}) {
@@ -493,6 +587,7 @@ public class AppsApp implements Phone {
             String p = at.get(app);
             if (app.equals(TUBE) && !p.equals("main")) go(TUBE, "main", 250);
             else if ((app.equals(SET) || app.equals(MEMO) || app.equals(SKY) || app.equals(PIX)) && !p.equals("main")) go(app, "main", 250);
+            else if (app.equals(TALK) && !p.equals("chats")) go(TALK, "chats", 250);
             else go(HOME, "home", 250);
         }
         return true;
@@ -539,6 +634,11 @@ public class AppsApp implements Phone {
             ev.add("카카오맵 " + java.net.URLDecoder.decode(u, java.nio.charset.StandardCharsets.UTF_8));
             if (map.contains("perm")) go(PERM, "perm", 900);
             else go(MAP, u.contains("//search") ? "search" : u.contains("by=publictransit") ? "bus" : map.contains("nofrom") && !u.contains("sp=") ? "nofrom" : "route", 900);
+            return;
+        }
+        if (p.equals(TALK)) {
+            ev.add("앱 열기 카카오톡");
+            go(TALK, at.get(TALK), map.contains("late") ? 2600 : 700);
             return;
         }
         if (p.isEmpty()) {

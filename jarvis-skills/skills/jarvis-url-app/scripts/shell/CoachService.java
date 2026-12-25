@@ -1670,6 +1670,8 @@ public class CoachService extends AccessibilityService {
             startBook(bookTail);
             return;
         }
+        kakaoTried = false;
+        if (!fromTip && kakaoPick(text)) return; // 1.49 '김민수 팀장' (누구한테 보낼지 여쭌 뒤)
         if (!fromTip && !teaching && pcAsk == null && routeSaid(text)) return; // 1.48 '강남역 길안내해 줘'
         if (!fromTip && pcAsk == null && bookFollowUp(text)) return; // 1.25 폰 예약 이야기 이어서 (시간·인원·가게 바꾸기)
         if (!fromTip && pcFollowUp(text)) return; // 1.25 PC 자비스와 하던 얘기 (물음에 답·'응'·날짜 바꾸기)
@@ -1805,6 +1807,10 @@ public class CoachService extends AccessibilityService {
             return;
         }
         final String kt0 = CoachPolicy.kakaoText(said, al);
+        if (!fromTip && rel != CoachTalk.FIX && fc == null && ri < 0) { // 1.49 누구한테 무슨 말인지 다 말씀하셨으면 PC 를 거치지 않는다
+            CoachKakao.Msg km = CoachKakao.direct(kt0);
+            if (km != null && kakaoDirect(said, km)) return;
+        }
         if (!fromTip && rel != CoachTalk.FIX && fc == null && ri < 0 && CoachPolicy.kakaoSend(kt0) == null && atOnce(said, kt0, rel == CoachTalk.RETRY)) return; // 1.35 PC 에 묻지 않아도 되는 일
         CoachPolicy.Command cmd = null;
         try {
@@ -1842,6 +1848,12 @@ public class CoachService extends AccessibilityService {
             a.appName = in[1];
             cmd.initial.add(0, a);
             log("길", "말한 앱 '" + in[1] + "'부터 바로 엶");
+        }
+        if (CoachPolicy.KIND_KAKAO.equals(cmd.kind) && !cmd.blocked && !kakaoTried && !fromTip && fc == null && !cmd.recipient.isEmpty() && !cmd.message.isEmpty()) { // 1.49 PC 가 읽어 준 받는 사람·내용으로도 폰이 직접
+            CoachKakao.Msg km = new CoachKakao.Msg();
+            km.to = cmd.recipient;
+            km.text = cmd.message;
+            if (kakaoDirect(said, km)) return;
         }
         cmd.heard = kt;
         cmd.said = fromTip ? "" : said;
@@ -2092,6 +2104,19 @@ public class CoachService extends AccessibilityService {
             n = CoachRoute.follow(text, p);
         }
         if (n == null || CoachPolicy.matchRecipe(text, recipes(this)) >= 0) return false;
+        if (n.maybe) { // 1.49 (기록 11:11 '골목 안채 안내해 줘 봐' → 네이버 지도에서 가게 소개만 읽어 드림) 그런 곳이 있으면 길안내, 없으면 하던 대로
+            planStop = false;
+            progress("🗺 '" + n.dest + "' 찾는 중…");
+            findPlace(n);
+            if (planStop) {
+                ui(() -> showMessage("시키기", "■ 멈췄어요.", true));
+                return true;
+            }
+            if (n.to == null && n.asked.isEmpty() && n.brand.isEmpty()) {
+                log("길", "'" + n.dest + "'(이)라는 곳을 못 찾음 → 길안내가 아닌 말로 봄");
+                return false;
+            }
+        }
         goRoute(text, n);
         return true;
     }
@@ -2221,6 +2246,7 @@ public class CoachService extends AccessibilityService {
         String from = !n.from.isEmpty() ? n.from : n.dest.matches("(우리 ?|내 ?)?집") ? home : "";
         CoachApi.Res r = CoachApi.get(this, CoachRoute.lookup(n.dest, from), 9000);
         if (r.code == 404 && from.isEmpty() && !planStop) r = CoachApi.get(this, CoachRoute.lookup(n.dest, home), 9000);
+        if (r.code == 404 && n.dest.contains(" ") && !planStop) r = CoachApi.get(this, CoachRoute.lookup(n.dest.replace(" ", ""), from.isEmpty() ? home : from), 9000); // 1.49 '골목 안채' = '골목안채'
         JSONObject o = r.ok() && r.body != null ? r.body.optJSONObject("route") : null;
         String took = " (" + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초)";
         if (o == null) {
@@ -2229,7 +2255,7 @@ public class CoachService extends AccessibilityService {
         }
         CoachRoute.Place p = CoachRoute.place(o.optJSONObject("goal"));
         List<CoachRoute.Place> l = CoachRoute.places(o.optJSONArray("candidates"));
-        if (p == null || !CoachRoute.fits(n.dest, p)) {
+        if (p == null || !(n.maybe ? CoachRoute.sure(n.dest, p) : CoachRoute.fits(n.dest, p))) {
             log("PC", "장소 찾기: 다른 곳이 나옴" + (p == null ? "" : " '" + p.name + "'") + took + " → 카카오맵 검색으로");
             return "";
         }
@@ -2597,6 +2623,208 @@ public class CoachService extends AccessibilityService {
         afterTask(heard, fin);
     }
 
+    // ---------- 1.49 카톡 보내기를 폰이 직접 ----------
+
+    private volatile boolean kakaoTried;     // 이 말에서 이미 폰이 직접 해 봤는지
+    private volatile CoachKakao.Msg kakaoAsk; // 누구한테인지 여쭌 것
+    private volatile long kakaoAskAt;
+    private volatile List<String> kakaoLike;  // 검색에 나온 비슷한 이름들
+    private volatile String kakaoNo = "";     // PC 의 대화용 AI 가 답을 못 함
+
+    private boolean kakaoPick(String text) {
+        CoachKakao.Msg m = kakaoAsk;
+        if (m == null || System.currentTimeMillis() - kakaoAskAt > CoachKakao.OPEN_MS || laterThan(kakaoAskAt)) return false;
+        int k = CoachKakao.pick(text, m.asked);
+        if (k < 0) return false;
+        CoachKakao.Msg n = new CoachKakao.Msg();
+        n.to = m.asked.get(k);
+        n.text = m.text;
+        begin(taskSaid.isEmpty() ? text : taskSaid);
+        return kakaoDirect(taskSaid, n);
+    }
+
+    /** 방을 열고 → 확인 카드 → 입력·전송. 폰이 방을 못 열었으면 false (하던 대로 PC 와). */
+    private boolean kakaoDirect(String heard, CoachKakao.Msg m) {
+        if (planRunning) return false;
+        kakaoTried = true;
+        kakaoAsk = null;
+        planRunning = true;
+        planStop = false;
+        chatJob = true;
+        String end;
+        quick(true);
+        try {
+            end = kakaoSendLoop(heard, m);
+        } catch (RuntimeException e) {
+            log("오류", CoachPolicy.errWhere(e));
+            end = "⚠ 멈췄어요 (" + e.getClass().getSimpleName() + ")";
+        } finally {
+            quick(false);
+            planRunning = false;
+            runCmd = null;
+        }
+        if (end == null) {
+            log("길", "폰이 직접은 방을 못 열음 → PC 와 함께");
+            return false;
+        }
+        log("끝", end.startsWith("✅") ? "✅ 카톡을 보냄" : end.startsWith("❓") ? "❓ 누구한테 보낼지 여쭘" : end);
+        final String fin = end;
+        ui(() -> {
+            refreshRing();
+            if (kakaoAsk != null) {
+                pcCard = new String[]{"who", "💬 누구한테 보낼까요?", fin};
+                showPcCard();
+            } else showMessage(fin.startsWith("✅") ? "💬 카톡" : "시키기", fin, false);
+        });
+        afterTask(heard, fin);
+        kakaoAskAt = System.currentTimeMillis();
+        return true;
+    }
+
+    private String kakaoSendLoop(String heard, CoachKakao.Msg m) {
+        String who = CoachPolicy.resolveAlias(aliases(this), m.to);
+        boolean self = CoachKakao.self(who);
+        String shown = self ? "나와의 채팅" : who.equals(m.to) ? who : m.to + "(" + who + ")";
+        log("길", "카톡 보내기 — 폰이 직접" + (self ? " (나와의 채팅)" : "") + " · " + m.text.length() + "자");
+        long t0 = System.currentTimeMillis();
+        ui(() -> {
+            setRing("run");
+            showRunning("▶ 💬 '" + shown + "'에 보낼 준비 중…");
+        });
+        CoachPolicy.Command cmd = new CoachPolicy.Command();
+        cmd.kind = CoachPolicy.KIND_KAKAO_REPLY;
+        cmd.explicit = true;
+        cmd.heard = heard;
+        cmd.recipient = who;
+        CoachPolicy.Action open = new CoachPolicy.Action();
+        open.type = "open_app";
+        open.pkg = CoachPolicy.KAKAO;
+        open.appName = "카카오톡";
+        String r = openApp(open, cmd, true);
+        if (r != null) return r;
+        String[] why = {""};
+        int h = getResources().getDisplayMetrics().heightPixels;
+        String room = who;
+        kakaoNo = "";
+        kakaoLike = new ArrayList<>();
+        cmd.direct = true;
+        for (long t1 = System.currentTimeMillis(); System.currentTimeMillis() - t1 < 6000; ) { // 카톡이 늦게 뜨는 폰
+            AccessibilityNodeInfo root = appRoot();
+            if (root != null && CoachPolicy.KAKAO.equals(str(root.getPackageName()))) break;
+            if (!alertGone() || !sleep(150)) return "■ 멈췄어요.";
+        }
+        Screen s = self ? openSelf(why) : openRoom(who, cmd, why);
+        if (planStop) return "■ 멈췄어요.";
+        List<String> l = kakaoLike;
+        if (s == null && l != null && l.size() > 1) {
+            m.asked.clear();
+            m.asked.addAll(l);
+            kakaoAsk = m;
+            StringBuilder b = new StringBuilder("❓ '" + who + "'이(가) 든 이름이 여럿이에요. 누구한테 보낼까요?");
+            for (int i = 0; i < l.size(); i++) b.append("\n").append(i + 1).append(". ").append(l.get(i));
+            return b.toString();
+        }
+        if (s == null && l != null && l.size() == 1) {
+            room = l.get(0);
+            kakaoLike = null;
+            s = openRoom(room, cmd, why);
+            if (planStop) return "■ 멈췄어요.";
+        }
+        if (s == null) {
+            log("화면", "카톡 방을 못 열음 — " + why[0]);
+            return !kakaoNo.isEmpty() ? "카톡에서 '" + shown + "' 방을 폰이 직접 찾지 못했어요. 그 방을 연 뒤 다시 시켜 주세요.\n" + kakaoNo : null;
+        }
+        if (self) room = CoachPolicy.currentRoom(s.nodes, h);
+        if (room.isEmpty()) return null;
+        String to = self ? "나와의 채팅" : room.equals(m.to) ? room : m.to.equals(who) ? room : m.to + "(" + room + ")";
+        log("동작", "방을 엶 (" + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초) → 확인 카드");
+        if (!confirm("받는 사람: " + to + "\n보낼 말: " + m.text + "\n\n이대로 보낼까요?", true)) return planStop ? "■ 멈췄어요. 보내지 않았어요." : "취소했어요 — 보내지 않았어요.";
+        if (!alertGone()) return "■ 재난문자가 떠 있어 보내지 않았어요. 닫으신 뒤 다시 시켜 주세요.";
+        String no = sendReply(room, m.text);
+        if (no != null) return no.replace("답장을", "글을").replace("답장은", "글은");
+        Screen f = scanAll();
+        int in = f == null ? -1 : CoachPolicy.roomInput(f.nodes, room, h);
+        if (in >= 0 && f.nodes.optJSONObject(in).optString("text").trim().equals(m.text.trim())) return "전송을 눌렀는데 글이 입력창에 그대로 있어요. 전송을 한 번 눌러 주세요.";
+        return "✅ '" + to + "'에 보냈어요: " + m.text;
+    }
+
+    /** 재난문자 창이 떠 있으면 찰스님이 닫으실 때까지 기다린다 (대신 닫지 않는다). 40초가 지나도 떠 있으면 false. */
+    private boolean alertGone() {
+        for (long t0 = System.currentTimeMillis(); ; ) {
+            AccessibilityNodeInfo root = appRoot();
+            String p = root == null ? "" : str(root.getPackageName());
+            if (!CoachKakao.alert(p, label(p))) return true;
+            if (System.currentTimeMillis() - t0 < 200) {
+                log("화면", "재난문자가 떠서 기다림");
+                progress("📢 재난문자가 떴어요. 읽고 닫으시면 이어서 할게요.");
+            }
+            if (System.currentTimeMillis() - t0 > 40_000 || !sleep(400)) return false;
+        }
+    }
+
+    /** 나와의 채팅: 친구 탭 → 맨 위 내 프로필 → '나와의 채팅'. */
+    private Screen openSelf(String[] why) {
+        int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+        boolean pressed = false, tab = false, me = false;
+        int backs = 0, looks = 0;
+        for (int step = 1; step <= 16; step++) {
+            if (planStop) return null;
+            settle(250, 350, 2000);
+            if (!alertGone()) return null;
+            Screen f = scanAll();
+            if (f == null || f.nodes.length() < 2) {
+                if (!sleep(300)) return null;
+                continue;
+            }
+            why[0] = "칸 " + f.nodes.length() + "개 · 친구 탭 " + tab + " · 내 프로필 " + me + " · 나와의 채팅 " + pressed;
+            if (pressed) {
+                if (!CoachPolicy.currentRoom(f.nodes, h).isEmpty()) return f;
+                if (looks++ > 6) return null;
+                if (!sleep(300)) return null;
+                continue;
+            }
+            int k = CoachKakao.toSelf(f.nodes);
+            if (k >= 0) {
+                pressed = true;
+                progress("💬 나와의 채팅 여는 중…");
+                pressNode(f.refs.get(k));
+                if (!sleep(400)) return null;
+                continue;
+            }
+            if (me) { // 프로필이 열렸는데 '나와의 채팅'이 없음
+                if (looks++ < 4) {
+                    if (!sleep(300)) return null;
+                    continue;
+                }
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                return null;
+            }
+            int t = tab ? -1 : CoachKakao.friendsTab(f.nodes, w, h);
+            if (t >= 0) {
+                tab = true;
+                pressNode(f.refs.get(t));
+                if (!sleep(400)) return null;
+                continue;
+            }
+            if (tab) {
+                int r = CoachKakao.friends(f.nodes, h) ? CoachKakao.myRow(f.nodes, h) : -1;
+                if (r < 0) {
+                    if (looks++ > 6 || !sleep(300)) return null;
+                    continue;
+                }
+                me = true;
+                looks = 0;
+                pressNode(f.refs.get(r));
+                if (!sleep(500)) return null;
+                continue;
+            }
+            if (backs++ >= 3) return null; // 다른 방·검색 창이 열려 있어 아래 막대가 안 보임
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            if (!sleep(500)) return null;
+        }
+        return null;
+    }
+
     private String kakaoReplyLoop(String heard, String said0, boolean wantReply) {
         String said = said0;
         if (said.isEmpty()) said = currentKakaoRoom(); // 1.12: '이 채팅방 요약해 줘' — 지금 열린 방
@@ -2678,13 +2906,18 @@ public class CoachService extends AccessibilityService {
     private Screen openRoom(String room, CoachPolicy.Command cmd, String[] why) {
         int h = getResources().getDisplayMetrics().heightPixels;
         boolean searched = false;
-        int clicks = 0, menuBacks = 0;
+        int clicks = 0, menuBacks = 0, otherBacks = 0, tries = 0, late = 0;
         String diag = "";
         for (int step = 1; step <= 8; step++) {
             if (planStop) return null;
             waitSettle();
             Screen s = capture(cmd.kind, true);
             if (s == null || s.own) continue;
+            if (CoachKakao.alert(s.pkg, s.label)) { // 1.49 (기록 15:15:44 카톡을 찾는 중에 재난문자가 뜸)
+                if (!alertGone()) return null;
+                step--;
+                continue;
+            }
             if (!CoachPolicy.KAKAO.equals(s.pkg)) {
                 why[0] = "카카오톡이 아닌 화면('" + (s.label.isEmpty() ? s.pkg : s.label) + "')이 떠서 멈췄어요.";
                 return null;
@@ -2702,7 +2935,20 @@ public class CoachService extends AccessibilityService {
                 if (!sleep(800)) return null;
                 continue;
             }
+            int pro = cmd.direct ? CoachKakao.profileChat(f.nodes, room) : -1;
+            if (pro >= 0 && clicks < 4) { // 1.49 검색에서 친구를 눌러 프로필이 열림
+                clicks++;
+                pressNode(f.refs.get(pro));
+                if (!sleep(900)) return null;
+                continue;
+            }
             int i = CoachPolicy.findRoom(f.nodes, room, h);
+            if (cmd.direct && i < 0 && !searched && otherBacks < 2 && !CoachPolicy.currentRoom(f.nodes, h).isEmpty() && CoachKakao.friendsTab(f.nodes, getResources().getDisplayMetrics().widthPixels, h) < 0) { // 1.49 다른 방이 열려 있음 → 목록으로 (그 방의 '대화 검색'에 이름을 넣지 않게)
+                otherBacks++;
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                if (!sleep(600)) return null;
+                continue;
+            }
             if (i >= 0 && i < f.refs.size()) {
                 if (++clicks > 3) {
                     why[0] = "카톡에서 '" + room + "' 방을 눌렀는데 열린 걸 확인하지 못했어요 (" + diag + "). 이 화면을 캡처해 보내 주세요.";
@@ -2730,6 +2976,23 @@ public class CoachService extends AccessibilityService {
             if (!searched) {
                 searched = true;
                 if (kakaoSearch(f, room, h)) continue;
+                if (cmd.direct && ++tries < 4) { // 1.49 검색 칸이 늦게 뜨거나 그 사이 다른 창이 덮음 → 다시
+                    searched = false;
+                    if (!sleep(500)) return null;
+                    continue;
+                }
+            }
+            if (cmd.direct && kakaoLike != null) { // 1.49 똑같은 이름은 없고 비슷한 이름이 있음
+                List<String> l = CoachKakao.like(f.nodes, room, h);
+                if (!l.isEmpty()) {
+                    kakaoLike = l;
+                    return null;
+                }
+            }
+            if (cmd.direct && late++ < 3) { // 결과가 늦게 나옴
+                step--;
+                if (!sleep(500)) return null;
+                continue;
             }
             JSONObject body = new JSONObject();
             try {
@@ -2755,6 +3018,11 @@ public class CoachService extends AccessibilityService {
                 return null;
             }
             List<CoachPolicy.Action> acts = CoachPolicy.actions(r.body.optJSONArray("actions"));
+            String none = CoachPolicy.noAnswer(r.body);
+            if (none.startsWith("no_model")) {
+                why[0] = kakaoNo = CoachKakao.noModel(none);
+                return null;
+            }
             for (CoachPolicy.Action a : acts) {
                 if (planStop) return null;
                 if (!("click".equals(a.type) || "scroll".equals(a.type) || "back".equals(a.type) || "wait".equals(a.type)
@@ -3100,6 +3368,11 @@ public class CoachService extends AccessibilityService {
                 }
                 if (s.own) return "다른 앱 화면에서 시켜 주세요 (예: 쿠팡을 연 뒤 🎙 시키기).";
             }
+            if (CoachKakao.alert(s.pkg, s.label)) { // 1.49 하던 일 위로 재난문자가 뜸 → 읽고 닫으시면 이어서
+                if (!alertGone()) return planStop ? "■ 멈췄어요." : "■ 재난문자가 떠 있어 멈췄어요. 닫으신 뒤 '이어서 해 줘'라고 해 주세요.";
+                step--;
+                continue;
+            }
             log("화면", step + "번째: " + (s.label.isEmpty() ? s.pkg : s.label) + (s.blocked ? " (보호 앱)" : " · 제목 '" + CoachPolicy.cut(s.title, 30) + "'"));
             if (s.blocked) {
                 String app = s.label.isEmpty() ? s.pkg : s.label;
@@ -3298,7 +3571,9 @@ public class CoachService extends AccessibilityService {
                     + (o.optBoolean("done", false) ? " · done" : "") + (o.optString("say", "").isEmpty() ? "" : " · 말 '" + CoachPolicy.cut(o.optString("say", ""), 60) + "'"));
             String noAnswer = CoachPolicy.noAnswer(o); // 1.36 모델이 답하지 못함 — 잠깐 그런 것이 많아, 오래 걸리는 스스로 판단 전에 바로 한 번만 다시 묻는다
             if (!noAnswer.isEmpty()) {
-                log("PC", "모델이 답을 못 함 (" + noAnswer + ")" + (blanks == 0 ? " → 바로 한 번 더" : ""));
+                boolean stop = noAnswer.startsWith("no_model_warming") || noAnswer.startsWith("no_model_private") && blanks > 0; // 1.49 (기록 14:26~14:28 25초씩 네 번을 되풀이해 물음)
+                log("PC", "모델이 답을 못 함 (" + noAnswer + ")" + (stop ? " → 여기서 멈추고 알려 드림" : blanks == 0 ? " → 바로 한 번 더" : ""));
+                if (stop) return CoachKakao.noModel(noAnswer);
                 if (blanks++ == 0) {
                     if (cmd.book != null && cmd.book.plans > 0) cmd.book.plans--;
                     if (!sleep(500)) return "■ 멈췄어요.";
@@ -3553,6 +3828,12 @@ public class CoachService extends AccessibilityService {
                         return "'" + CoachPolicy.cut(lastA.targetText.isEmpty() ? "그 버튼" : lastA.targetText, 40) + "'을(를) 두 가지 방법으로 눌러 봤지만 화면이 바뀌지 않았어요 — "
                                 + "📘 학습시키기로 한 번 보여 주시면 다음엔 그대로 해요.";
                     }
+                }
+                if (CoachRead.clipped(say)) { // 1.49 (기록 14:03 '이 중 다른 계정이' 에서 끊긴 답) 화면을 폰이 읽어 끝까지 답한다
+                    log("PC", "답이 180자에서 잘림 → 화면을 읽고 다시 답하기");
+                    String a = readOut(cmd, s);
+                    if (a != null) return a;
+                    say = CoachRead.whole(say);
                 }
                 return "✅ " + (say.isEmpty() ? "다 했어요." : say);
             }
@@ -8725,6 +9006,24 @@ public class CoachService extends AccessibilityService {
                 a.addView(pill("🎙 말로 답하기", ink, soft, v -> openAsk()));
                 a.addView(pill("✕ 그만", ink, soft, v -> {
                     bookReq = null;
+                    hideBalloon();
+                }));
+                break;
+            case "who": // 1.49 누구한테 보낼까요?
+                final CoachKakao.Msg km = kakaoAsk;
+                if (km != null) for (String o : new ArrayList<>(km.asked)) {
+                    LinearLayout r = row();
+                    r.addView(pill(CoachPolicy.cut(o, 40), ink, Color.rgb(219, 234, 254), v -> {
+                        hideBalloon();
+                        plan.post(() -> {
+                            if (kakaoAsk == km && !planRunning) kakaoPick(o);
+                        });
+                    }));
+                    rowPc.addView(r);
+                }
+                a.addView(pill("🎙 말로 답하기", ink, soft, v -> openAsk()));
+                a.addView(pill("✕ 그만", ink, soft, v -> {
+                    kakaoAsk = null;
                     hideBalloon();
                 }));
                 break;
