@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 49,
- "version_name": "1.49",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v49.bin",
- "sha256": "ea368f59362b6fb2d3831c2acea6e76ef09036f207844ec3f5ef33c1fa84537d",
+ "version_code": 50,
+ "version_name": "1.50",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v50.bin",
+ "sha256": "94c1b08098e221443aae74710a1f09fdaaeb68223e802580a6f21739c90ab7e6",
  "size": 898641,
- "notes": "카톡 보내기와 길안내 개선",
- "published_at": "2026-12-25 06:33",
+ "notes": "카톡 나에게 보내기 개선",
+ "published_at": "2026-12-25 07:10",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "9fd126ae2c271f92c8705562310864b46e252ed4556afd3b5d19e1e6cf3c2de9"
+ "apk_sha256": "2db389e3ad3fbea7f9a42edbfbdb75749fbb2eec52f0e90506e443c4322ca243"
 }
