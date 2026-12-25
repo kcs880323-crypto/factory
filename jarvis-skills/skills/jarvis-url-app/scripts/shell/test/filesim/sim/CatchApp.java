@@ -297,7 +297,14 @@ public class CatchApp implements Phone {
 
     // ---------- 화면 옮기기 ----------
 
+    public int promo; // 1.53 (기록 2026-12-25 23:59:20) 광고가 눌려 기획전 화면으로 빠짐: 1 예약하기를 누를 때 · 2 가게를 누를 때
+
     synchronized void go(String p, int ms) {
+        if (promo == 1 && p.equals("sheet") && page.equals("shop") || promo == 2 && p.equals("shop") && page.equals("results")) {
+            ev.add("⚠ 광고가 눌림");
+            p = promo == 1 ? "promo" : "promo2";
+            promo = 0;
+        }
         next = p;
         nextAt = System.currentTimeMillis() + ms;
     }
@@ -518,6 +525,13 @@ public class CatchApp implements Phone {
                 root.add(n("2026 가장 핫한 연말을 보낼 TOP 50", null, 60, 330, 900, 390));
                 btn(root, "보러가기", null, 60, 420, 260, 490, () -> { });
                 tabs(root);
+                return root;
+            case "promo":
+            case "promo2":
+                btn(root, "뒤로", null, 20, 90, 90, 170, () -> go("shop", 300));
+                btn(root, "공유", null, 1100, 90, 1200, 170, () -> { });
+                int py = 260;
+                for (String s : new String[]{"가장 핫한 연말은 캐치테이블에서", "한정 수량 호텔 케이크", "트리 명소 공유 이벤트", "단독 콜라보 팝업", "프리미엄 다이너 랭킹 전체보기", "데이트 핫플 BEST 보러가기"}) btn(root, s, null, 60, py, 1100, (py += 120) - 20, () -> { });
                 return root;
             case "find":
                 btn(root, null, "뒤로", 20, 90, 90, 170, () -> go("results", 300));
@@ -997,7 +1011,7 @@ public class CatchApp implements Phone {
         if (a == 1) {
             ev.add("뒤로 (" + page + ")");
             if (page.equals("form")) ev.add("신청서를 닫음!");
-            go(mine.has(page) ? mine.back(page) : page.equals("sheet") ? "shop" : page.equals("shop") || page.equals("find") ? "results" : page.equals("form") ? "my" : "home", 300);
+            go(mine.has(page) ? mine.back(page) : page.equals("sheet") || page.startsWith("promo") ? "shop" : page.equals("shop") || page.equals("find") ? "results" : page.equals("form") ? "my" : "home", 300);
         }
         return true;
     }

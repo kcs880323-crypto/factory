@@ -94,8 +94,13 @@ final class CoachPc {
 
     private static final Pattern BOOK_WORD = Pattern.compile("예약|식당|맛집|가게|자리|룸|캐치\\s?테이블|네이버\\s?예약|테이블링|메뉴|인원|\\d{1,2}\\s?(명|인)(?!치)");
     private static final Pattern FOLLOW = Pattern.compile("\\d{1,2}\\s?(번|시|분|명|인|월|일)|[일이삼]\\s?번|오전|오후|저녁|점심|오늘|내일|모레|글피|주말|평일|요일|이번\\s?주|다음\\s?주|"
-            + "(첫|두|세)\\s?번째|다른|말고|대신|근처|[가-힣]{1,6}역|가격|평점|주차|분위기|가까운|네이버|캐치\\s?테이블");
+            + "(첫|두|세)\\s?번째|다른|말고|대신(?! ?(해|좀|눌러|하))|근처|[가-힣]{1,6}역|가격|평점|주차|분위기|가까운|네이버|캐치\\s?테이블");
     private static final Pattern MORE = Pattern.compile("^(그럼|그러면|그리고|그건|그게|그중|그\\s?중|왜|더|다시|자세히|그래서|아까)");
+
+    /** 1.53 예약에 쓰는 말(날짜·시간·인원·자리·가게…)이 들어 있는지. */
+    static boolean bookish(String t) {
+        return t != null && (BOOK_WORD.matcher(t).find() || FOLLOW.matcher(t).find());
+    }
 
     /** PC 자비스와 하던 얘기를 이어서 하는 말인지. */
     static boolean follow(String text, String kind) {

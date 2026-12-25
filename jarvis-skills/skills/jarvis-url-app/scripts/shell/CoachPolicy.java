@@ -1287,11 +1287,13 @@ final class CoachPolicy {
     /** 누른 곳 하나 (보여 주기에서 적은 것). */
     static final class Step {
         String type = "click", pkg = "", label = "", text = "", desc = "", id = "";
+        String after = ""; // 1.53 누르면 글이 바뀌는 단추의 누른 뒤 글 ('팔로우' → '요청됨')
 
         JSONObject json() {
             JSONObject o = new JSONObject();
             try {
                 o.put("type", type).put("pkg", pkg).put("label", label).put("text", text).put("desc", desc).put("id", id);
+                if (!after.isEmpty()) o.put("after", after);
             } catch (Exception ignored) {
                 // 넣을 수 없는 값 없음
             }
@@ -1308,6 +1310,7 @@ final class CoachPolicy {
             s.text = cut(o.optString("text", ""), 60);
             s.desc = cut(o.optString("desc", ""), 60);
             s.id = cut(o.optString("id", ""), 60);
+            s.after = cut(o.optString("after", ""), 60);
             if (s.text.isEmpty() && s.desc.isEmpty() && s.id.isEmpty()) return null;
             return s;
         }
@@ -1453,6 +1456,75 @@ final class CoachPolicy {
 
     static final double RECIPE_MATCH = 0.7;
 
+    // ---------- 1.53 (기록 2026-12-26 00:09) 보여 주신 것을 시키셨는데 예약 이야기로 받고, 누른 단추의 글도 '누른 뒤'의 것으로 적었다 ----------
+
+    /** 시키는 꼴을 뗀 알맹이: '팔로우 대신해줘'·'팔로우 자동' → '팔로우'. */
+    private static String work(String s) {
+        String t = (s == null ? "" : s).replaceAll("[.,!?~]+", " ").replaceAll("\\s+", " ").trim();
+        for (String was = ""; !was.equals(t); ) {
+            was = t;
+            t = t.replaceFirst("\\s*(자동(으로)?|대신|한번|한 번|좀|그대로|똑같이|해\\s?(줘|주세요|봐|봐줘|줄래)(요)?|하기|해|시작)$", "").replaceFirst("^(자비스야?|코치야?|자동(으로)?|대신|이제|지금|다시)\\s+", "").trim();
+        }
+        return norm(t);
+    }
+
+    static boolean sameWork(String a, String b) {
+        String x = work(a);
+        return x.length() >= 2 && x.equals(work(b));
+    }
+
+    /** '방금 보여 준 대로 해 줘'·'배운 대로 해 봐'·'가르쳐 준 거 해 줘' = 가장 최근에 배운 것. */
+    static boolean asTaught(String s) {
+        return s != null && s.trim().matches("^((방금|아까|지금|내가|이제|코치야?)\\s*)*(보여\\s?준|배운|가르쳐\\s?준|알려\\s?준|학습한|학습시킨)\\s?(거|것|걸)?\\s?(대로|처럼|그대로|똑같이|이랑 ?똑같이|랑 ?똑같이)?\\s*(똑같이|그대로|다시|한번)?\\s*(좀\\s*)?(해|따라\\s?해|시작해|실행해)\\s?(줘|봐|봐줘|주세요|줄래)?(요)?[.!~ ]*$");
+    }
+
+    private static final Pattern SNS_PKG = Pattern.compile("com\\.instagram\\..*|com\\.facebook\\.(katana|lite)|com\\.zhiliaoapp\\.musically.*|com\\.ss\\.android\\.ugc\\..*|com\\.twitter\\.android");
+    private static final Pattern SNS_TAP = Pattern.compile("(맞|선|언)?팔로우( ?(하기|취소))?|팔로잉|요청됨|좋아요( ?취소)?|메시지 ?보내기|follow( ?back)?|following|requested|likes?|unfollow", Pattern.CASE_INSENSITIVE);
+
+    /** 팔로우·좋아요·DM 단추를 여러 번 누르는 방법인지. 인스타그램 약관이 막는 자동화라 따라 하지 않는다 (자비스 규칙 4 — 찰스님이 정함). */
+    static boolean bulkSocial(List<Step> steps) {
+        int n = 0;
+        for (Step s : steps) if (SNS_PKG.matcher(s.pkg).matches() && (SNS_TAP.matcher(s.target().trim()).matches() || SNS_TAP.matcher(s.after.trim()).matches())) n++;
+        return n >= 2;
+    }
+
+    /** '팔로우 대신해줘'·'좋아요 자동으로 다 눌러 줘'처럼 여러 번 대신 누르라는 말인지 ('○○ 팔로우해 줘' 한 번은 아님). */
+    static boolean bulkSocial(String text) {
+        String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        return t.matches(".*((맞|선|언)팔|팔로우|팔로잉|좋아요 ?(를|도|버튼|단추)? ?((자동(으로)?|전부|모두|싹|다|계속|대신|알아서) ?)*(눌러|누르|찍어|늘려)|자동 ?좋아요|좋아요 ?자동$).*") && t.matches(".*(자동|대신 ?(해|좀|눌러)|전부|모두|싹|다 (해|눌러|팔로우)|계속|여러 ?명|한꺼번에|\\d+ ?명|알아서|늘려).*")
+                && !t.matches(".*(보여|알려|요약|몇 ?명(이|인)|꺼 ?줘|끄기|누구|보내|답장|검색|찾아|적어|써 ?줘|메모|취소해).*");
+    }
+
+    static final String SOCIAL_NO = "팔로우·좋아요·DM을 여러 번 대신 누르는 건 하지 않아요. 인스타그램 약관이 막는 자동화라 계정이 제한될 수 있고, 찰스님이 정하신 자비스 규칙에서도 뺐어요.";
+
+    /** 그 사이 목록이 밀리거나 다른 화면으로 넘어가지 않았는지: 눌린 단추 말고 다른 단추의 절반 넘게 제자리에 그대로 있어야 한다. */
+    static boolean stood(List<String[]> before, List<String[]> now, int cx, int cy) {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        for (String[] x : now) s.add(java.util.Arrays.toString(x));
+        int all = 0, same = 0;
+        for (String[] x : before) {
+            if (Integer.parseInt(x[2]) <= cx && cx <= Integer.parseInt(x[4]) && Integer.parseInt(x[3]) <= cy && cy <= Integer.parseInt(x[5])) continue; // 눌린 단추와 그것을 감싼 줄
+            all++;
+            if (s.contains(java.util.Arrays.toString(x))) same++;
+        }
+        return same * 2 >= all;
+    }
+
+    /**
+     * 눌린 단추의 누르기 전 글. seen = 누르기 전에 본 단추들 {글, 이름(id), 왼, 위, 오른, 아래}. 같은 자리의 같은 단추가 다른 글이었으면 그 글, 아니면 "".
+     */
+    static String labelBefore(List<String[]> seen, String now, String id, int l, int t, int r, int b) {
+        String best = "";
+        int far = 25;
+        for (String[] s : seen) {
+            int d = Math.max(Math.abs((Integer.parseInt(s[2]) + Integer.parseInt(s[4]) - l - r) / 2), Math.abs((Integer.parseInt(s[3]) + Integer.parseInt(s[5]) - t - b) / 2));
+            if (d >= far || !s[1].equals(shortId(id)) || Math.abs(Integer.parseInt(s[5]) - Integer.parseInt(s[3]) - b + t) > 24) continue;
+            far = d;
+            best = s[0];
+        }
+        return best.trim().equals(now == null ? "" : now.trim()) ? "" : best;
+    }
+
     /** 시킨 말과 가장 비슷한 배운 방법 (0.7 이상) — 없으면 -1. */
     static int matchRecipe(String text, List<Recipe> recipes) {
         if (text == null || recipes == null) return -1;
@@ -1461,7 +1533,7 @@ final class CoachPolicy {
         for (int i = 0; i < recipes.size(); i++) {
             Recipe r = recipes.get(i);
             if (r == null) continue;
-            double sc = similar(text, r.goal);
+            double sc = sameWork(text, r.goal) ? 1 : similar(text, r.goal);
             if (sc >= bestScore) {
                 best = i;
                 bestScore = sc;

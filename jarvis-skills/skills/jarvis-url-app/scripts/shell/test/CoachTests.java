@@ -281,6 +281,44 @@ public class CoachTests {
         return n;
     }
 
+    private static CoachPolicy.Step tapped(String pkg, String text, String after) {
+        CoachPolicy.Step s = new CoachPolicy.Step();
+        s.pkg = pkg;
+        s.text = text;
+        s.after = after;
+        return s;
+    }
+
+    private static void v153() {
+        System.out.println("1.53 배운 일이 예약 이야기보다 먼저 · 누르기 전 글 · 광고 화면에서 되돌아오기");
+        ok47("같은 일", CoachPolicy.sameWork("메모 정렬 대신해줘", "메모 정렬 자동") && CoachPolicy.sameWork("출석 체크", "출석 체크하기") && !CoachPolicy.sameWork("메모", "메모 정렬") && !CoachPolicy.sameWork("해줘", "대신해줘"));
+        for (String s : new String[]{"방금 보여 준 대로 해 줘", "배운 대로 해줘", "가르쳐 준 거 해 줘", "아까 보여준대로 똑같이 해줘", "학습한 대로 해봐"}) ok47("'" + s + "'", CoachPolicy.asTaught(s));
+        for (String s : new String[]{"배운 거 보여 줘", "내가 보여 줄게", "보여 줘", "메뉴 보여 줘", "해줘"}) ok47("'" + s + "' 는 아님", !CoachPolicy.asTaught(s));
+        for (String s : new String[]{"팔로우 대신해줘", "팔로우 자동", "좋아요 자동으로 다 눌러 줘", "맞팔 전부 해줘", "10명 팔로우해 줘"}) ok47("'" + s + "' 는 하지 않음", CoachPolicy.bulkSocial(s));
+        for (String s : new String[]{"가상계정 팔로우해 줘", "팔로우", "이 영상 좋아요 눌러줘", "팔로우 알림 전부 꺼줘", "좋아요 모두 몇 명인지 알려줘", "메일 대신 써줘", "좋아요 계속 해줘", "좋아요 알아서 다 해줘", "카톡으로 가상이한테 인스타 전부 팔로우해 달라고 보내줘"}) ok47("'" + s + "' 는 전처럼", !CoachPolicy.bulkSocial(s));
+        String ig = "com.instagram.android";
+        ok47("요청됨·메시지 보내기로 적힌 옛 기억도 알아봄", CoachPolicy.bulkSocial(java.util.Arrays.asList(tapped(ig, "요청됨", ""), tapped(ig, "메시지 보내기", ""))) && CoachPolicy.bulkSocial(java.util.Arrays.asList(tapped(ig, "팔로우", "요청됨"), tapped(ig, "팔로우", "팔로잉")))
+                && !CoachPolicy.bulkSocial(java.util.Arrays.asList(tapped(ig, "검색", ""), tapped(ig, "팔로우", "팔로잉"))) && !CoachPolicy.bulkSocial(java.util.Arrays.asList(tapped("com.example.memo", "좋아요", ""), tapped("com.example.memo", "좋아요", ""))));
+        List<String[]> seen = java.util.Arrays.asList(new String[]{"켜기", "btn", "800", "300", "1000", "380"}, new String[]{"켜기", "btn", "800", "500", "1000", "580"});
+        ok47("누르기 전 글", CoachPolicy.labelBefore(seen, "켜짐", "x:id/btn", 800, 300, 1000, 380).equals("켜기") && CoachPolicy.labelBefore(seen, "켜기", "x:id/btn", 800, 300, 1000, 380).isEmpty()
+                && CoachPolicy.labelBefore(seen, "켜짐", "x:id/btn", 800, 400, 1000, 480).isEmpty() && CoachPolicy.labelBefore(seen, "켜짐", "x:id/other", 800, 300, 1000, 380).isEmpty());
+        List<String[]> slid = java.util.Arrays.asList(new String[]{"켜짐", "btn", "800", "300", "1000", "380"}, new String[]{"켜기", "btn", "800", "700", "1000", "780"}), same = java.util.Arrays.asList(new String[]{"켜짐", "btn", "800", "300", "1000", "380"}, seen.get(1));
+        ok47("목록이 밀렸으면 옆 줄의 글을 가져오지 않음", CoachPolicy.stood(seen, same, 900, 340) && !CoachPolicy.stood(seen, slid, 900, 340));
+        CoachPolicy.Step b = CoachPolicy.Step.of(tapped(ig, "켜기", "켜짐").json());
+        ok47("누른 뒤 글도 폰에 저장", b.after.equals("켜짐") && b.target().equals("켜기") && CoachPolicy.Step.of(tapped(ig, "켜기", "").json()).after.isEmpty());
+        for (String s : new String[]{"응", "응 예약 돼", "네 그걸로 해 줘", "응 그 시간으로 예약해줘"}) ok47("'" + s + "' = 가까운 시간으로", CoachBook.takes(s));
+        for (String s : new String[]{"응 7시로 해줘", "아니", "어제 것", "예약 취소해줘", "응 다른 데"}) ok47("'" + s + "' 는 아님", !CoachBook.takes(s));
+        ok47("'대신해 줘'는 예약 이야기가 아님", !CoachPc.bookish("이거 대신해줘") && !CoachPc.bookish("설명 대신 해줘") && CoachPc.bookish("거기 대신 문정역으로") && CoachPc.bookish("7시로"));
+        ok47("캐치테이블 기획전 화면", CoachStep.detour(promo(), "가상식당") && !CoachStep.detour(promo("가상식당 · 이탈리아음식"), "가상식당") && !CoachStep.detour(promo("예약하기"), "가상식당"));
+    }
+
+    private static List<CoachStep.Cell> promo(String... more) {
+        List<String> l = new ArrayList<>(java.util.Arrays.asList("뒤로", "가장 핫한 연말은 캐치테이블에서", "공유", "한정 수량 호텔 케이크", "트리 명소 공유 이벤트", "단독 콜라보 팝업", "데이트 핫플 BEST 보러가기"));
+        l.addAll(java.util.Arrays.asList(more));
+        for (int i = 0; i < l.size(); i++) l.set(i, l.get(i) + "@60," + (90 + i * 120) + ",1100," + (190 + i * 120) + "*");
+        return cs(l);
+    }
+
     private static void v152() {
         System.out.println("1.52 친구 | 소식 · 열었어 보내 봐 · 옆 사람에게 한 말");
         org.json.JSONArray f = talk("친구@60,90,300,180", "친구@60,205,240,255*", "소식@260,205,440,255*", "홍가상@60,300,800,370*", "이순신@60,470,800,540*", "d:친구 탭@0,2180,270,2320");
@@ -4448,6 +4486,7 @@ public class CoachTests {
         v150();
         v151();
         v152();
+        v153();
         v128();
         v129();
         v132();

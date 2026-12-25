@@ -365,6 +365,21 @@ public class GoalMain {
         Field chat = Class.forName("app.jarvis.urlapp.CoachPolicy").getDeclaredField("chatRead");
         chat.setAccessible(true);
         chat.set(null, true);
+        if (mode.contains("taught")) { // 1.53 (기록 00:07~00:10) 예약 이야기를 하다가 다른 앱에서 보여 주며 가르치신 뒤 · taughtig 팔로우를 여러 번
+            Method ps = null;
+            for (Method m : Class.forName("app.jarvis.urlapp.CoachBook").getDeclaredMethods()) if (m.getName().equals("parse") && m.getParameterCount() == 3) ps = m;
+            ps.setAccessible(true);
+            set(svc, "bookReq", ps.invoke(null, "가상식당 내일 7시 2명 예약해줘", null, java.time.LocalDate.now()));
+            Field ba = cs.getDeclaredField("bookAt");
+            ba.setAccessible(true);
+            ba.set(svc, System.currentTimeMillis() - 20_000);
+            boolean ig = mode.contains("taughtig");
+            String pk = ig ? "com.instagram.android" : AppsApp.MAIL;
+            JSONArray st = new JSONArray();
+            for (String w : ig ? new String[]{"요청됨", "메시지 보내기"} : new String[]{"99+ 편지함"}) st.put(new JSONObject().put("type", "click").put("pkg", pk).put("label", "앱").put("text", w));
+            ((android.content.Context) svc).getSharedPreferences("urlapp_coach", 0).edit().putString("learn_recipes", new JSONArray().put(new JSONObject().put("goal", ig ? "팔로우 자동" : "편지 보기 자동")
+                    .put("pkg", pk).put("label", "앱").put("at", System.currentTimeMillis()).put("steps", st)).toString()).apply();
+        }
         if (mode.contains("noeyes")) {
             Method m = cs.getDeclaredMethod("setEyes", android.content.Context.class, boolean.class);
             m.setAccessible(true);

@@ -96,6 +96,7 @@ final class CoachStep {
         int after, grey, settle, coming, finds, notice, day; // 1.32 시간을 고른 뒤 다음 창 기다리기 · 시간 단추가 꺼져 있는 동안 · 창이 덜 뜬 동안 · 가게 화면이 뜨는 동안 · 마지막 단추 찾아 내리기 · 시간 대신 뜬 안내 글 · 날짜를 다시 고른 횟수
         String tel = "", from = "", label = "", seen = "", old = "", title = ""; // 전화 · 1.32 예약 단추를 누른 화면과 그 단추
         boolean blind; // 1.32 골라진 날이 표시되지 않는 달력인지
+        int detours; // 1.53 광고·기획전 화면으로 빠져 되돌아온 횟수
         int hits; // 1.34 가게 줄을 누른 횟수
         int hitsAll, shopHelps; // 1.36 다시 검색한 것까지 모두 합쳐 누른 횟수 · 가게를 눌러 달라고 부탁한 횟수
         long hitAt; // 1.36 그때
@@ -935,7 +936,7 @@ final class CoachStep {
     // ---------- 1.30 검색·결과 목록 (찰스님 기록 23:18: 지도에서 결과가 뜨기 전 화면을 보고 9초 만에 끝냄) ----------
 
     static final String MIDDLE = "middle"; // 1.35 그 칸이 화면 가운데로 오게 밀기 (위쪽 막대나 아래 단추 줄에 깔린 가게 줄)
-    static final String SHEET = "sheet", TYPE = "type", ENTER = "enter", REOPEN = "reopen", REQUERY = "requery";
+    static final String SHEET = "sheet", TYPE = "type", ENTER = "enter", REOPEN = "reopen", REQUERY = "requery", RETURN = "return"; // RETURN 1.53 뒤로 한 번
     private static final Pattern CHIP = Pattern.compile("^(추천순|거리순|평점순|필터|지역|음식 ?종류|오늘 ?방문|가격|테이블 ?타입|분위기|편의 ?시설|내 ?주변)$");
     private static final Pattern NONE = Pattern.compile("(조건에 ?맞는|검색된|검색 ?결과|찾으시는).{0,14}(없어요|없습니다|없음)");
 
@@ -1130,12 +1131,35 @@ final class CoachStep {
         return mv;
     }
 
+    private static final Pattern PROMO = Pattern.compile("캐치테이블에서|이벤트|콜라보|팝업|PICK|BEST|기획전|응모|랭킹|보러 ?가기|특가|지원$");
+
+    /** 1.53 (기록 23:59:20·00:10:34) 가게를 누르거나 예약하기를 누르는 사이 뜬 광고가 눌려 캐치테이블 기획전 화면으로 빠졌는지. 되돌아오지 않고 결과를 35초 기다렸다. */
+    static boolean detour(List<Cell> c, String brand) {
+        boolean back = false, share = false;
+        int promo = 0;
+        String b = brand == null ? "" : brand.replace(" ", "");
+        for (Cell x : c) {
+            String s = x.s();
+            if (x.edit || s.matches("(바로 ?)?예약 ?하기|예약 ?신청|검색") || !b.isEmpty() && s.replace(" ", "").contains(b)) return false;
+            back |= s.equals("뒤로");
+            share |= s.equals("공유");
+            if (PROMO.matcher(s).find()) promo++;
+        }
+        return back && share && promo >= 3;
+    }
+
     private static Move step(CoachBook.Req r, List<Cell> c, int W, int H, Mem m, LocalDate today) {
         StringBuilder sb = new StringBuilder();
         for (Cell x : c) sb.append(x.s()).append('\n');
         String all = sb.toString(), key = Integer.toHexString(all.hashCode());
         Move p = popupOnce(c, W, H, m, false);
         if (p != null) return p;
+        if ("catch".equals(r.kind) && !r.cancel && r.pressed == 0 && (m.hits > 0 || m.shop) && !m.time && !m.form && m.detours < 2 && detour(c, CoachBook.brand(r))) {
+            m.detours++;
+            m.opening = 0;
+            m.tried.removeIf(x -> x.startsWith("예약")); // 돌아가서 예약 단추를 다시 누를 수 있게
+            return new Move(RETURN, -1, "광고 화면으로 빠짐 → 뒤로");
+        }
         boolean same = m.opening > 0 && key.equals(m.from) && !formish(c); // 1.32 예약 단추를 눌렀는데 화면이 아직 그대로
         if (same && m.opening == 3 && !m.repress) for (int i = 0; i < c.size(); i++) if (c.get(i).click && c.get(i).enabled && c.get(i).s().equals(m.label) && !covered(c, i)) {
             m.repress = true; // 화면이 덜 떠서 안 먹었을 때 한 번만 다시

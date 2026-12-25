@@ -538,6 +538,24 @@ public class UiMain {
         call("finishTeach");
         check("보통 앱에서 0단계면 예전 그대로", text("bText").contains("누른 곳을 하나도 못 봤어요"), text("bText"));
         clean();
+        // 1.53 (기록 00:09:37) 누르면 글이 바뀌는 단추 · 다 배운 뒤 그 이름으로 시키기
+        Screen quiet = new Screen("com.example.memo", "*알림 켜기", "*목록");
+        screen(quiet, "com.example.memo");
+        call("startTeach", "알림 바꾸기 자동");
+        Ui.pass(400);
+        Thread.sleep(5);
+        quiet.texts[0] = "*알림 켜짐";
+        AccessibilityEvent tap = new AccessibilityEvent(1, "com.example.memo", null);
+        tap.src = quiet.root().kids.get(0);
+        tap.at = android.os.SystemClock.uptimeMillis();
+        call("onAccessibilityEvent", tap);
+        call("finishTeach");
+        check("누르기 전 글('알림 켜기')로 배움", text("bText").contains("알림 켜기") && !text("bText").contains("알림 켜짐") && text("bText").contains("방금 보여 준 대로 해 줘"), text("bText"));
+        check("본 화면은 버림", ((java.util.Collection<?>) get("teachSeen")).isEmpty(), get("teachSeen"));
+        clean();
+        call("startTeach", "팔로우 자동");
+        check("팔로우 자동은 처음부터 배우지 않는다고 알림", !(boolean) get("teaching") && text("bText").contains("약관"), text("bText"));
+        clean();
         Phone web = new Screen("co.kr.catchtable.android.catchtable_app") { // 캐치테이블처럼 화면 전체가 인터넷 페이지
             public AccessibilityNodeInfo root() {
                 AccessibilityNodeInfo r = new AccessibilityNodeInfo(), w = new AccessibilityNodeInfo(), t = new AccessibilityNodeInfo();

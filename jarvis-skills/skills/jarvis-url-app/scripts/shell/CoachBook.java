@@ -904,6 +904,11 @@ final class CoachBook {
         return false;
     }
 
+    /** 1.53 (기록 00:00:16) '몇 시로 할까요? (응이면 가장 가까운 12:30)'에 '응 예약 돼'·'응 그걸로 해 줘'. */
+    static boolean takes(String text) {
+        return CoachPc.yes(text) || text != null && text.trim().matches("^(응+|어+|네+|넵|예|그래|좋아)(?=[\\s,.]|$)[\\s,.]*((그걸로|그\\s?시간(으로|에)?|그렇게|그거|예약|돼|되지|될까|가능해|잡아|해|해\\s?줘|줘|부탁해)[\\s,.!~?]*)*$");
+    }
+
     /** 날짜·시간·인원·예약을 말하는지 (이미 신청한 예약을 바꾸려는 말). */
     static boolean touches(String text, LocalDate today) {
         Req t = parse(text, null, today);

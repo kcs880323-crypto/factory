@@ -577,7 +577,7 @@ public class CoachService extends AccessibilityService {
     /** at 뒤에 다른 일을 시켰는지. */
     private boolean laterThan(long at) {
         CoachTalk.Task t = task;
-        return t != null && t.at > at + 3000;
+        return t != null && t.at > at + 3000 || taughtAt > at; // 1.53 그 뒤에 보여 주며 가르치셨으면 그 이야기
     }
 
     /** 1.41 멈추는 까닭을 기록에 남긴다 (기록 20:06:12 는 무엇이 멈췄는지 알 수 없었다). */
@@ -795,6 +795,10 @@ public class CoachService extends AccessibilityService {
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
             if (teaching) recordStep(e, pkg, type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED);
             return;
+        }
+        if (teaching && !teachDue) { // 1.53 계속 움직이는 화면에서도 돌게 미루지 않고 한 번씩
+            teachDue = true;
+            main.postDelayed(teachLook, 300);
         }
         long now = System.currentTimeMillis();
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !pkg.equals(fgPkg) && !isIme(pkg)) {
@@ -1678,6 +1682,12 @@ public class CoachService extends AccessibilityService {
         if (!fromTip && selfOpened(text)) return;
         if (!fromTip && kakaoPick(text)) return; // 1.49 '김민수 팀장' (누구한테 보낼지 여쭌 뒤)
         if (!fromTip && !teaching && pcAsk == null && routeSaid(text)) return; // 1.48 '강남역 길안내해 줘'
+        if (!fromTip && !teaching && CoachPolicy.bulkSocial(text)) { // 1.53
+            log("길", "팔로우·좋아요를 여러 번 대신 → 하지 않는 일이라고 알려 드림");
+            ui(() -> showMessage("🙏 이건 대신하지 않아요", CoachPolicy.SOCIAL_NO + "\n그 화면까지 여는 것은 도와드릴게요 — 예: '인스타그램 열어 줘'. 누르는 건 직접 해 주세요.", false));
+            return;
+        }
+        if (!fromTip && !teaching && pcAsk == null && taughtJob(text)) return; // 1.53 배운 일을 부르는 말이 예약 이야기보다 먼저
         if (!fromTip && pcAsk == null && bookFollowUp(text)) return; // 1.25 폰 예약 이야기 이어서 (시간·인원·가게 바꾸기)
         if (!fromTip && pcFollowUp(text)) return; // 1.25 PC 자비스와 하던 얘기 (물음에 답·'응'·날짜 바꾸기)
         if (learnGoal(text)) { // 1.14 배우기 (보여 주기·말로 가르치기·막힌 뒤 설명)
@@ -5543,6 +5553,11 @@ public class CoachService extends AccessibilityService {
                 if (bookApp != null && openBookApp(bookApp, r.query)) r.searched = bookSearched;
                 res = landed(bookApp, r.query, 2500) ? null : "■ 멈췄어요.";
                 break;
+            case CoachStep.RETURN:
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                until(look, 80, 1500);
+                if (planStop) return "■ 멈췄어요.";
+                break;
             case CoachStep.REOPEN:
                 performGlobalAction(GLOBAL_ACTION_BACK);
                 until(look, 80, 900);
@@ -7524,6 +7539,39 @@ public class CoachService extends AccessibilityService {
         runBook(text, r);
     }
 
+    /** 지금 보고 계신 앱이 예약과 상관없는 앱인지 (홈·지도·캐치테이블·네이버가 아님). */
+    private boolean elsewhere() {
+        String p = currentPkg();
+        return !p.isEmpty() && !p.equals(getPackageName()) && !p.equals(homePkg()) && !p.contains("launcher") && !p.contains("catchtable") && !p.startsWith("com.nhn.android") && !p.startsWith("net.daum.android.map") && !p.contains("systemui");
+    }
+
+    private volatile long taughtAt; // 1.53 보여 주기를 마친 때
+
+    /** 1.53 배운 일을 그대로 부르는 말('팔로우 자동'·'방금 보여 준 대로 해 줘')이면 배운 대로. 예약·취소·파일 정리는 하던 길로. */
+    private boolean taughtJob(String text) {
+        List<CoachPolicy.Recipe> l = recipes(this);
+        CoachPolicy.Recipe r = null;
+        boolean last = CoachPolicy.asTaught(text);
+        for (CoachPolicy.Recipe x : l) if (last ? r == null || x.at >= r.at : CoachPolicy.sameWork(text, x.goal) && (r == null || x.at >= r.at)) r = x;
+        if (r == null) {
+            if (!last) return false;
+            String m = "아직 배운 것이 없어요. '가르쳐 줄게 ○○'라고 하신 뒤 해 보여 주시면, 다음부터 '○○'라고만 하셔도 따라 할게요.";
+            ui(() -> showMessage("📘 배운 것", m, false));
+            return true;
+        }
+        String g = last ? r.goal : text;
+        if (CoachPc.pcTask(g) != null || CoachPc.bareCancel(g) || CoachPc.yes(g) || CoachPc.no(g) || CoachPolicy.fileCleanup(g) != null || CoachPolicy.photoCleanup(g) != null || CoachPolicy.fileApp(r.pkg)) {
+            if (!last || CoachPolicy.asTaught(g)) return false;
+            log("길", "방금 배운 '" + g + "'(으)로 이어서");
+            runGoal(g, false);
+            return true;
+        }
+        begin(g);
+        log("길", "배운 방법 '" + r.goal + "' 따라 하기 (" + r.steps.size() + "단계)");
+        runRecipe(r, g);
+        return true;
+    }
+
     /** 예약 이야기를 이어서 하는 말이면(날짜·시간·인원·가게 고치기) true. */
     private boolean bookFollowUp(String text) {
         CoachBook.Req r = bookReq;
@@ -7580,7 +7628,7 @@ public class CoachService extends AccessibilityService {
         if (!r.offer.isEmpty()) { // 1.35 '몇 시로 할까요?'에 '응' = 가장 가까운 시간
             String t = r.offer;
             r.offer = "";
-            if (CoachPc.yes(text)) {
+            if (CoachBook.takes(text)) {
                 r.time = t;
                 log("길", "가장 가까운 시간으로 이어서 " + t);
                 beginMore(text);
@@ -7634,6 +7682,10 @@ public class CoachService extends AccessibilityService {
             log("길", "예약 그만");
             ui(() -> showMessage("🍽 식당 예약", "알겠어요 — 예약하지 않았어요.", true));
             return true;
+        }
+        if (fresh == null && !other && elsewhere() && CoachTalk.order(text) && !CoachTalk.core(text).isEmpty() && !CoachPc.bookish(text) && !CoachBook.mentions(r, text) && !CoachBook.touches(text, java.time.LocalDate.now()) && !text.matches(".*(으로|로)\\s?(해|하자|부탁|바꿔|찾아).*")) {
+            log("길", "다른 앱을 보며 시키신 일 → 예약 이야기가 아님"); // 1.53 (기록 00:09:59 인스타그램에서 '팔로우 대신해줘')
+            return false;
         }
         boolean whole = fresh != null && CoachBook.missing(CoachBook.parse(text, null, java.time.LocalDate.now())).isEmpty();
         if (whole || !CoachPc.follow(text, CoachPc.RESERVE) && !CoachTalk.core(text).isEmpty() && !(CoachBook.mentions(r, text) && !CoachBook.aside(text))) return false; // 다 갖춘 새 예약은 처음부터
@@ -9950,6 +10002,11 @@ public class CoachService extends AccessibilityService {
     private void startTeach(String goal) {
         CoachLog.start(this, "👀 보여 주기 시작: " + goal);
         if (planRunning || goal == null || goal.trim().isEmpty()) return;
+        if (CoachPolicy.bulkSocial(goal)) { // 1.53 다 보여 주신 뒤가 아니라 처음부터 알린다
+            log("보여주기", "팔로우·좋아요를 여러 번 누르는 일 → 배우지 않음");
+            showMessage("🙏 이건 배우지 않을게요", CoachPolicy.SOCIAL_NO, false);
+            return;
+        }
         endTalk();
         teaching = true;
         teachGoal = CoachPolicy.cut(goal.trim(), CoachPolicy.GOAL_MAX);
@@ -9962,6 +10019,8 @@ public class CoachService extends AccessibilityService {
         }
         teachLastAt = 0;
         teachWeb = webApp();
+        dropSeen();
+        main.post(teachLook);
         setEvents(events() | TEACH_CLICKS);
         main.removeCallbacks(teachTimeout);
         main.postDelayed(teachTimeout, TEACH_MAX_MS);
@@ -9986,6 +10045,66 @@ public class CoachService extends AccessibilityService {
             kids(q, n);
         }
         return "";
+    }
+
+    private final ArrayDeque<Object[]> teachSeen = new ArrayDeque<>(); // 1.53 보여 주기 중 본 단추들 {본 때, 단추 목록} (폰의 메모리에만, 끝나면 버림)
+
+    /** 1.53 (기록 00:09:37) 누르면 글이 바뀌는 단추('팔로우' → '요청됨')는 누른 뒤에야 알려 온다 → 누르기 전의 글을 미리 봐 둔다. */
+    private boolean teachDue;
+
+    private final Runnable teachLook = () -> {
+        teachDue = false;
+        if (!teaching) return;
+        List<String[]> l = buttons();
+        if (l == null) return;
+        synchronized (teachSeen) {
+            teachSeen.addLast(new Object[]{android.os.SystemClock.uptimeMillis(), l});
+            while (teachSeen.size() > 4) teachSeen.removeFirst();
+        }
+    };
+
+    /** 지금 화면의 누를 수 있는 단추들 {글, 이름, 왼, 위, 오른, 아래}. 보호 앱이면 null. */
+    private List<String[]> buttons() {
+        AccessibilityNodeInfo root = appRoot();
+        if (root == null || CoachPolicy.blockedForWatch(str(root.getPackageName()), label(str(root.getPackageName())))) return null;
+        List<String[]> l = new ArrayList<>();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        Rect r = new Rect();
+        for (int i = 0; !q.isEmpty() && i < 500; i++) {
+            AccessibilityNodeInfo n = q.poll();
+            if (!n.isVisibleToUser()) continue;
+            if (n.isClickable() && !n.isEditable() && !n.isPassword()) {
+                String s = str(n.getText()).trim();
+                if (s.isEmpty()) s = str(n.getContentDescription()).trim();
+                if (s.isEmpty()) s = texts(n).trim();
+                n.getBoundsInScreen(r);
+                if (!s.isEmpty()) l.add(new String[]{s, CoachPolicy.shortId(str(n.getViewIdResourceName())), "" + r.left, "" + r.top, "" + r.right, "" + r.bottom});
+            }
+            kids(q, n);
+        }
+        return l;
+    }
+
+    private void dropSeen() {
+        main.removeCallbacks(teachLook);
+        teachDue = false;
+        synchronized (teachSeen) {
+            teachSeen.clear();
+        }
+    }
+
+    /** 그때(누른 때)보다 먼저 본 것 가운데 가장 나중 것에서, 그 단추의 누르기 전 글. */
+    @SuppressWarnings("unchecked")
+    private String teachBefore(Rect r, String id, String now, long at) {
+        List<String[]> l = null;
+        synchronized (teachSeen) {
+            for (Object[] x : teachSeen) if ((Long) x[0] <= at) l = (List<String[]>) x[1];
+        }
+        String was = l == null ? "" : CoachPolicy.labelBefore(l, now, id, r.left, r.top, r.right, r.bottom);
+        if (was.isEmpty()) return "";
+        List<String[]> is = buttons();
+        return is != null && CoachPolicy.stood(l, is, r.centerX(), r.centerY()) ? was : "";
     }
 
     private final Runnable teachTimeout = () -> {
@@ -10036,13 +10155,21 @@ public class CoachService extends AccessibilityService {
         if (e.getText() != null) for (CharSequence x : e.getText()) if (x != null) t.append(t.length() == 0 ? "" : " ").append(x);
         String text = t.toString();
         String desc = e.getContentDescription() == null ? "" : e.getContentDescription().toString();
-        String id = "";
+        String id = "", after = "";
         boolean pw = e.isPassword();
         if (src != null) {
             try {
                 if (src.getViewIdResourceName() != null) id = src.getViewIdResourceName();
                 pw = pw || src.isPassword();
                 if (text.isEmpty() && desc.isEmpty()) text = texts(src).trim();
+                Rect at = new Rect();
+                src.getBoundsInScreen(at);
+                String was = pw || src.isEditable() ? "" : teachBefore(at, id, text.isEmpty() ? desc : text, e.getEventTime());
+                if (!was.isEmpty()) {
+                    after = text.isEmpty() ? desc : text;
+                    text = was;
+                    desc = "";
+                }
             } catch (RuntimeException ignored) {
                 // 사라짐
             }
@@ -10054,6 +10181,7 @@ public class CoachService extends AccessibilityService {
             log("보여주기", "적지 않음: " + (lb.isEmpty() ? pkg : lb) + (pw ? " (비밀번호 칸)" : " (홈·보호 앱이거나 누른 곳에 글자가 없음)"));
             return;
         }
+        st.after = CoachPolicy.cut(CoachPolicy.clean(after, pw), 60);
         long now = System.currentTimeMillis();
         synchronized (teachSteps) {
             if (!teachSteps.isEmpty()) {
@@ -10067,7 +10195,7 @@ public class CoachService extends AccessibilityService {
             teachSteps.add(st);
             teachLastAt = now;
         }
-        log("보여주기", teachSteps.size() + ") " + CoachPolicy.stepLabel(st) + " · " + (lb.isEmpty() ? pkg : lb));
+        log("보여주기", teachSteps.size() + ") " + CoachPolicy.stepLabel(st) + (st.after.isEmpty() ? "" : " (누른 뒤 '" + st.after + "')") + " · " + (lb.isEmpty() ? pkg : lb));
         Toast.makeText(this, "👀 " + teachSteps.size() + ") " + CoachPolicy.stepLabel(st), Toast.LENGTH_SHORT).show();
     }
 
@@ -10093,6 +10221,7 @@ public class CoachService extends AccessibilityService {
         teaching = false;
         main.removeCallbacks(teachTimeout);
         setEvents(events());
+        dropSeen();
         List<CoachPolicy.Step> got;
         synchronized (teachSteps) {
             got = new ArrayList<>(teachSteps);
@@ -10113,6 +10242,13 @@ public class CoachService extends AccessibilityService {
             showMessage("👀 보여 주기", web.isEmpty() ? "누른 곳을 하나도 못 봤어요 (홈 화면·금융 앱·비밀번호 칸은 적지 않아요). 다시 하시려면 '가르쳐 줄게 ○○'." : CoachPolicy.teachWebEnd(web), false);
             return;
         }
+        taughtAt = System.currentTimeMillis();
+        if (CoachPolicy.bulkSocial(got)) { // 1.53
+            log("보여주기", "팔로우·좋아요를 여러 번 누르는 일 → 저장하지 않음");
+            stuckAt = 0;
+            showMessage("🙏 이건 배우지 않을게요", CoachPolicy.SOCIAL_NO, false);
+            return;
+        }
         CoachPolicy.Recipe r = new CoachPolicy.Recipe();
         r.goal = teachGoal;
         r.pkg = got.get(0).pkg;
@@ -10127,7 +10263,7 @@ public class CoachService extends AccessibilityService {
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < got.size(); i++) b.append(i + 1).append(") ").append(CoachPolicy.stepLabel(got.get(i))).append('\n');
         showMessage("📘 배웠어요: " + teachGoal, b + "다음에 비슷하게 시키시면 이대로 따라 할게요. 삭제·보내기 같은 버튼은 그때도 확인을 받아요. "
-                + "지우려면 '배운 거 보여 줘'.", false);
+                + "지우려면 '배운 거 보여 줘'.\n시키실 때: '" + teachGoal + "' 또는 '방금 보여 준 대로 해 줘'", false);
     }
 
     private void cancelTeach() {
@@ -10136,6 +10272,7 @@ public class CoachService extends AccessibilityService {
         teaching = false;
         main.removeCallbacks(teachTimeout);
         setEvents(events());
+        dropSeen();
         synchronized (teachSteps) {
             teachSteps.clear();
         }
@@ -10145,6 +10282,12 @@ public class CoachService extends AccessibilityService {
 
     /** 배운 방법대로 따라 하기 (plan 스레드에서). 못 찾는 단계부터는 PC 자비스 계획(그 방법을 참고로)으로 이어 간다. */
     private void runRecipe(CoachPolicy.Recipe r, String heard) {
+        if (CoachPolicy.bulkSocial(r.steps)) { // 1.53
+            log("끝", "팔로우·좋아요를 여러 번 누르는 방법 → 따라 하지 않음");
+            task = null;
+            ui(() -> showMessage("🙏 이건 대신하지 않아요", CoachPolicy.SOCIAL_NO + "\n배운 것에서 지우시려면 '배운 거 보여 줘'.", false));
+            return;
+        }
         CoachPolicy.Command cmd = new CoachPolicy.Command();
         cmd.goal = heard;
         cmd.heard = heard;
