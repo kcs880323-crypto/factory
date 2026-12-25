@@ -773,6 +773,12 @@ final class CoachPolicy {
             if (t.isEmpty() || HEADER_JUNK.matcher(t).matches()) continue;
             if (t.length() > best.length()) best = t;
         }
+        for (int i = 0; best.isEmpty() && i < nodes.length(); i++) { // 1.52 제목이 글이 아니라 설명으로만 있는 방
+            JSONObject n = nodes.optJSONObject(i);
+            if (n == null || n.optBoolean("editable") || top(n) < 0 || top(n) >= screenH * 0.2 || !inPane(n, input)) continue;
+            String t = n.optString("desc").trim();
+            if (!t.isEmpty() && !HEADER_JUNK.matcher(t).matches() && !t.matches(".*(버튼|사진|이미지|아이콘|닫기|열기|하기)")) best = t;
+        }
         return cut(best, 60);
     }
 

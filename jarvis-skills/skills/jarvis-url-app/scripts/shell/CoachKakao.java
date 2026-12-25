@@ -139,7 +139,22 @@ final class CoachKakao {
                 && find(nodes, (t, n) -> t.equals("채팅") && at(n, 1) >= 0 && at(n, 1) < h * 0.2) < 0;
     }
 
-    private static final Pattern NOT_ME = Pattern.compile("친구.*|검색|설정|알림|메뉴|생일.*|업데이트.*|즐겨찾기.*|채널.*|추천.*|더보기.*|채팅.*|오픈채팅|쇼핑|숏폼|지금.*|광고.*|ad|\\d*");
+    private static final Pattern NOT_ME = Pattern.compile("친구.*|검색|설정|알림|메뉴|생일.*|업데이트.*|즐겨찾기.*|채널.*|추천.*|더보기.*|채팅.*|오픈채팅|쇼핑|숏폼|지금.*|광고.*|ad|소식.*|선물하기|송금|프로필업데이트.*|\\d*");
+
+    /** 1.52 (기록 2026-12-25 20:24) 친구 탭 위쪽이 '친구 | 소식'으로 나뉜 카톡의 '친구' 단추 (없으면 -1). '소식' 쪽이 열려 있으면 줄들이 모두 남의 소식이다. */
+    static int friendsChip(JSONArray nodes, int h) {
+        int s = find(nodes, (t, n) -> t.matches("소식(탭.*|버튼|선택됨.*)?") && at(n, 1) >= 0 && at(n, 1) < h * 0.3);
+        if (s < 0) return -1;
+        int y = at(nodes.optJSONObject(s), 1);
+        return find(nodes, (t, n) -> t.matches("친구(탭.*|버튼|선택됨.*)?") && Math.abs(at(n, 1) - y) < h * 0.03);
+    }
+
+    /** 1.52 (기록 16:30:31 '열었어 보내 봐') 부탁드린 방을 열어 두셨다는 말인지. */
+    static boolean opened(String text) {
+        String t = flat(text == null ? "" : text).replaceFirst("^(응|네|어|자|지금|이제|그방|방)+(?=열|들어|여기|이방|보내)", "");
+        return t.matches("((채팅방|방)?(을)?(열었|열어놨|열어놓았|열어뒀|들어왔|들어갔|들어와있)(어|다|음|는데|으니까|지)?(요)?|여기(야|에|로|다)?|이방(이야|에|으로)?)?(이제|여기|여기에|이방에|그럼)*(보내|전송해|해)?(줘|봐|주세요|봐줘|줘봐|요|라)?")
+                && t.matches(".*(열었|열어놨|열어놓|열어뒀|들어왔|들어갔|들어와|여기|이방|보내|전송).*");
+    }
 
     /** 1.50 내 프로필일 수 있는 줄들을 위에서부터 (맨 위가 광고·소식 줄일 수도 있다). 이미 눌러 본 글은 빼고. */
     static int myRow(JSONArray nodes, int h, java.util.Collection<String> tried) {

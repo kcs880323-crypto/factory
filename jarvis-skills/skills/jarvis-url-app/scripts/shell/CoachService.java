@@ -889,6 +889,7 @@ public class CoachService extends AccessibilityService {
 
     /** 읽은 화면: 앱·이름·제목·보낼 노드, 그리고 동작에 쓸 실제 노드 (보낸 순서 그대로). */
     static final class Screen {
+        int skipped; // 1.52 카톡: 통째로 건너뛴 '안 보임' 칸 수
         String pkg = "", label = "", title = "", sig = "";
         boolean blocked, own;
         JSONArray nodes = new JSONArray();
@@ -1674,6 +1675,7 @@ public class CoachService extends AccessibilityService {
             return;
         }
         kakaoTried = false;
+        if (!fromTip && selfOpened(text)) return;
         if (!fromTip && kakaoPick(text)) return; // 1.49 '김민수 팀장' (누구한테 보낼지 여쭌 뒤)
         if (!fromTip && !teaching && pcAsk == null && routeSaid(text)) return; // 1.48 '강남역 길안내해 줘'
         if (!fromTip && pcAsk == null && bookFollowUp(text)) return; // 1.25 폰 예약 이야기 이어서 (시간·인원·가게 바꾸기)
@@ -1718,6 +1720,11 @@ public class CoachService extends AccessibilityService {
                 return;
             }
             rel0 = CoachTalk.NEW;
+        }
+        if (!fromTip && rel0 == CoachTalk.FIX && CoachTalk.aside(text)) { // 1.52 (기록 20:25:51) 옆 사람에게 하신 말로 카톡을 1분 반 헤맸다
+            log("길", "옆 분께 하신 말로 보여 아무것도 하지 않음 (하던 일은 그대로)");
+            ui(() -> showMessage("👂 저한테 하신 말이 아닌 것 같아 그대로 뒀어요", "이어서 하려면 '다시 해 줘', 보낼 말이었으면 '카톡으로 ○○한테 … 보내 줘'라고 해 주세요.", false));
+            return;
         }
         final int rel = rel0;
         final String said = rel == CoachTalk.RETRY ? prev.said : rel == CoachTalk.FIX ? CoachTalk.joined(prev, text, CoachPolicy.GOAL_MAX) : text;
@@ -2651,6 +2658,7 @@ public class CoachService extends AccessibilityService {
         if (planRunning) return false;
         kakaoTried = true;
         kakaoAsk = null;
+        selfMsg = CoachKakao.self(m.to) ? m : null;
         planRunning = true;
         planStop = false;
         chatJob = true;
@@ -2767,7 +2775,17 @@ public class CoachService extends AccessibilityService {
     }
 
     private String kakaoMe; // 1.50 '나와의 채팅' 방 이름 (폰에만)
-    private long selfAskAt;
+    private volatile long selfAskAt;
+    private volatile CoachKakao.Msg selfMsg; // 1.52 '나와의 채팅'에 보내려던 말
+
+    /** 1.52 (기록 16:30:31) 방을 열어 달라고 부탁드린 뒤의 '열었어 보내 봐' → 열린 방에 이어서. */
+    private boolean selfOpened(String text) {
+        CoachKakao.Msg m = selfMsg;
+        if (m == null || System.currentTimeMillis() - selfAskAt > CoachKakao.OPEN_MS || !CoachKakao.opened(text)) return false;
+        log("길", "부탁드린 방을 여셨다는 말 → 이어서 보내기");
+        begin(taskSaid.isEmpty() ? text : taskSaid);
+        return kakaoDirect(taskSaid, m);
+    }
 
     private String kakaoMe() {
         if (kakaoMe == null || kakaoMe.isEmpty()) {
@@ -2844,6 +2862,7 @@ public class CoachService extends AccessibilityService {
         String me = "", before = "";
         List<String> tried = new ArrayList<>();
         int backs = 0, looks = 0, retab = 0;
+        boolean chip = false;
         for (int step = 1; step <= 40; step++) {
             if (planStop) return null;
             settle(250, 350, 2000);
@@ -2888,7 +2907,7 @@ public class CoachService extends AccessibilityService {
                     for (int i = 0; i < f.refs.size(); i++) if (CoachKakao.rowName(f.nodes.optJSONObject(i)).equals(me)) {
                         Rect r = new Rect();
                         f.refs.get(i).getBoundsInScreen(r);
-                        log("동작", "내 프로필 줄이 안 눌림 → 손가락으로");
+                        log("동작", "내 프로필 줄이 안 눌림 → 손가락으로 — " + CoachKakao.shape(f.nodes));
                         tap(r.centerX(), r.centerY());
                         break;
                     }
@@ -2919,6 +2938,13 @@ public class CoachService extends AccessibilityService {
                     continue;
                 }
             }
+            int c = chip ? -1 : CoachKakao.friendsChip(f.nodes, h);
+            chip = true;
+            if (c >= 0) { // 1.52 '소식' 쪽이 열려 있으면 줄들이 모두 남의 소식이다
+                pressNode(f.refs.get(c));
+                if (!sleep(400)) return null;
+                continue;
+            }
             int r = CoachKakao.friends(f.nodes, h) ? CoachKakao.myRow(f.nodes, h, tried) : -1;
             if (r < 0) {
                 if (looks++ > 6) {
@@ -2944,6 +2970,9 @@ public class CoachService extends AccessibilityService {
         String before = f == null ? "" : CoachPolicy.currentRoom(f.nodes, h), last = "";
         log("동작", "'나와의 채팅'을 못 찾음 → 한 번 열어 달라고 부탁하고 지켜봄");
         progress("👆 카톡에서 '나와의 채팅' 방을 한 번만 열어 주세요 — 열리면 제가 이어서 보내고, 다음부터는 바로 찾아갈게요");
+        selfAskAt = System.currentTimeMillis(); // 1.52 기다리는 사이 멈추고 '열었어 보내 봐'라고 하셔도 이어서
+        String seen = "";
+        int told = 0;
         for (long t0 = System.currentTimeMillis(); System.currentTimeMillis() - t0 < 45_000 && sleep(400); ) {
             stillAt = 0;
             f = scanAll();
@@ -2953,6 +2982,9 @@ public class CoachService extends AccessibilityService {
                 return f;
             }
             if (now.isEmpty() && f != null) before = "";
+            String shape = f == null || !now.isEmpty() ? seen : CoachKakao.shape(f.nodes);
+            if (!shape.equals(seen) && told++ < 4) log("화면", "열어 주신 화면에서 방을 못 알아봄 (칸 " + f.nodes.length() + "개) — " + shape);
+            seen = shape;
             last = now;
         }
         if (planStop) return null;
@@ -3238,6 +3270,18 @@ public class CoachService extends AccessibilityService {
      *  각 노드에 'pl'·'pr' = 그 노드가 든 가장 안쪽 큰 칸(높이 40% 이상·넓이 20~95%)의 좌우 범위(없으면 화면 전체),
      *  'row' = 가장 가까운 누를 수 있는 조상의 높이가 화면 20% 미만(목록 한 줄)인지. */
     private Screen scanAll() {
+        Screen s = scanAll(false);
+        if (s == null || s.skipped == 0) return s;
+        // 1.52 (기록 20:26:11) 감싼 칸만 '안 보임'이고 그 안의 글은 보이는 카톡 화면: 방의 글 쓰는 칸·내 프로필의 단추가 거기 있으면 그 안까지 읽은 것으로
+        Screen d = scanAll(true);
+        if (d == null || d.nodes.length() <= s.nodes.length()) return s;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        boolean more = CoachPolicy.currentRoom(s.nodes, h).isEmpty() && !CoachPolicy.currentRoom(d.nodes, h).isEmpty()
+                || CoachKakao.toSelf(s.nodes) < 0 && CoachKakao.toSelf(d.nodes) >= 0 || CoachStep.fuller(s.nodes.length(), d.nodes.length());
+        return more ? d : s;
+    }
+
+    private Screen scanAll(boolean deep) {
         AccessibilityNodeInfo root = appRoot();
         if (root == null || !CoachPolicy.KAKAO.equals(String.valueOf(root.getPackageName()))) return null;
         int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
@@ -3252,7 +3296,10 @@ public class CoachService extends AccessibilityService {
             Object[] e = q.poll();
             AccessibilityNodeInfo n = (AccessibilityNodeInfo) e[0];
             int pl = (Integer) e[1], pr = (Integer) e[2], rowH = (Integer) e[3];
-            if (n == null || !n.isVisibleToUser()) continue;
+            if (n == null) continue;
+            boolean veiled = !n.isVisibleToUser();
+            if (veiled && n.getChildCount() > 0) s.skipped++;
+            if (veiled && (!deep || web(n))) continue;
             n.getBoundsInScreen(r);
             if (r.height() >= h * 0.4 && r.width() > w * 0.2 && r.width() < w * 0.95) {
                 pl = r.left;
@@ -3261,7 +3308,7 @@ public class CoachService extends AccessibilityService {
             if (n.isClickable()) rowH = r.height();
             boolean hasText = (n.getText() != null && n.getText().length() > 0)
                     || (n.getContentDescription() != null && n.getContentDescription().length() > 0);
-            if (n.isEditable() || hasText) {
+            if (!veiled && (n.isEditable() || hasText)) {
                 try {
                     JSONObject o = CoachPolicy.node("n" + s.refs.size(), str(n.getText()), str(n.getContentDescription()),
                             n.getClassName() == null ? "" : n.getClassName().toString(), n.isClickable(), n.isEditable(),

@@ -95,6 +95,19 @@ final class CoachTalk {
         return SCREEN.matcher(s).find() || !ORDER.matcher(s).find() ? FIX : NEW; // 시키는 말꼴이 아닌 조각('문정역점'·'어제 것만')은 하던 일에 더하는 말
     }
 
+    /** 1.52 (기록 20:25:51) 이어서 듣는 사이 옆 사람을 부르며 하신 말('가상아 같이 놀자')인지. 폰에 시키는 말꼴이면 아니다. */
+    static boolean aside(String s) {
+        String t = s == null ? "" : s.replaceAll("[,!~.]+", " ").replaceAll("\\s+", " ").trim();
+        String[] w = t.split(" ", 2);
+        if (w.length < 2 || !w[0].matches("[가-힣]{1,4}[아야]") || ORDER.matcher(t).find() || SCREEN.matcher(t).find()) return false;
+        String n = w[0].substring(0, w[0].length() - 1);
+        boolean b = (n.charAt(n.length() - 1) - 0xAC00) % 28 != 0;
+        if (b != w[0].endsWith("아")) return false; // 받침 있으면 '아', 없으면 '야'
+        return !FILLER.matcher(w[0]).matches() && !n.matches(".*(자비스|코치|찰스|비서|빅스비|거|뭐|여기|거기|저기|아니|어디|누구|이제|언제|진짜|해|돼|되|봐|가|와|어|써|줘|려|러|켜|져|쳐|겨|워|여|춰|꺼|커)")
+                && !n.matches(".*(찾|받|잡|모|남|담|막|놓|닫|살|돌|날|앉|참|팔|깔|알|맞|같|많|않|좋|싫|볶|닦|낮|높|밟|작|짧|넣|있|없|했|됐|갔|왔|봤|방|번|시|분|명|찮)")
+                && !n.matches("(찾|받|잡|모|남|담|막|놓|닫|살|돌|날|앉|참|팔|깔|알|맞|같|많|않|좋|싫|닦|괜찮)아");
+    }
+
     private static final Pattern CORRECT = Pattern.compile("^(아니|아냐|그거|그게|그걸|그건|대신|방금|아까)|말고|대신");
 
     /** 앞의 부탁을 고치는 말로 시작하는지 ('아니 유튜브에서 틀어 줘' — 앱 이름과 시키는 말이 있어도 새 일이 아니다). */

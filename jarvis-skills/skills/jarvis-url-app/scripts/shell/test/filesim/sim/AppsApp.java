@@ -57,7 +57,7 @@ public class AppsApp implements Phone {
      */
     static final String TALK = "com.kakao.talk", CB = "com.google.android.cellbroadcastreceiver";
     public String talkText = "", talkFind = "";
-    boolean alerted, helping, fingered;
+    boolean alerted, helping, fingered, newsWas, news; // news = 1.52 친구 탭의 '소식' 쪽이 열려 있음 (다시 와도 그대로)
 
     private void talkTab(String s, int l, int r, String to) {
         AccessibilityNodeInfo n = node(null, s, "tab", l, H - 160, r, H - 20);
@@ -85,7 +85,18 @@ public class AppsApp implements Phone {
         talkInput("메시지 입력", H - 300, s -> ev.add("⚠ 남의 방에 글 넣음"), "");
     }
 
+    /** 1.52 veil: 방 안의 칸들을 감싼 칸이 '안 보임' (기록 2026-12-25 20:26:11) */
     private void talk(String p) {
+        talk0(p);
+        if (!map.contains("veil") || !p.startsWith("room:")) return;
+        AccessibilityNodeInfo g = node(null, null, "veil", 0, 0, W, H);
+        g.ghost = true;
+        for (AccessibilityNodeInfo k : new ArrayList<>(top.kids)) g.add(k);
+        top.kids.clear();
+        top.add(g);
+    }
+
+    private void talk0(String p) {
         int slow = map.contains("late") ? 1200 : 350;
         if (p.startsWith("room:")) {
             top.add(node(p.substring(5), null, "title", 160, 90, 700, 180));
@@ -139,6 +150,21 @@ public class AppsApp implements Phone {
         });
         if (p.equals("friends")) {
             top.add(node("친구", null, "head", 60, 90, 300, 180));
+            if (map.contains("newson") && !newsWas) news = newsWas = true;
+            if (map.contains("news")) { // 1.52 (기록 2026-12-25 20:24) 친구 | 소식
+                for (String s : new String[]{"친구", "소식"}) {
+                    AccessibilityNodeInfo n = node(s, null, "chip", s.equals("친구") ? 60 : 260, 205, s.equals("친구") ? 240 : 440, 255);
+                    n.click = true;
+                    n.on = a -> press(a, s, () -> news = s.equals("소식"));
+                    top.add(n);
+                }
+                if (news) {
+                    for (String s : new String[]{"가상친구하나", "프로필 업데이트", "이순신"}) row(s, "feed", () -> go(TALK, "profile:" + s, slow));
+                    talkTab("친구 탭", 0, 270, "friends");
+                    talkTab("채팅 탭", 270, 540, "chats");
+                    return;
+                }
+            }
             if (map.contains("banner")) row("연말 소식 모아보기", "banner", () -> go(TALK, "profile:연말 소식 모아보기", slow));
             row("홍가상", "me", () -> {
                 if (!map.contains("nude") || fingered) go(TALK, "profile", slow);

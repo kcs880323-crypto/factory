@@ -418,6 +418,20 @@ public class GoalMain {
         }));
         Method go = cs.getDeclaredMethod("runGoal", String.class, boolean.class);
         go.setAccessible(true);
+        if (mode.contains("halt")) { // 1.52 16초 뒤 찰스님이 멈추심
+            Method halt = cs.getDeclaredMethod("stopBy", String.class);
+            halt.setAccessible(true);
+            Thread th = new Thread(() -> {
+                try {
+                    Thread.sleep(16_000);
+                    halt.invoke(svc, "🎙 고쳐 말하기");
+                } catch (Exception e) {
+                    System.out.println("⚠ 못 멈춤 " + e);
+                }
+            });
+            th.setDaemon(true);
+            th.start();
+        }
         for (int k = 1; k < a.length; k++) {
             String s = a[k];
             if (s.equals("#")) { // 찰스님이 그 줄을 직접 누름

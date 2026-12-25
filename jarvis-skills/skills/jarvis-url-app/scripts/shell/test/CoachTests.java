@@ -281,6 +281,18 @@ public class CoachTests {
         return n;
     }
 
+    private static void v152() {
+        System.out.println("1.52 친구 | 소식 · 열었어 보내 봐 · 옆 사람에게 한 말");
+        org.json.JSONArray f = talk("친구@60,90,300,180", "친구@60,205,240,255*", "소식@260,205,440,255*", "홍가상@60,300,800,370*", "이순신@60,470,800,540*", "d:친구 탭@0,2180,270,2320");
+        ok47("'소식'을 내 프로필로 알지 않음", CoachKakao.friendsChip(f, 2340) == 1 && CoachKakao.myRow(f, 2340, new ArrayList<>()) == 3);
+        ok47("나뉘지 않은 카톡은 전처럼", CoachKakao.friendsChip(talk("친구@60,90,300,180", "홍가상@60,300,800,370*"), 2340) == -1);
+        for (String s : new String[]{"열었어 보내 봐", "열었어", "방 열었어 보내줘", "보내 봐", "여기에 보내줘", "이 방이야", "응 열었어요"}) ok47("'" + s + "' 는 방을 열었다는 말", CoachKakao.opened(s));
+        for (String s : new String[]{"유튜브 열어줘", "엄마한테 보내줘", "응", "다시 해 줘", "카톡 열었어", "", "해줘", "여기 어디야"}) ok47("'" + s + "' 는 아님", !CoachKakao.opened(s));
+        for (String s : new String[]{"가상아 저기 같이 놀자", "미소야 친구랑 같이 놀아", "준민아 밥 먹자"}) ok47("'" + s + "' 는 옆 사람에게", CoachTalk.aside(s));
+        for (String s : new String[]{"자비스야 어제 것만", "아니야 문정역점", "찾아야 되는 게 저거", "좋아 어제 것만", "문정역점", "거기야 문정역점", "가상아 유튜브 틀어 줘", "맞아 그 파일", "같아 보이는 것만", "봐야 할 것만", "코치야 두 번째", "먹어야 하는 약"}) ok47("'" + s + "' 는 아님", !CoachTalk.aside(s));
+        ok47("설명으로만 있는 방 제목", CoachPolicy.currentRoom(talk("d:홍가상@160,90,700,180", "메시지 입력@120,2100,880,2210!"), 2340).equals("홍가상") && CoachPolicy.currentRoom(talk("d:뒤로가기 버튼@20,90,120,180", "메시지 입력@120,2100,880,2210!"), 2340).isEmpty());
+    }
+
     private static void v151() throws Exception {
         System.out.println("1.51 외국어 글 400자 · 번역은 끝까지 · 닫음 알림");
         String en = "The quick brown fox jumps over the lazy dog and keeps running. ".repeat(12), ko = "가상의 우리말 문장이 길게 이어집니다. ".repeat(12), ja = "これは長い文章です。".repeat(60);
@@ -4435,6 +4447,7 @@ public class CoachTests {
         v149();
         v150();
         v151();
+        v152();
         v128();
         v129();
         v132();
