@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 52,
- "version_name": "1.52",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v52.bin",
- "sha256": "cca5e65149e8a418409ca70244f3ac36efd06aa8670069c20f7ad0b2b1189512",
- "size": 902737,
- "notes": "카카오톡 보내기 개선",
- "published_at": "2026-12-25 11:46",
+ "version_code": 53,
+ "version_name": "1.53",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v53.bin",
+ "sha256": "32b1e97a900a605492f575af5710881d8047b00f0af79d4f8fefd3821d6be2d1",
+ "size": 906833,
+ "notes": "보여 준 일을 시키면 바로 따라 하기, 광고 화면에서 되돌아오기",
+ "published_at": "2026-12-25 15:31",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "5200f0aea055755c8b78886ede08a1f81d8ca91653452b388b074059d30d2afd"
+ "apk_sha256": "d68c048b4e01de4c93a3ae948de2e6a537d7cb949728621605ff43abfce1edbc"
 }
