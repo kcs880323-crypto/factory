@@ -1351,10 +1351,12 @@ final class CoachPolicy {
         String goal = "", pkg = "", label = "";
         long at;
         final List<Step> steps = new ArrayList<>();
+        boolean way; // 1.54 그 화면까지 가는 길만 (마지막 단추는 찰스님이 직접)
 
         JSONObject json() {
             JSONObject o = new JSONObject();
             try {
+                if (way) o.put("way", true);
                 JSONArray a = new JSONArray();
                 for (Step s : steps) a.put(s.json());
                 o.put("goal", goal).put("pkg", pkg).put("label", label).put("at", at).put("steps", a);
@@ -1371,6 +1373,7 @@ final class CoachPolicy {
             r.pkg = cut(o.optString("pkg", ""), 120);
             r.label = cut(o.optString("label", ""), 40);
             r.at = o.optLong("at", 0);
+            r.way = o.optBoolean("way", false);
             JSONArray a = o.optJSONArray("steps");
             if (a != null) for (int i = 0; i < a.length() && r.steps.size() < RECIPE_MAX_STEPS; i++) {
                 Step s = Step.of(a.optJSONObject(i));
@@ -1488,6 +1491,57 @@ final class CoachPolicy {
         return n >= 2;
     }
 
+    /** 1.54 (기록 08:57:19) 팔로우 단추를 누르기 시작하기 전까지 = 그 목록까지 가는 길. */
+    static List<Step> way(List<Step> steps) {
+        List<Step> out = new ArrayList<>();
+        for (Step s : steps) {
+            if (SNS_PKG.matcher(s.pkg).matches() && (SNS_TAP.matcher(s.target().trim()).matches() || SNS_TAP.matcher(s.after.trim()).matches())) break;
+            out.add(s);
+        }
+        return out;
+    }
+
+    private static final Pattern COUNTED = Pattern.compile("([0-9][0-9.,]*)\\s*(천|만|억|[KkMm])?\\s*명?\\s*(팔로워|팔로잉|게시물|followers|following|posts)|(팔로워|팔로잉|게시물)\\s*([0-9][0-9.,]*)\\s*(천|만|억|[KkMm])?\\s*명?");
+
+    /** '152 팔로워'와 '153 팔로워'처럼 그 사이 수만 조금 바뀐 같은 단추인지 (두 배 넘게 다르면 다른 사람의 것). */
+    static boolean sameCount(String was, String now) {
+        java.util.regex.Matcher a = COUNTED.matcher(was == null ? "" : was.trim()), b = COUNTED.matcher(now == null ? "" : now.trim());
+        if (!a.matches() || !b.matches()) return false;
+        String x = a.group(3) != null ? a.group(3) : a.group(4), y = b.group(3) != null ? b.group(3) : b.group(4);
+        double p = count(a), q = count(b);
+        return x.equals(y) && p >= 0 && q >= 0 && Math.max(p, q) <= 2 * Math.min(p, q) + 5;
+    }
+
+    private static double count(java.util.regex.Matcher m) {
+        String n = m.group(1) != null ? m.group(1) : m.group(5), u = m.group(1) != null ? m.group(2) : m.group(6);
+        try {
+            double v = Double.parseDouble(n.replace(",", ""));
+            return u == null ? v : v * ("천".equals(u) || "K".equalsIgnoreCase(u) ? 1e3 : "만".equals(u) ? 1e4 : "억".equals(u) ? 1e8 : 1e6);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** 여러 글을 이어 적은 줄('프로필 사진 ○○ 메시지 보내기')에서 그 줄만의 낱말. 단추 글·흔한 말은 뺀다. */
+    static List<String> rowWords(String s) {
+        List<String> out = new ArrayList<>();
+        String[] w = (s == null ? "" : s.trim()).split("\\s+");
+        for (int i = 0; i < w.length; i++) {
+            if (s.length() >= 60 && i == w.length - 1) break; // 60자에서 잘린 끝 낱말
+            if (w[i].length() >= 2 && !w[i].matches("프로필|사진|메시지|보내기|팔로우|팔로잉|요청됨|닫기|삭제|더보기|스토리|버튼|[0-9.,:%]+|follow_list.*|row_.*") && !out.contains(w[i])) out.add(w[i]);
+        }
+        return out;
+    }
+
+    /** 배운 줄과 같은 줄인지: 그 줄만의 낱말이 모두 들어 있어야 한다. */
+    static boolean sameRow(String was, String now) {
+        if (was == null || was.trim().split("\\s+").length < 3) return false;
+        List<String> a = rowWords(was);
+        return !a.isEmpty() && new java.util.HashSet<>(java.util.Arrays.asList((now == null ? "" : now.trim()).split("\\s+"))).containsAll(a);
+    }
+
+    static final String WAY_ONLY = "팔로우 단추는 직접 눌러 주세요 (여러 명을 대신 누르면 인스타그램 약관에 걸려 계정이 제한될 수 있어요).";
+
     /** '팔로우 대신해줘'·'좋아요 자동으로 다 눌러 줘'처럼 여러 번 대신 누르라는 말인지 ('○○ 팔로우해 줘' 한 번은 아님). */
     static boolean bulkSocial(String text) {
         String t = text == null ? "" : text.replaceAll("\\s+", " ").trim();
@@ -1522,6 +1576,7 @@ final class CoachPolicy {
             far = d;
             best = s[0];
         }
+        if (best.length() > 24) return ""; // 1.54 여러 글을 이은 줄은 글이 바뀌는 단추가 아니다 (기록 08:57:38)
         return best.trim().equals(now == null ? "" : now.trim()) ? "" : best;
     }
 

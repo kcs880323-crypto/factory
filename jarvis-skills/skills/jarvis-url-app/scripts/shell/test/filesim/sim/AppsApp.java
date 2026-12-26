@@ -32,6 +32,38 @@ public class AppsApp implements Phone {
     static final String MAP = "net.daum.android.map", PERM = "com.google.android.permissioncontroller";
     public String map = "";
 
+    static final String IG = "com.instagram.android";
+
+    /** 1.54 사람 줄: 줄을 누르면 그 사람, 안의 단추는 따로 */
+    private void person(String id, String nick, String bt, Runnable open) {
+        AccessibilityNodeInfo r = node(null, null, "follow_list_container", 0, y, W, y + 150);
+        r.click = true;
+        r.on = a -> press(a, id, open);
+        r.add(node(null, "프로필 사진", "pic", 40, y + 10, 170, y + 140));
+        r.add(node(id, null, "name", 200, y + 10, 600, y + 70));
+        r.add(node(nick, null, "nick", 200, y + 80, 600, y + 140));
+        AccessibilityNodeInfo b = node(bt, null, "button", 760, y + 30, 1000, y + 120);
+        b.click = true;
+        b.on = a -> press(a, bt, () -> ev.add("⚠ 목록의 단추 '" + bt + "' 눌림"));
+        r.add(b);
+        top.add(r);
+        y += 170;
+    }
+
+    private void insta(String p) {
+        if (p.equals("me") || p.equals("other")) {
+            row(p.equals("me") ? "153 팔로워" : "2,131 팔로워", "followers", () -> go(IG, p + "list", 400));
+            row(p.equals("me") ? "88 팔로잉" : "2.9만 팔로잉", "following", () -> { });
+        } else if (p.equals("melist")) {
+            person("gasang_2", "나가상", "메시지 보내기", () -> ev.add("⚠ 다른 사람"));
+            if (!map.contains("gone")) person("gasang_", "가상이", "메시지 보내기", () -> go(IG, "other", 400));
+        } else if (p.equals("otherlist")) for (int i = 1; i < 5; i++) person("fake" + i, "가짜" + i, "팔로우", () -> { });
+        AccessibilityNodeInfo t = node(null, "프로필", "profile_tab", 820, H - 160, 1000, H - 20);
+        t.click = true;
+        t.on = a -> press(a, "프로필", () -> go(IG, "me", 400));
+        top.add(t);
+    }
+
     private void kakaomap(String p) {
         if (p.equals("search")) {
             for (String s : new String[]{"가온커피 문정점", "가온커피 장지점", "가온커피 가락점"}) row(s, "place", () -> go(MAP, "place", 400));
@@ -239,6 +271,7 @@ public class AppsApp implements Phone {
     long nextAt;
 
     public AppsApp() {
+        at.put(IG, "main");
         at.put(HOME, "home");
         at.put(TUBE, "main");
         at.put(SET, "main");
@@ -481,6 +514,7 @@ public class AppsApp implements Phone {
         y = 260;
         String p = at.get(app);
         if (app.equals(PERM)) for (String s : new String[]{"카카오맵에서 내 기기 위치에 액세스하도록 허용하시겠습니까?", "앱 사용 중에만 허용", "이번만 허용", "허용 안함"}) row(s, "perm", () -> { });
+        else if (app.equals(IG)) insta(p);
         else if (app.equals(MAP)) kakaomap(p);
         else if (app.equals(TALK)) talk(p);
         else if (app.equals(CB)) for (String s : new String[]{"안전 안내문자", "[가상시] 대설주의보, 운전에 주의하세요", "확인"}) row(s, "alert", () -> ev.add("⚠ 재난문자를 대신 닫음"));
@@ -706,7 +740,7 @@ public class AppsApp implements Phone {
             return;
         }
         ev.add("앱 열기 " + p);
-        if (p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY) || p.equals(PIX)) {
+        if (p.equals(IG) || p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY) || p.equals(PIX)) {
             if (!p.equals(TUBE)) at.put(p, "main");
             if (p.equals(TUBE) && tubeOnVideo) at.put(TUBE, "video"); // 지난번에 보던 영상으로 열림
             go(p, at.get(p), 500);

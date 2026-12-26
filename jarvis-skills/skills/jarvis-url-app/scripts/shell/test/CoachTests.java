@@ -289,6 +289,25 @@ public class CoachTests {
         return s;
     }
 
+    private static void v154() {
+        System.out.println("1.54 팔로우 목록까지 가는 길은 배움");
+        String ig = "com.instagram.android", row = "프로필 사진 프로필 사진 gasang_ 가상이 메시지 보내기 닫기";
+        List<CoachPolicy.Step> all = java.util.Arrays.asList(tapped(ig, "프로필", ""), tapped(ig, "152 팔로워", ""), tapped(ig, row, ""), tapped(ig, "2,128 팔로워", ""), tapped(ig, "팔로우", "요청됨"), tapped(ig, "팔로우", "메시지 보내기"), tapped(ig, "프로필", ""));
+        List<CoachPolicy.Step> way = CoachPolicy.way(all);
+        ok47("팔로우 앞의 네 걸음만", way.size() == 4 && way.get(3).target().equals("2,128 팔로워") && !CoachPolicy.bulkSocial(way) && CoachPolicy.way(all.subList(4, 6)).isEmpty());
+        CoachPolicy.Recipe r = new CoachPolicy.Recipe();
+        r.goal = "팔로우하기";
+        r.steps.addAll(way);
+        r.way = true;
+        ok47("가는 길이라고 폰에 저장", CoachPolicy.Recipe.of(r.json()).way);
+        r.way = false;
+        ok47("전에 배운 것은 그대로", !CoachPolicy.Recipe.of(r.json()).way);
+        ok47("수만 바뀐 단추", CoachPolicy.sameCount("152 팔로워", "153 팔로워") && CoachPolicy.sameCount("2,128 팔로워", "2,131 팔로워") && CoachPolicy.sameCount("9,998 팔로워", "1만 팔로워") && CoachPolicy.sameCount("팔로워 152명", "팔로워 160명"));
+        ok47("다른 사람의 팔로워·다른 단추는 아님", !CoachPolicy.sameCount("152 팔로워", "2,128 팔로워") && !CoachPolicy.sameCount("152 팔로워", "152 팔로잉") && !CoachPolicy.sameCount("12월 31일", "12월 30일") && !CoachPolicy.sameCount("152 팔로워", "팔로워"));
+        ok47("그 계정 줄", CoachPolicy.sameRow(row, "프로필 사진 gasang_ 가상이 팔로잉") && !CoachPolicy.sameRow(row, "프로필 사진 gasang_2 나가상 메시지 보내기") && !CoachPolicy.sameRow("프로필 사진 닫기", "프로필 사진 닫기") && !CoachPolicy.sameRow("삭제", "삭제"));
+        ok47("이어 적은 줄은 글이 바뀌는 단추가 아님", CoachPolicy.labelBefore(java.util.Arrays.asList(new String[][]{{"follow_list_container 프로필 사진 follow_list_user_imageview ga", "c", "0", "300", "1000", "380"}}), "프로필 사진 gasang_ 가상이", "x:id/c", 0, 300, 1000, 380).isEmpty());
+    }
+
     private static void v153() {
         System.out.println("1.53 배운 일이 예약 이야기보다 먼저 · 누르기 전 글 · 광고 화면에서 되돌아오기");
         ok47("같은 일", CoachPolicy.sameWork("메모 정렬 대신해줘", "메모 정렬 자동") && CoachPolicy.sameWork("출석 체크", "출석 체크하기") && !CoachPolicy.sameWork("메모", "메모 정렬") && !CoachPolicy.sameWork("해줘", "대신해줘"));
@@ -4487,6 +4506,7 @@ public class CoachTests {
         v151();
         v152();
         v153();
+        v154();
         v128();
         v129();
         v132();

@@ -276,6 +276,7 @@ public class GoalMain {
         if (mode.contains("other")) f.at.put(AppsApp.TALK, "room:이순신");
         if (mode.contains("kt")) ap.put(AppsApp.CB, "재난문자");
         if (mode.contains("deafmap")) f.deaf = true;
+        if (mode.contains("igway")) ap.put("com.instagram.android", "Instagram");
         if (!mode.contains("nomap")) ap.put(AppsApp.MAP, "카카오맵");
         ap.put("com.kakao.talk", "카카오톡");
         ap.put("com.kbstar.kbbank", "KB스타뱅킹");
@@ -373,11 +374,11 @@ public class GoalMain {
             Field ba = cs.getDeclaredField("bookAt");
             ba.setAccessible(true);
             ba.set(svc, System.currentTimeMillis() - 20_000);
-            boolean ig = mode.contains("taughtig");
+            boolean ig = mode.contains("taughtig"), way = mode.contains("igway");
             String pk = ig ? "com.instagram.android" : AppsApp.MAIL;
             JSONArray st = new JSONArray();
-            for (String w : ig ? new String[]{"요청됨", "메시지 보내기"} : new String[]{"99+ 편지함"}) st.put(new JSONObject().put("type", "click").put("pkg", pk).put("label", "앱").put("text", w));
-            ((android.content.Context) svc).getSharedPreferences("urlapp_coach", 0).edit().putString("learn_recipes", new JSONArray().put(new JSONObject().put("goal", ig ? "팔로우 자동" : "편지 보기 자동")
+            for (String w : way ? new String[]{"프로필", "152 팔로워", "프로필 사진 프로필 사진 gasang_ 가상이 메시지 보내기 닫기", "2,128 팔로워"} : ig ? new String[]{"요청됨", "메시지 보내기"} : new String[]{"99+ 편지함"}) st.put(new JSONObject().put("type", "click").put("pkg", pk).put("label", "앱").put("text", w));
+            ((android.content.Context) svc).getSharedPreferences("urlapp_coach", 0).edit().putString("learn_recipes", new JSONArray().put(new JSONObject().put("way", way).put("goal", way ? "팔로우하기" : ig ? "팔로우 자동" : "편지 보기 자동")
                     .put("pkg", pk).put("label", "앱").put("at", System.currentTimeMillis()).put("steps", st)).toString()).apply();
         }
         if (mode.contains("noeyes")) {

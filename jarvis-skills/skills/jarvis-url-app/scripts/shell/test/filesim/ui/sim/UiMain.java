@@ -554,7 +554,21 @@ public class UiMain {
         check("본 화면은 버림", ((java.util.Collection<?>) get("teachSeen")).isEmpty(), get("teachSeen"));
         clean();
         call("startTeach", "팔로우 자동");
-        check("팔로우 자동은 처음부터 배우지 않는다고 알림", !(boolean) get("teaching") && text("bText").contains("약관"), text("bText"));
+        check("1.54 팔로우 자동도 보여 주기를 받되 가는 길만 배운다고 알림", (boolean) get("teaching") && text("bText").contains("가는 길을 배워요"), text("bText"));
+        for (String[] w : new String[][]{{"프로필", ""}, {"152 팔로워", ""}, {"팔로우", "요청됨"}, {"팔로우", "메시지 보내기"}}) {
+            Class<?> sc = Class.forName("app.jarvis.urlapp.CoachPolicy$Step");
+            java.lang.reflect.Constructor<?> mk = sc.getDeclaredConstructor();
+            mk.setAccessible(true);
+            Object st = mk.newInstance();
+            for (String[] v : new String[][]{{"pkg", "com.instagram.android"}, {"text", w[0]}, {"after", w[1]}}) {
+                java.lang.reflect.Field fl = sc.getDeclaredField(v[0]);
+                fl.setAccessible(true);
+                fl.set(st, v[1]);
+            }
+            ((List<Object>) get("teachSteps")).add(st);
+        }
+        call("finishTeach");
+        check("가는 길 두 걸음만 배움", text("bTitle").contains("가는 길을 배웠어요") && text("bText").contains("2) 누름 '152 팔로워'") && !text("bText").contains("3)") && text("bText").contains("직접 눌러"), text("bText"));
         clean();
         Phone web = new Screen("co.kr.catchtable.android.catchtable_app") { // 캐치테이블처럼 화면 전체가 인터넷 페이지
             public AccessibilityNodeInfo root() {

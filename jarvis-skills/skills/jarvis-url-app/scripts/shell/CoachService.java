@@ -1682,12 +1682,12 @@ public class CoachService extends AccessibilityService {
         if (!fromTip && selfOpened(text)) return;
         if (!fromTip && kakaoPick(text)) return; // 1.49 '김민수 팀장' (누구한테 보낼지 여쭌 뒤)
         if (!fromTip && !teaching && pcAsk == null && routeSaid(text)) return; // 1.48 '강남역 길안내해 줘'
-        if (!fromTip && !teaching && CoachPolicy.bulkSocial(text)) { // 1.53
+        if (!fromTip && !teaching && pcAsk == null && taughtJob(text)) return; // 1.53 배운 일을 부르는 말이 예약 이야기보다 먼저
+        if (!fromTip && !teaching && CoachPolicy.teachStart(text) == null && CoachPolicy.bulkSocial(text)) { // 1.53
             log("길", "팔로우·좋아요를 여러 번 대신 → 하지 않는 일이라고 알려 드림");
             ui(() -> showMessage("🙏 이건 대신하지 않아요", CoachPolicy.SOCIAL_NO + "\n그 화면까지 여는 것은 도와드릴게요 — 예: '인스타그램 열어 줘'. 누르는 건 직접 해 주세요.", false));
             return;
         }
-        if (!fromTip && !teaching && pcAsk == null && taughtJob(text)) return; // 1.53 배운 일을 부르는 말이 예약 이야기보다 먼저
         if (!fromTip && pcAsk == null && bookFollowUp(text)) return; // 1.25 폰 예약 이야기 이어서 (시간·인원·가게 바꾸기)
         if (!fromTip && pcFollowUp(text)) return; // 1.25 PC 자비스와 하던 얘기 (물음에 답·'응'·날짜 바꾸기)
         if (learnGoal(text)) { // 1.14 배우기 (보여 주기·말로 가르치기·막힌 뒤 설명)
@@ -10002,11 +10002,6 @@ public class CoachService extends AccessibilityService {
     private void startTeach(String goal) {
         CoachLog.start(this, "👀 보여 주기 시작: " + goal);
         if (planRunning || goal == null || goal.trim().isEmpty()) return;
-        if (CoachPolicy.bulkSocial(goal)) { // 1.53 다 보여 주신 뒤가 아니라 처음부터 알린다
-            log("보여주기", "팔로우·좋아요를 여러 번 누르는 일 → 배우지 않음");
-            showMessage("🙏 이건 배우지 않을게요", CoachPolicy.SOCIAL_NO, false);
-            return;
-        }
         endTalk();
         teaching = true;
         teachGoal = CoachPolicy.cut(goal.trim(), CoachPolicy.GOAL_MAX);
@@ -10136,7 +10131,7 @@ public class CoachService extends AccessibilityService {
             for (int i = 0; i < teachSteps.size(); i++) b.append(i + 1).append(") ").append(CoachPolicy.stepLabel(teachSteps.get(i))).append('\n');
         }
         bText.setText(b.length() == 0 ? "직접 해 보여 주세요 (앱 열기부터). 누른 버튼 이름만 적어요 — 입력하는 글자·비밀번호·금융 앱은 적지 않아요.\n"
-                + CoachPolicy.teachWebNote(teachWeb) + "다 하시면 얼굴을 눌러 [✅ 다 했어요]." : b + "다 하시면 얼굴을 눌러 [✅ 다 했어요].");
+                + (CoachPolicy.bulkSocial(teachGoal) ? "그 목록까지 가는 길을 배워요 — 팔로우 단추는 배우지 않아요.\n" : "") + CoachPolicy.teachWebNote(teachWeb) + "다 하시면 얼굴을 눌러 [✅ 다 했어요]." : b + "다 하시면 얼굴을 눌러 [✅ 다 했어요].");
         bText.scrollTo(0, 0);
         bAction.setVisibility(View.GONE);
         showBalloon("teach");
@@ -10243,11 +10238,15 @@ public class CoachService extends AccessibilityService {
             return;
         }
         taughtAt = System.currentTimeMillis();
-        if (CoachPolicy.bulkSocial(got)) { // 1.53
-            log("보여주기", "팔로우·좋아요를 여러 번 누르는 일 → 저장하지 않음");
-            stuckAt = 0;
-            showMessage("🙏 이건 배우지 않을게요", CoachPolicy.SOCIAL_NO, false);
-            return;
+        final boolean way = CoachPolicy.bulkSocial(got);
+        if (way) { // 1.54 (기록 08:57:19~24 프로필 → 팔로워 → 그 계정 → 팔로워 목록) 가는 길은 배운다
+            got = CoachPolicy.way(got);
+            log("보여주기", "팔로우를 여러 번 누르는 부분은 빼고 가는 길 " + got.size() + "단계만 배움");
+            if (got.isEmpty()) {
+                stuckAt = 0;
+                showMessage("🙏 팔로우 단추는 배우지 않아요", CoachPolicy.SOCIAL_NO + "\n그 목록까지 가는 길은 배울 수 있어요 — 인스타그램 첫 화면부터 보여 주세요.", false);
+                return;
+            }
         }
         CoachPolicy.Recipe r = new CoachPolicy.Recipe();
         r.goal = teachGoal;
@@ -10255,6 +10254,7 @@ public class CoachService extends AccessibilityService {
         r.label = got.get(0).label;
         r.at = System.currentTimeMillis();
         r.steps.addAll(got);
+        r.way = way;
         List<CoachPolicy.Recipe> all = recipes(this);
         for (int i = all.size() - 1; i >= 0; i--) if (CoachPolicy.similar(all.get(i).goal, r.goal) >= 0.95) all.remove(i); // 같은 일은 새로 배운 것으로
         all.add(r);
@@ -10262,6 +10262,10 @@ public class CoachService extends AccessibilityService {
         stuckAt = 0;
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < got.size(); i++) b.append(i + 1).append(") ").append(CoachPolicy.stepLabel(got.get(i))).append('\n');
+        if (way) {
+            showMessage("📘 가는 길을 배웠어요: " + teachGoal, b + "'" + teachGoal + "'라고 하시면 여기까지 열어 드릴게요. " + CoachPolicy.WAY_ONLY, false);
+            return;
+        }
         showMessage("📘 배웠어요: " + teachGoal, b + "다음에 비슷하게 시키시면 이대로 따라 할게요. 삭제·보내기 같은 버튼은 그때도 확인을 받아요. "
                 + "지우려면 '배운 거 보여 줘'.\n시키실 때: '" + teachGoal + "' 또는 '방금 보여 준 대로 해 줘'", false);
     }
@@ -10309,7 +10313,7 @@ public class CoachService extends AccessibilityService {
                 }
                 String fg = currentPkg();
                 if (!st.pkg.equals(fg)) {
-                    for (int k = 0; k < 8 && !st.pkg.equals(fg); k++) { // 앞 단계로 화면이 넘어가는 중일 수 있다
+                    for (int k = 0; i > 0 && k < 8 && !st.pkg.equals(fg); k++) { // 앞 단계로 화면이 넘어가는 중일 수 있다
                         if (!sleep(250)) break;
                         fg = currentPkg();
                     }
@@ -10332,7 +10336,11 @@ public class CoachService extends AccessibilityService {
                 final int no = i + 1;
                 progress("📘 " + no + "/" + r.steps.size() + " " + CoachPolicy.stepLabel(st));
                 AccessibilityNodeInfo n = findStep(st);
-                log("배운", no + "/" + r.steps.size() + " " + CoachPolicy.stepLabel(st) + (n == null ? " → 화면에 없음 (PC 계획으로)" : " → 찾음"));
+                log("배운", no + "/" + r.steps.size() + " " + CoachPolicy.stepLabel(st) + (n == null ? r.way ? " → 화면에 없음 (여기까지)" : " → 화면에 없음 (PC 계획으로)" : " → 찾음"));
+                if (n == null && r.way) { // PC 가 이어서 팔로우를 누르지 않게 여기서 끝낸다
+                    end = "여기까지 열었어요 — 다음에 누를 '" + CoachPolicy.cut(st.target(), 40) + "'이(가) 화면에 없어요. 직접 눌러 이어 가 주세요.";
+                    break;
+                }
                 if (n == null) {
                     handOver = true;
                     progress("📘 " + no + "번째('" + st.target() + "')는 지금 화면에 없어요 — PC 자비스와 이어서 할게요.");
@@ -10340,7 +10348,8 @@ public class CoachService extends AccessibilityService {
                 }
                 Rect rc = new Rect();
                 n.getBoundsInScreen(rc);
-                if (CoachPolicy.danger(st.text, st.desc, st.id, texts(n))) {
+                String own = r.way ? rowText(n, rc) : null; // 1.54 그 계정 줄 안의 '메시지 보내기' 단추는 누르지 않으므로 묻지 않는다
+                if (own != null ? CoachPolicy.danger(own) : CoachPolicy.danger(st.text, st.desc, st.id, texts(n))) {
                     CoachPolicy.Action a = new CoachPolicy.Action();
                     a.type = st.type;
                     a.targetText = st.target();
@@ -10351,7 +10360,8 @@ public class CoachService extends AccessibilityService {
                 }
                 String was = lookNowText();
                 if (!press(n, rc.centerX(), rc.centerY(), "long_click".equals(st.type))) {
-                    handOver = true;
+                    handOver = !r.way;
+                    if (r.way) end = "여기까지 열었어요 — '" + CoachPolicy.cut(st.target(), 40) + "'이(가) 안 눌려요. 직접 눌러 이어 가 주세요.";
                     break;
                 }
                 until(was, 80, 1200); // 1.35 정해진 시간을 쉬지 않고 화면이 바뀌는 대로
@@ -10362,6 +10372,7 @@ public class CoachService extends AccessibilityService {
                 end = loop(cmd);
                 extraHint = null;
             }
+            if (end == null && r.way) end = "✅ 배운 길로 여기까지 열었어요 (" + r.steps.size() + "단계). " + CoachPolicy.WAY_ONLY;
             if (end == null) end = "✅ 배운 방법('" + r.goal + "')대로 했어요 — 결과를 확인해 주세요.";
         } catch (RuntimeException e) {
             log("오류", CoachPolicy.errWhere(e));
@@ -10434,10 +10445,65 @@ public class CoachService extends AccessibilityService {
                 }
                 if (loose != null) return loose;
             }
+            return findLike(root, st.target());
         } catch (RuntimeException ignored) {
             // 화면이 바뀌는 중
         }
         return null;
+    }
+
+    /** 1.54 글이 똑같지 않아도 같은 단추: 수만 바뀐 '152 팔로워', 여러 글을 이어 적은 줄. 하나뿐일 때만. */
+    private AccessibilityNodeInfo findLike(AccessibilityNodeInfo root, String was) {
+        AccessibilityNodeInfo hit = null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        for (int i = 0; !q.isEmpty() && i < 600; i++) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n.isClickable() && n.isVisibleToUser() && !n.isPassword() && !n.isEditable()) {
+                String s = said(n, false);
+                if (CoachPolicy.sameCount(was, str(n.getText())) || CoachPolicy.sameCount(was, str(n.getContentDescription())) || CoachPolicy.sameCount(was, s) || CoachPolicy.sameRow(was, s)) {
+                    if (hit != null) return null;
+                    hit = n;
+                    continue; // 그 안의 칸은 같은 것
+                }
+            }
+            kids(q, n);
+        }
+        return hit;
+    }
+
+    /** 그 칸과 안쪽의 글만 이어 적는다 (이름(id)은 빼고). mine 이면 안에 따로 누르는 단추의 글은 뺀다. */
+    private static String said(AccessibilityNodeInfo n, boolean mine) {
+        StringBuilder b = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(n);
+        for (int k = 0; !q.isEmpty() && k < 24; k++) {
+            AccessibilityNodeInfo x = q.poll();
+            if (mine && x != n && x.isClickable()) continue;
+            if (x.getText() != null) b.append(' ').append(x.getText());
+            if (x.getContentDescription() != null) b.append(' ').append(x.getContentDescription());
+            kids(q, x);
+        }
+        return b.toString().trim();
+    }
+
+    /** 1.54 안에 다른 단추가 든 줄이면 그 단추들을 뺀 글. 줄이 아니거나 누를 자리(가운데)에 그 단추가 있으면 null (= 하던 대로 모두 본다). */
+    private static String rowText(AccessibilityNodeInfo n, Rect r) {
+        if (!n.isClickable()) return null;
+        boolean inner = false;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(n);
+        Rect b = new Rect();
+        for (int k = 0; !q.isEmpty() && k < 24; k++) {
+            AccessibilityNodeInfo x = q.poll();
+            if (x != n && x.isClickable()) {
+                x.getBoundsInScreen(b);
+                if (b.contains(r.centerX(), r.centerY())) return null;
+                inner = true;
+            }
+            kids(q, x);
+        }
+        return inner ? said(n, true) : null;
     }
 
     /**
