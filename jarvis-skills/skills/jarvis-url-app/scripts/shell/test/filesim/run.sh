@@ -17,6 +17,7 @@
 #   1.52: news 친구 탭이 '친구 | 소식' · newson '소식'이 열린 채 시작 · veil 방을 감싼 칸이 '안 보임' · halt 16초 뒤 찰스님이 멈추심
 #   1.53: mail-taught 예약 이야기 뒤 '편지 보기 자동'을 가르침 · mail-taughtig '팔로우 자동'을 배운 적 있음 · (ct 에) promo 예약하기 때 / promo2 가게를 누를 때 광고 화면으로 빠짐
 #   1.54: mail-taughtigway 가짜 인스타그램에서 팔로워 목록까지 가는 길을 배운 뒤 (수가 바뀌어 있음) · gone 그 계정이 목록에 없음
+#   1.55: read 긴 리뷰를 끝까지 읽기 (-full 단추 뒤 · -long 열 번에서 답함 · -dense 한 화면에 다섯 · -head 조금만 바뀜 · -lazy·-lazylater 늦게 옴 · -moving 움직이는 광고 · -tick 바뀌는 글 · -bin 손짓만 · -note 답에 '어려워요' · -old·-broken PC가 못 읽음), '#' = 맨 위로 올려 두심
 #   길안내(1.48, GoalMain): nofrom 출발지가 비어 있음 · nostart 단추가 없음 · oddstart 단추 이름이 다름 · deafmap 접근성 누르기가 안 먹음 · perm 위치 권한 창 · nomap 카카오맵 없음 · many PC 가 후보를 줌 · off PC 꺼짐
 #     BookMain 에서 '=말' 은 앱에서처럼 말의 갈래부터 (예약 뒤 '=거기로 길안내해줘')
 #   wing 펼친 폰처럼 가운데 좁은 창(1.45, 창 밖 단추도 읽히지만 안 눌림): 붙여 쓰기 flat 줄이 미는 칸이라고 안 나옴 · memo 시간표가 새로 읽어야 나옴 · unlisted 사진으로만 보임

@@ -289,6 +289,69 @@ public class CoachTests {
         return s;
     }
 
+    /** 1.55 /plan 에 한글 문단 400자 (찰스님 승인 2026-12-26, 연락 창구 ab2c·3448) · 긴 화면 끝까지 읽기. */
+    private static void v155() throws Exception {
+        String ko = "이 냄비는 두 달째 쓰고 있어요. 처음에는 열이 고르게 퍼지고 바닥이 두꺼워서 만족스러웠습니다. 뚜껑도 잘 맞고 넘치지도 않아요. 그런데 요즘 손잡이 나사가 자꾸 풀려서 불편합니다.";
+        StringBuilder big = new StringBuilder();
+        while (big.length() < 900) big.append(ko).append(' ');
+        String url = "https://example.com/" + "a1".repeat(80), en = "This pan heats evenly and the lid fits well, but the handle screws keep coming loose after two months of daily use.";
+        String[][] rows = {{ko, "", "android.widget.TextView"}, {big.toString(), "", "android.view.View"}, {ko, "", "android.widget.Button"}, {ko, "", "android.widget.EditText"}, {url, "", "android.widget.TextView"},
+                {ko, "설명 " + ko, "android.widget.TextView"}, {"", "설명 " + ko, "android.view.View"}, {en, "", "android.widget.TextView"}, {ko + " 인증번호 482913 입니다. 카드 1234-5678-9012-3456", "", "android.widget.TextView"},
+                {"가격 39,000원", "", "android.widget.TextView"}, {ko, "", "android.widget.CheckBox"}, {ko, "", "android.widget.ImageButton"}};
+        org.json.JSONArray nodes = new org.json.JSONArray();
+        List<String[]> raw = new ArrayList<>();
+        for (int i = 0; i < rows.length; i++) {
+            nodes.put(CoachPolicy.node("n" + i, rows[i][0], rows[i][1], rows[i][2], false, i == 3, false, 0, i * 100, 500, i * 100 + 90));
+            raw.add(i == 3 ? null : new String[]{rows[i][0], rows[i][1]});
+        }
+        nodes.put(CoachPolicy.node("pw", ko, "", "android.widget.TextView", false, false, true, 0, 1300, 500, 1390));
+        raw.add(null);
+        String was = nodes.toString();
+        org.json.JSONArray l = CoachPolicy.longer(nodes, raw, true);
+        java.util.function.IntFunction<String> t = i -> l.optJSONObject(i).optString("text");
+        ok47("155 한글 문단이 끝까지", t.apply(0).equals(ko));
+        ok47("155 아주 긴 문단은 400자", t.apply(1).length() == 400 && t.apply(1).endsWith("…"));
+        for (int i : new int[]{2, 3, 10, 11}) ok47("155 단추·쓰는 칸은 80자 " + rows[i][2], t.apply(i).length() == 80);
+        ok47("155 주소 한 덩어리는 80자", t.apply(4).length() == 80);
+        ok47("155 글과 설명이 다 있으면 글만", t.apply(5).equals(ko) && l.optJSONObject(5).optString("desc").length() == 80);
+        ok47("155 설명만 있으면 설명을", l.optJSONObject(6).optString("desc").equals("설명 " + ko));
+        ok47("155 외국어 문단도", t.apply(7).equals(en));
+        ok47("155 인증번호·카드 번호는 가림", t.apply(8).contains("[숫자]") && !t.apply(8).contains("482913") && !t.apply(8).contains("5678"));
+        ok47("155 짧은 글·비밀번호 칸 그대로", t.apply(9).equals("가격 39,000원") && t.apply(12).isEmpty());
+        ok47("155 폰의 칸은 그대로 80자", nodes.toString().equals(was) && nodes.optJSONObject(0).optString("text").length() == 80);
+        org.json.JSONArray al = CoachPolicy.longer(nodes, raw);
+        ok47("155 평소 보기(analyze)는 한글 80자 그대로", al.optJSONObject(0).optString("text").length() == 80 && al.optJSONObject(7).optString("text").equals(en));
+        org.json.JSONArray many = new org.json.JSONArray();
+        List<String[]> mr = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            many.put(CoachPolicy.node("n" + i, i + " " + big, "", "android.widget.TextView", false, false, false, 0, i, 9, i + 1));
+            mr.add(new String[]{i + " " + big, ""});
+        }
+        int sum = 0;
+        org.json.JSONArray ml = CoachPolicy.longer(many, mr, true);
+        for (int i = 0; i < ml.length(); i++) sum += ml.optJSONObject(i).optString("text").length();
+        ok47("155 화면 전체 8,000자·60칸 " + sum, ml.length() == 60 && sum <= 8000 && sum > 7900);
+
+        ok47("155 가게·브라우저·네이버는 길게", CoachPolicy.mayLong("com.coupang.mobile", "쿠팡", "", nodes) && CoachPolicy.mayLong("com.android.chrome", "Chrome", "이용약관", nodes) && CoachPolicy.mayLong("com.nhn.android.search", "NAVER", "", nodes));
+        for (String[] p : new String[][]{{"com.kakao.talk", "카카오톡"}, {"org.telegram.messenger", "Telegram"}, {"com.samsung.android.messaging", "메시지"}, {"com.google.android.gm", "Gmail"}, {"com.samsung.android.email.provider", "이메일"},
+                {"com.nhn.android.mail", "네이버 메일"}, {"com.microsoft.office.outlook", "Outlook"}, {"com.samsung.android.dialer", "전화"}, {"com.samsung.android.incallui", "통화"}, {"com.samsung.android.app.contacts", "연락처"},
+                {"com.kbstar.kbbank", "KB스타뱅킹"}, {"viva.republica.toss", "토스"}, {"com.kakaopay.app", "카카오페이"}, {"", ""}})
+            ok47("155 늘리지 않는 앱 " + p[1], !CoachPolicy.mayLong(p[0], p[1], "", nodes));
+        org.json.JSONArray mail = new org.json.JSONArray().put(CoachPolicy.node("a", "받은메일함", "", "android.widget.TextView", true, false, false, 0, 0, 9, 9));
+        ok47("155 네이버 앱 안의 메일 화면은 그대로", !CoachPolicy.mayLong("com.nhn.android.search", "NAVER", "", mail) && !CoachPolicy.mayLong("com.android.chrome", "Chrome", "네이버 메일 - Chrome", nodes));
+
+        CoachPolicy.Action a = CoachPolicy.action(new org.json.JSONObject().put("type", "click").put("target_text", ko));
+        CoachPolicy.shortTarget(a, nodes, l);
+        ok47("155 긴 글로 짚은 칸은 폰의 칸으로", a.targetId.equals("n0") && a.targetText.equals(nodes.optJSONObject(0).optString("text")));
+        a = CoachPolicy.action(new org.json.JSONObject().put("type", "click").put("target_text", "리뷰 전체보기"));
+        CoachPolicy.shortTarget(a, nodes, l);
+        ok47("155 짧은 글은 그대로", a.targetId.isEmpty() && a.targetText.equals("리뷰 전체보기"));
+
+        for (String s : new String[]{"리뷰 끝까지 읽고 단점만 알려 줘", "약관 끝까지 읽어 줘", "이 페이지 끝까지 읽고 요약해 줘", "리뷰 다 읽고 중요한 거 알려 줘", "이 글 전부 읽고 요약해줘"}) ok47("155 끝까지 읽기 '" + s + "'", CoachRead.through(s));
+        for (String s : new String[]{"현재 화면에서 최근 편지 요약해줘", "메시지 모두 읽음 처리해줘", "이 화면 요약해줘", "최근 메일 중 중요한 거 알려줘", "다 지워줘", "예약 끝까지 해줘"}) ok47("155 아님 '" + s + "'", !CoachRead.through(s));
+        ok47("155 PC 가 읽는 중", CoachRead.going("끝까지 읽고 있어요 (3화면째)") && !CoachRead.going("아래로 조금 내려 볼게요.") && !CoachRead.going("화면을 찾고 있어요"));
+    }
+
     private static void v154() {
         System.out.println("1.54 팔로우 목록까지 가는 길은 배움");
         String ig = "com.instagram.android", row = "프로필 사진 프로필 사진 gasang_ 가상이 메시지 보내기 닫기";
@@ -4507,6 +4570,7 @@ public class CoachTests {
         v152();
         v153();
         v154();
+        v155();
         v128();
         v129();
         v132();

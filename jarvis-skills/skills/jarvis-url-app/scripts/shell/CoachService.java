@@ -3466,7 +3466,19 @@ public class CoachService extends AccessibilityService {
         afterTask(cmd.heard, end);
     }
 
+    // 1.55 PC 가 긴 화면을 끝까지 읽는 중 · 마지막 넘기기가 더는 안 넘어감 (맨 아래)
+    private volatile boolean reading, atEnd;
+
+    /** 1.55 /plan 에 보낼 칸: 찰스님이 시키신 일이면 문단은 400자까지 (모두 8,000자). 쓰는 칸·단추·비밀번호 칸과 대화·메일·전화·금융 화면은 그대로. */
+    private JSONArray planNodes(CoachPolicy.Command cmd, Screen s) {
+        if (!cmd.explicit || chatJob || !CoachPolicy.mayLong(s.pkg, s.label, s.title, s.nodes)) return s.nodes;
+        List<String[]> raw = new ArrayList<>();
+        for (AccessibilityNodeInfo n : s.refs) raw.add(n.isPassword() || n.isEditable() ? null : new String[]{str(n.getText()), str(n.getContentDescription())});
+        return CoachPolicy.longer(s.nodes, raw, true);
+    }
+
     private String loop(CoachPolicy.Command cmd) {
+        reading = atEnd = false;
         runCmd = cmd;
         ui(() -> {
             setRing("run");
@@ -3523,6 +3535,7 @@ public class CoachService extends AccessibilityService {
         int sits = 0;
         boolean acted = false, hinted = false;
         int turned = 0;
+        int slowRead = 0;
         String didSig = ""; // 1.36 지난번에 본 화면 (한 일이 화면을 바꿨는지 PC 에 알리려고)
         String pickNeed = ""; // 1.39 고르는 창에서 막혀 사진으로 묻는 중 (아직 못 고른 것)
         String eyeHelp = "", eyeKey = ""; // 1.38 사진이 필요한 까닭 · 글이 거의 없는 화면을 사진으로 가려 보는 번호
@@ -3538,7 +3551,7 @@ public class CoachService extends AccessibilityService {
         lastTap = null;
         lastBookKey = "";
         final java.util.Set<String> empties = new java.util.HashSet<>();
-        final int maxSteps = cmd.nav != null ? 3 : cmd.book == null ? CoachPolicy.MAX_STEPS : CoachBook.STEPS; // 1.25 예약은 고를 것이 많다
+        int maxSteps = cmd.nav != null ? 3 : cmd.book == null ? CoachPolicy.MAX_STEPS : CoachBook.STEPS; // 1.25 예약은 고를 것이 많다
         for (int step = 1; step <= maxSteps; step++) {
             if (planStop) return "■ 멈췄어요.";
             if (cmd.book != null) calm(700); // 1.35 예약은 폰이 화면을 이어서 보고 있어 따로 쉬지 않는다
@@ -3578,20 +3591,31 @@ public class CoachService extends AccessibilityService {
             lastPkg = s.pkg;
             lastLabel = s.label;
             if (CoachPolicy.messenger(s.pkg, s.label) || cmd.kind.startsWith("kakao")) chatJob = true; // 1.39
-            if (step == 1 && cmd.book == null && !cmd.fileWanted && CoachRead.here(cmd.said)) { // 1.44 지금 보이는 화면에 대한 물음은 누르지 않고 읽어서 답한다
+            if (step == 1 && cmd.book == null && !cmd.fileWanted && !reading && CoachRead.here(cmd.said) && !CoachRead.through(cmd.said)) { // 1.44 지금 보이는 화면에 대한 물음은 누르지 않고 읽어서 답한다
                 String a = readOut(cmd, s);
                 if (a != null) return a;
             }
-            boolean sameNow = step > 1 && didSig.equals(s.sig);
+            if (reading && !atEnd) for (long t0 = System.currentTimeMillis(); ; ) { // 1.55 넘겼는데 글이 늦게 옴 → 맨 아래로 잘못 알리거나 한 쪽을 빠뜨리지 않게
+                boolean load = slowRead < 2 && CoachStep.loading(cells(appRoot(), new ArrayList<>()));
+                long dt = System.currentTimeMillis() - t0;
+                if (!load && !didSig.equals(s.sig) || dt > (load ? 3000 : 1500)) {
+                    if (load) slowRead++; // '불러오는 중'이 늘 떠 있는 화면이면 더는 기다리지 않는다
+                    break;
+                }
+                if (!sleep(200)) return "■ 멈췄어요.";
+                Screen e = capture(cmd.kind, true, cmd);
+                if (e != null && !e.own && !e.blocked && e.pkg.equals(s.pkg) && e.nodes.length() > 0) s = e;
+            }
+            boolean sameNow = step > 1 && didSig.equals(s.sig), bottom = reading && atEnd && sameNow; // bottom = 맨 아래: 이 화면을 그대로 한 번 더 보내야 PC 가 끝인 줄 안다
             pickNeed = "";
             if (cmd.book != null || cmd.fileWanted && !cmd.fileTried) eye = null;
             else { // 1.38 글자만으로 모자라면 화면 사진도 (예약·파일 정리는 폰이 하는 일이라 찍지 않는다)
                 CoachEye.Pic was = eye, base = was != null ? was : idle;
                 boolean few = few(s);
-                eye = look(cmd, s, s.sig.equals(ghostSig) ? "글이 옛 화면" : CoachEye.want(eyeHelp, sameNow, few, s.nodes.length(), step == 1, cmd.said, cmd.hit == null && CoachEye.hidden(cmd.said.isEmpty() ? cmd.goal : cmd.said, s.label, s.nodes, screenSize()[0], screenSize()[1])));
+                eye = look(cmd, s, s.sig.equals(ghostSig) ? "글이 옛 화면" : CoachEye.want(eyeHelp, sameNow && !bottom, few, s.nodes.length(), step == 1, cmd.said, cmd.hit == null && CoachEye.hidden(cmd.said.isEmpty() ? cmd.goal : cmd.said, s.label, s.nodes, screenSize()[0], screenSize()[1])));
                 eyeHelp = "";
                 boolean kept = was != null && eye != null && CoachEye.same(was, eye, eyeAt);
-                if (sameNow && !few && s.nodes.length() >= 6 && base != null && eye != null && !s.sig.equals(ghostSig) && CoachEye.share(base, eye) > 0.12) { // 1.44 새로 읽어도 글은 옛 화면 → 이 글은 믿지 않는다
+                if (sameNow && !bottom && !few && s.nodes.length() >= 6 && base != null && eye != null && !s.sig.equals(ghostSig) && CoachEye.share(base, eye) > 0.12) { // 1.44 새로 읽어도 글은 옛 화면 → 이 글은 믿지 않는다
                     ghostSig = s.sig;
                     log("화면", "화면은 바뀌었는데 글은 옛 화면 그대로 → 사진만 보고 함 (그림 " + Math.round(CoachEye.share(base, eye) * 100) + "% 바뀜) · " + windowLog());
                     kick();
@@ -3689,6 +3713,7 @@ public class CoachService extends AccessibilityService {
                 if (cmd.fileTried) continue; // 삭제 버튼을 못 찾아 목표를 바꿈 → 화면을 다시 보고 계획
             }
             JSONObject body = new JSONObject();
+            final JSONArray sent = planNodes(cmd, s);
             try {
                 JSONArray learned = CoachPolicy.learnedFor(s.pkg, tips(this), recipes(this)); // 1.14 배운 것 (이 앱 것만)
                 String xh = extraHint;
@@ -3721,7 +3746,7 @@ public class CoachService extends AccessibilityService {
                     learned = l3;
                 }
                 body.put("goal", nudge ? CoachPolicy.needActions(cmd.goal) : repGoal != null ? repGoal : cmd.goal).put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title)
-                        .put("nodes", eye != null && s.sig.equals(ghostSig) ? new JSONArray() : s.nodes).put("step", Math.min(step, 9)).put("explicit_command", true).put("history", historyJson())
+                        .put("nodes", eye != null && s.sig.equals(ghostSig) ? new JSONArray() : sent).put("step", Math.min(step, 9)).put("explicit_command", true).put("history", historyJson())
                         .put("learned", learned);
                 if (CoachPolicy.chatRead && CoachPolicy.isKakao(s.pkg)) body.put("user_allowed", "kakao_read");
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
@@ -3754,6 +3779,10 @@ public class CoachService extends AccessibilityService {
             }
             if (!r.ok()) {
                 log("PC", "계획 실패 " + took + " (" + r.code + " " + r.why + ")");
+                if (cmd.book == null && CoachRead.through(cmd.said) && CoachRead.wants(cmd.said)) { // 1.55 끝까지 읽기를 못 하면 전처럼 폰이 읽은 데까지
+                    String a = readOut(cmd, s);
+                    if (a != null) return a;
+                }
                 return "코치 서버에 닿지 못했어요 (" + r.why + ").";
             }
             JSONObject o = r.body;
@@ -3835,6 +3864,12 @@ public class CoachService extends AccessibilityService {
             if (!o.optBoolean("ok", true) && noAnswer.isEmpty()) return say.isEmpty() ? "이 일은 할 수 없다고 해요." : say;
             if (!say.isEmpty() && noAnswer.isEmpty()) progress(say);
             List<CoachPolicy.Action> acts = CoachPolicy.actions(o.optJSONArray("actions"));
+            for (CoachPolicy.Action a : acts) CoachPolicy.shortTarget(a, s.nodes, sent);
+            if (cmd.book == null && CoachRead.going(say) && !acts.isEmpty() && "scroll".equals(acts.get(0).type)) { // 1.55
+                if (!reading) log("길", "PC가 끝까지 읽는 중 → 넘기는 대로 따라감");
+                reading = true;
+                if (maxSteps < CoachPolicy.MAX_STEPS + 12) maxSteps++; // 넘기며 읽은 것은 걸음으로 세지 않는다
+            }
             if (!pickNeed.isEmpty() && (acts.isEmpty() || !acts.get(0).type.matches("click|scroll|wait") || CoachStep.undoes(acts.get(0).targetText))) { // 1.32 에서 본 것: 고르는 창에서 PC 는 '닫기'·'검색'으로 되돌리려 한다
                 log("길", "사진으로도 고를 것을 못 찾음 → 여기까지");
                 return CoachBook.CHOOSE_END + pickNeed;
@@ -3849,7 +3884,7 @@ public class CoachService extends AccessibilityService {
                     continue;
                 }
             }
-            if (cmd.book == null && step > 1 && CoachRead.wants(cmd.said) && (o.optBoolean("done", false) || !acts.isEmpty() && "scroll".equals(acts.get(0).type)) && (acts.isEmpty() || acts.get(0).type.matches("scroll|done"))) { // 1.44 목록에 닿았으면 폰이 화면의 글을 모아 한 번에 묻는다
+            if (cmd.book == null && !reading && (step > 1 || CoachRead.through(cmd.said) && o.optBoolean("done", false)) && CoachRead.wants(cmd.said) && (o.optBoolean("done", false) || !acts.isEmpty() && "scroll".equals(acts.get(0).type)) && (acts.isEmpty() || acts.get(0).type.matches("scroll|done"))) { // 1.44 목록에 닿았으면 폰이 화면의 글을 모아 한 번에 묻는다
                 String a = readOut(cmd, s);
                 if (a != null) return a;
             }
@@ -3927,6 +3962,7 @@ public class CoachService extends AccessibilityService {
                     }
                 }
                 onto = on;
+                atEnd = false;
                 String res = exec(a, on, cmd);
                 if (res == null) did(cmd, a);
                 if (res == null && cmd.book != null && cmd.book.mem.ghost && "click".equals(a.type)) { // 1.44
@@ -3961,7 +3997,11 @@ public class CoachService extends AccessibilityService {
                 continue;
             }
             lastFix = "";
-            boolean lost = acts.isEmpty() && (!noAnswer.isEmpty() || CoachThink.stuck(say)); // 1.30 '못 찾겠다' = 끝난 게 아니라 막힌 것
+            boolean lost = acts.isEmpty() && (!noAnswer.isEmpty() || !(reading && o.optBoolean("done", false)) && CoachThink.stuck(say)); // 1.55 끝까지 읽고 한 답의 '어려워요'는 못 했다는 말이 아니다 · 1.30 '못 찾겠다' = 끝난 게 아니라 막힌 것
+            if (lost && !noAnswer.isEmpty() && cmd.book == null && CoachRead.through(cmd.said) && CoachRead.wants(cmd.said)) { // 1.55
+                String a = readOut(cmd, s);
+                if (a != null) return a;
+            }
             if (lost && !cmd.fileStuck.isEmpty()) return "⚠ " + cmd.fileStuck; // 고른 파일은 그대로 두고 멈춘다
             if (lost && cmd.book == null && eye == null && step < maxSteps && eyeTried.add(s.pkg + s.sig) && eyeNo(s).isEmpty()) { // 1.38 오래 걸리는 스스로 판단 전에 사진으로 한 번
                 log("길", "글자만으로는 못 찾겠다고 함 → 화면 사진을 같이 보내 한 번 더");
@@ -4023,7 +4063,7 @@ public class CoachService extends AccessibilityService {
                                 + "📘 학습시키기로 한 번 보여 주시면 다음엔 그대로 해요.";
                     }
                 }
-                if (CoachRead.clipped(say)) { // 1.49 (기록 14:03 '이 중 다른 계정이' 에서 끊긴 답) 화면을 폰이 읽어 끝까지 답한다
+                if (!reading && CoachRead.clipped(say)) { // 1.49 (기록 14:03 '이 중 다른 계정이' 에서 끊긴 답) 화면을 폰이 읽어 끝까지 답한다
                     log("PC", "답이 180자에서 잘림 → 화면을 읽고 다시 답하기");
                     String a = readOut(cmd, s);
                     if (a != null) return a;
@@ -4194,7 +4234,7 @@ public class CoachService extends AccessibilityService {
                 String w1 = lookNowText();
                 scroll(a.direction);
                 until(w1, 60, 600);
-                track("scroll", lastPkg, "", "", a.direction);
+                if (!reading) track("scroll", lastPkg, "", "", a.direction); // 1.55 읽느라 넘긴 것은 기억할 길이 아니다 (다음에 맨 아래부터 읽게 된다)
                 return planStop ? "■ 멈췄어요." : null;
             default:
                 return null;
@@ -6645,11 +6685,13 @@ public class CoachService extends AccessibilityService {
 
     private void scroll(String dir) {
         stillAt = 0;
+        atEnd = false;
         AccessibilityNodeInfo best = scroller();
         boolean forward = dir.equals("down") || dir.equals("right");
         if (best != null && (dir.equals("down") || dir.equals("up"))) {
             try {
                 if (best.performAction(forward ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) return;
+                atEnd = true; // 1.55 손짓으로도 글이 그대로면 맨 끝
             } catch (RuntimeException ignored) {
                 // 손짓으로
             }

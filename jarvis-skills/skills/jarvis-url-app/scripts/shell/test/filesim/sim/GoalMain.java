@@ -37,6 +37,7 @@ public class GoalMain {
         for (int i = 0; n != null && i < n.length(); i++) for (String k : new String[]{"text", "desc"}) if (!n.getJSONObject(i).optString(k).isEmpty()) t.add(n.getJSONObject(i).optString(k));
         JSONArray a = new JSONArray();
         JSONObject o = new JSONObject().put("ok", true).put("actions", a).put("source", "nvidia");
+        if (pkg.equals(AppsApp.SHOP)) return reader(b, t, o, a);
         if (goal.contains("안내 시작")) return t.contains("안내 종료") || !t.contains("출발!") ? o.put("done", true).put("say", t.contains("안내 종료") ? "안내를 시작했어요." : "버튼을 찾지 못했어요.") : o.put("actions", a.put(act("click", "출발!", "")));
         if (goal.contains("리뷰")) return picmap(b, t, o, a);
         if (goal.contains("편지")) { // 진짜 기록처럼: 목록에서 요약하지 않고 먼저 아래로 넘긴다
@@ -101,6 +102,33 @@ public class GoalMain {
     }
 
     static AppsApp phone;
+    static final Set<String> heard = new TreeSet<>();
+    static String readSig = "";
+    static int readScrolls;
+
+    /** 1.55 긴 화면을 끝까지 읽는 PC (연락 창구 ab2c): 아래로 열 번까지 넘기며 모으고, 같은 화면이 또 오면 끝인 줄 알고 답한다. */
+    static JSONObject reader(JSONObject b, List<String> t, JSONObject o, JSONArray a) throws Exception {
+        String goal = b.optString("goal"), sig = String.join("|", t).replaceAll("지금 .님이 보는 중", "");
+        int longest = 0, all = 0;
+        for (String s : t) {
+            longest = Math.max(longest, s.length());
+            all += s.length();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("불만\\d+").matcher(s);
+            while (m.find()) heard.add(m.group());
+        }
+        phone.ev.add("PC 물음" + (goal.contains("(코치:") ? " ⚠ 코치 덧말" : "") + (t.isEmpty() ? " ⚠ 글 없음" : "") + " (긴 칸 " + longest + "자, 모두 " + all + "자)");
+        if (t.contains("리뷰 전체보기")) return o.put("actions", a.put(act("click", "리뷰 전체보기", "")));
+        if (sig.equals(readSig) || readScrolls >= 10) {
+            phone.ev.add("PC: " + (sig.equals(readSig) ? "맨 아래" : "열 번") + " → 답함");
+            readScrolls = 0;
+            readSig = "";
+            return o.put("done", true).put("say", mode0.contains("note") ? "단점은 손잡이가 헐거워지는 것이에요. 혼자 고치기 어려워요라는 말이 많고, 부품은 따로 살 수 없어요." : "단점은 " + heard.size() + "가지예요: 손잡이가 헐거워짐.");
+        }
+        if (mode0.contains("old")) return o.put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
+        readSig = sig;
+        readScrolls++;
+        return o.put("say", "끝까지 읽고 있어요 (" + readScrolls + "화면째)").put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
+    }
     static String mode0 = "";
 
     /** 진짜 PC 처럼 사진에서 단추를 찾아 자리(x·y 는 화면, rx·ry 는 천분율)를 준다. */
@@ -260,7 +288,7 @@ public class GoalMain {
         multi = mode.contains("multi");
         blanks = mode.contains("blank2") ? 2 : mode.contains("blank") || mode.contains("okfalse") ? 1 : 0;
         okFalse = mode.contains("okfalse");
-        int think = mode.contains("pc26") ? 2600 : 4000;
+        int think = mode.startsWith("read") ? 1500 : mode.contains("pc26") ? 2600 : 4000;
         Map<String, String> ap = android.content.pm.PackageManager.APPS;
         ap.put(AppsApp.TUBE, "유튜브");
         ap.put(AppsApp.SET, "설정");
@@ -273,6 +301,11 @@ public class GoalMain {
             f.app = AppsApp.MAIL;
         }
         f.map = mode;
+        if (mode.startsWith("read")) {
+            f.app = AppsApp.SHOP;
+            ap.put(AppsApp.SHOP, "가짜상점");
+            if (mode.contains("full")) f.at.put(AppsApp.SHOP, "main");
+        }
         if (mode.contains("other")) f.at.put(AppsApp.TALK, "room:이순신");
         if (mode.contains("kt")) ap.put(AppsApp.CB, "재난문자");
         if (mode.contains("deafmap")) f.deaf = true;
@@ -289,6 +322,7 @@ public class GoalMain {
             try {
                 if (p.endsWith("/plan")) {
                     plans++;
+                    if (mode.contains("broken")) throw new IllegalStateException("broken");
                     if (blanks-- > 0) {
                         Thread.sleep(300);
                         out = new JSONObject().put("ok", !okFalse).put("done", true).put("actions", new JSONArray()).put("source", "none").put("reason", "no_model")
@@ -307,7 +341,11 @@ public class GoalMain {
                 else if (p.endsWith("/ask")) { // 스스로 판단(AI) 은 오래 걸린다 (찰스님 기록 08:55: 32초)
                     asks++;
                     String ask = new JSONObject(new String(in, StandardCharsets.UTF_8)).optString("text");
-                    if (ask.contains("화면을 보며 물으신 것")) {
+                    if (mode.startsWith("read")) {
+                        Thread.sleep(3000);
+                        f.ev.add("⚠ PC 의 끝까지 읽기 대신 폰이 읽은 몇 쪽으로 답함");
+                        out = new JSONObject().put("text", "폰이 읽은 몇 쪽만 보고 답함").toString();
+                    } else if (ask.contains("화면을 보며 물으신 것")) {
                         Thread.sleep(3000);
                         f.ev.add("PC 가 읽은 글 " + ask.split("---")[1].trim().split("\n").length + "줄 (" + ask.length() + "자, 첫 줄 '" + ask.split("---")[1].trim().split("\n")[0] + "')");
                         out = new JSONObject().put("text", ask.contains("회의실") ? "1. 회의실이 3층으로 바뀜 2. 새 기기 로그인 확인" : "화면에 없음").toString();
@@ -327,7 +365,8 @@ public class GoalMain {
                     if (no) code[0] = 404;
                 } else if (p.endsWith("/status")) out = "{\"mobile_coach\":{\"enabled\":true" + (mode.contains("safe") ? ",\"chat_no_external_ai\":true" : "") + "}}";
             } catch (Exception e) {
-                e.printStackTrace();
+                if (mode.contains("broken")) code[0] = 500;
+                else e.printStackTrace();
             }
             byte[] b = out.getBytes(StandardCharsets.UTF_8);
             x.getResponseHeaders().set("Content-Type", "application/json");
@@ -467,6 +506,9 @@ public class GoalMain {
             if (k > 1 && mode.contains("renamed")) f.renamed = true;
             int p0 = plans, c0 = commands, e0 = f.ev.size(), q0 = asks;
             done = false;
+            heard.clear();
+            readSig = "";
+            readScrolls = 0;
             long t0 = System.currentTimeMillis();
             try {
                 go.invoke(svc, s, false);

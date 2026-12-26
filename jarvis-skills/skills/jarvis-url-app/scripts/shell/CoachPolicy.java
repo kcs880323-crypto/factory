@@ -230,8 +230,51 @@ final class CoachPolicy {
         return clean(t, false, LONG_MAX);
     }
 
+    /** 1.55 문단: 80자가 넘고 띄어쓰기로 나뉜 글 (한글도). 주소·열쇠 같은 한 덩어리는 아님. */
+    static boolean paragraph(String s) {
+        String t = s == null ? "" : s.replaceAll("\\s+", " ").trim();
+        return foreign(t) || t.length() > TEXT_MAX && HANGUL.matcher(t).find() && t.replaceAll("https?://\\S+", "").split(" ").length >= 5;
+    }
+
+    private static final Pattern MAIL_PKG = Pattern.compile("gmail|\\.gm$|\\.gm\\.|\\.e?mail|mail\\.|mail$|outlook"),
+            PHONE_PKG = Pattern.compile("dialer|incallui|contacts|\\.phone$|\\.phone\\.|server\\.telecom"),
+            MAIL_PHONE_LABEL = Pattern.compile("메일$|^(전화|연락처|주소록|통화|phone|contacts|gmail|outlook|e?-?mail)$", Pattern.CASE_INSENSITIVE),
+            MAIL_WORD = Pattern.compile("(받은|보낸) ?(메일|편지) ?함|(메일|편지) ?쓰기|전체 ?답장|(받는|보낸) ?사람|inbox|reply all", Pattern.CASE_INSENSITIVE);
+
+    /** 1.55 /plan 에 문단을 길게 보내도 되는 화면인지 (찰스님 승인 2026-12-26): 대화·문자·메일·전화·금융 앱은 전처럼 80자. 네이버 앱·브라우저 안의 메일 화면도. */
+    static boolean mayLong(String pkg, String label, String title, JSONArray nodes) {
+        String p = lower(pkg), l = label == null ? "" : label.trim();
+        if (p.isEmpty() || sensitive(pkg, label) || messenger(pkg, label) || MAIL_PKG.matcher(p).find() || PHONE_PKG.matcher(p).find() || MAIL_PHONE_LABEL.matcher(l).find()) return false;
+        if (title != null && title.matches("(?is).*(메일|gmail|outlook).*")) return false;
+        for (int i = 0; nodes != null && i < nodes.length(); i++) {
+            JSONObject n = nodes.optJSONObject(i);
+            if (n != null) for (String k : new String[]{"text", "desc"}) if (MAIL_WORD.matcher(n.optString(k).trim()).matches()) return false;
+        }
+        return true;
+    }
+
+    /** 1.55 PC 가 긴 글로 짚은 칸은 폰이 아는 짧은 글(80자)로 되돌린다. sent = 보낸 칸들, nodes = 폰의 칸들. */
+    static void shortTarget(Action a, JSONArray nodes, JSONArray sent) {
+        if (a == null || sent == nodes || a.targetText.length() < TEXT_MAX) return;
+        String want = a.targetText.replaceAll("…$", "");
+        for (int i = 0; i < sent.length() && i < nodes.length(); i++) {
+            JSONObject l = sent.optJSONObject(i), n = nodes.optJSONObject(i);
+            if (l == null || n == null || !l.optString("id").equals(n.optString("id"))) continue;
+            for (String k : new String[]{"text", "desc"}) if (l.optString(k).length() > TEXT_MAX && l.optString(k).startsWith(want)) {
+                a.targetText = n.optString(k);
+                if (a.targetId.isEmpty()) a.targetId = n.optString("id");
+                return;
+            }
+        }
+    }
+
     /** 보낼 칸들의 사본: 외국어 글만 길게 (비밀번호·쓰는 칸·단추는 그대로 80자). raw[i] = 그 칸의 원래 {글, 설명}. */
     static JSONArray longer(JSONArray nodes, List<String[]> raw) {
+        return longer(nodes, raw, false);
+    }
+
+    /** all = 1.55 한글 문단도 (/plan 에만). 그때는 글과 설명이 다 있으면 글만 길게. */
+    static JSONArray longer(JSONArray nodes, List<String[]> raw, boolean all) {
         JSONArray out = new JSONArray();
         int sum = 0;
         for (int i = 0; i < nodes.length(); i++) {
@@ -244,10 +287,12 @@ final class CoachPolicy {
             try {
                 JSONObject c = new JSONObject(n.toString());
                 String[] r = i < raw.size() ? raw.get(i) : null;
-                boolean may = r != null && !n.optBoolean("is_password") && !n.optBoolean("editable") && !n.optString("cls").endsWith("Button");
+                boolean may = r != null && !n.optBoolean("is_password") && !n.optBoolean("editable") && !n.optString("cls").endsWith("Button")
+                        && !(all && n.optString("cls").matches(".*(CheckBox|Switch|EditText|AutoCompleteTextView)"));
                 for (int k = 0; may && k < 2; k++) {
                     String key = k == 0 ? "text" : "desc", was = n.optString(key);
-                    if (!foreign(r[k]) || !clean(r[k], false).equals(was)) continue; // 그 사이 글이 바뀐 칸은 손대지 않는다
+                    if (all && k == 1 && !n.optString("text").isEmpty()) continue;
+                    if (!(all ? paragraph(r[k]) : foreign(r[k])) || !clean(r[k], false).equals(was)) continue; // 그 사이 글이 바뀐 칸은 손대지 않는다
                     if (k == 1 && r[0] != null && r[0].trim().equals(r[1].trim())) continue; // 같은 글을 두 번 보내지 않는다
                     String t = cleanForeign(r[k]);
                     int room = LONG_TOTAL - sum + was.length();

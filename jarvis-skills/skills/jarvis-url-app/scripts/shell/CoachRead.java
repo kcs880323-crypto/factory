@@ -36,6 +36,18 @@ final class CoachRead {
                 && !s.matches(".*(버튼|단추|메뉴|탭|아이콘).*|.*(보내|답장|삭제|지워|예약|주문|결제|구매|켜|꺼|눌러|재생|틀어|저장|옮겨|신청|취소|열어)(해|하)? ?(줘|주세요|고|서) .*");
     }
 
+    private static final Pattern THROUGH = Pattern.compile("(끝|마지막)까지 ?.{0,6}(읽|훑|보고|봐|살펴|요약|정리)|(전부|모두|전체|싹|쭉|다) ?(다 )?(읽고|읽어 ?(줘|봐|주)|훑)"), GOING = Pattern.compile("끝까지 ?읽고 ?있|\\d+ ?화면째");
+
+    /** 1.55 긴 화면을 끝까지 읽어 달라는 말 → 폰이 세 쪽만 읽고 먼저 답하지 않고 PC 의 '끝까지 읽기'에 맡긴다. */
+    static boolean through(String said) {
+        return said != null && THROUGH.matcher(said).find();
+    }
+
+    /** 1.55 PC 가 화면을 아래로 넘기며 끝까지 읽는 중이라는 말인지 (연락 창구 ab2c: '끝까지 읽고 있어요 (3화면째)'). */
+    static boolean going(String say) {
+        return say != null && GOING.matcher(say).find();
+    }
+
     /** 1.49 PC 가 180자에서 자른 말인지 (끝맺지 못함). */
     static boolean clipped(String say) {
         return say.length() >= 165 && !say.trim().matches("(?s).*([.!?…)」'\"\\]]|요|다|죠|음)");

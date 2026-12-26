@@ -34,6 +34,56 @@ public class AppsApp implements Phone {
 
     static final String IG = "com.instagram.android";
 
+    /**
+     * 1.55 긴 리뷰를 끝까지 읽기 ("리뷰 끝까지 읽고 단점만 알려 줘"): 리뷰마다 150자쯤이고 불만은 80자 뒤에 있다.
+     * read 뒤에: full 단추 뒤의 리뷰 · long 서버가 열 번에서 멈추는 긴 화면 · head 위에 붙은 칸이 많아 넘겨도 글이 조금만 바뀜 · lazy 넘긴 뒤 늦게 불러옴
+     * lazylater 더 늦게 · old 끝까지 읽기를 모르는 PC · broken PC 가 500 · moving 아래에 저절로 바뀌는 그림 광고 · note 답에 '어려워요'가 들어 있음 · bin 손짓으로만 넘어감 · tick 저절로 바뀌는 글 · dense 한 화면에 리뷰 다섯
+     */
+    static final String SHOP = "com.example.shop";
+    int pages; // 넘긴 만큼
+    long pagedAt;
+
+    static String review(int i) {
+        return i + "번째 후기입니다. 주문하고 이틀 만에 받았고 포장도 꼼꼼했어요. 색도 사진과 같고 크기도 넉넉해서 온 가족이 잘 쓰고 있습니다. 설명서도 읽기 쉬웠고 선물용으로도 좋아 보여요. 다만 한 달쯤 쓰니 불만" + i + "이 생겼는데 손잡이가 조금 헐거워졌어요.";
+    }
+
+    private void shop(String p) {
+        if (p.equals("main")) {
+            for (String s : new String[]{"가짜 냄비", "39,000원", "장바구니"}) row(s, "item", () -> { });
+            row("리뷰 전체보기", "review_all", () -> go(SHOP, "reviews", 400));
+            return;
+        }
+        int n = map.contains("long") ? 60 : 18, per = per(), most = n - per, tall = per > 3 ? 250 : 400;
+        if (map.contains("head")) for (int i = 0; i < 14; i++) top.add(node("붙은 칸 " + "가나다라마바사아자차카타파하".charAt(i), null, "fix", 60, 100 + i * 60, 500, 150 + i * 60));
+        if (map.contains("tick")) top.add(node("지금 " + (char) ('가' + System.currentTimeMillis() / 400 % 5000) + "님이 보는 중", null, "tick", 60, 60, 900, 100));
+        AccessibilityNodeInfo l = node(null, null, "list", 0, 1000, W, H);
+        l.scroll = true;
+        l.on = a -> {
+            if (a != 4096 && a != 8192 || map.contains("bin")) return false;
+            int was = pages;
+            page(a == 4096, per, most);
+            return was != pages;
+        };
+        if (map.contains("lazy") && System.currentTimeMillis() - pagedAt < (map.contains("later") ? 2000 : 900)) l.add(node("불러오는 중", null, "load", 60, 1100, 900, 1200));
+        else for (int i = 0; i < per; i++) {
+            l.add(node("가상" + (char) ('가' + pages + i) + "님", null, "who", 60, 1010 + i * tall, 500, 1070 + i * tall));
+            l.add(node(review(pages + i + 1), null, "body", 60, 1080 + i * tall, 1020, 990 + tall + i * tall));
+        }
+        top.add(l);
+    }
+
+    private int per() {
+        return map.contains("head") ? 1 : map.contains("dense") ? 5 : 3;
+    }
+
+    private void page(boolean down, int per, int most) {
+        int was = pages;
+        pages = Math.max(0, Math.min(most, pages + (down ? per : -per)));
+        ev.add(was == pages ? "맨 끝이라 안 넘어감" : (down ? "↓" : "↑") + (pages / per + 1));
+        pagedAt = was == pages ? 0 : System.currentTimeMillis();
+        event.run();
+    }
+
     /** 1.54 사람 줄: 줄을 누르면 그 사람, 안의 단추는 따로 */
     private void person(String id, String nick, String bt, Runnable open) {
         AccessibilityNodeInfo r = node(null, null, "follow_list_container", 0, y, W, y + 150);
@@ -272,6 +322,7 @@ public class AppsApp implements Phone {
 
     public AppsApp() {
         at.put(IG, "main");
+        at.put(SHOP, "reviews");
         at.put(HOME, "home");
         at.put(TUBE, "main");
         at.put(SET, "main");
@@ -315,6 +366,10 @@ public class AppsApp implements Phone {
                 AccessibilityNodeInfo n = q.poll();
                 if (n.text != null || n.desc != null) for (int x = n.b.left; x < n.b.right; x += 30) g.fillRect(x, n.b.top + 10, 18, Math.max(1, n.b.bottom - n.b.top - 20));
                 q.addAll(n.kids);
+            }
+            if (app.equals(SHOP) && map.contains("moving")) { // 저절로 바뀌는 그림 광고
+                g.setColor(new java.awt.Color(java.awt.Color.HSBtoRGB(System.currentTimeMillis() % 5000 / 5000f, 1, 0.9f)));
+                g.fillRect(0, 1300, W, 700);
             }
             return i;
         }
@@ -368,6 +423,12 @@ public class AppsApp implements Phone {
 
     /** 찰스님이 손으로 그 줄을 누름. */
     public synchronized void hand() {
+        if (app.equals(SHOP)) { // 1.55 맨 위로 올려 두심
+            pages = 0;
+            ev.add("찰스님이 맨 위로 올리심");
+            event.run();
+            return;
+        }
         ev.add("찰스님이 '부산'을 직접 누름");
         go(SKY, "detail", 300);
     }
@@ -515,6 +576,7 @@ public class AppsApp implements Phone {
         String p = at.get(app);
         if (app.equals(PERM)) for (String s : new String[]{"카카오맵에서 내 기기 위치에 액세스하도록 허용하시겠습니까?", "앱 사용 중에만 허용", "이번만 허용", "허용 안함"}) row(s, "perm", () -> { });
         else if (app.equals(IG)) insta(p);
+        else if (app.equals(SHOP)) shop(p);
         else if (app.equals(MAP)) kakaomap(p);
         else if (app.equals(TALK)) talk(p);
         else if (app.equals(CB)) for (String s : new String[]{"안전 안내문자", "[가상시] 대설주의보, 운전에 주의하세요", "확인"}) row(s, "alert", () -> ev.add("⚠ 재난문자를 대신 닫음"));
@@ -683,6 +745,7 @@ public class AppsApp implements Phone {
         try {
             if (Math.abs(y1 - y0) > 20) {
                 if (app.equals(MAIL)) letters = Math.max(0, Math.min(700, letters - Math.round(y1 - y0)));
+                if (app.equals(SHOP) && at.get(SHOP).equals("reviews")) page(y1 < y0, per(), (map.contains("long") ? 60 : 18) - per());
                 if (app.equals(SKY)) sky = Math.max(0, Math.min(1200, sky - Math.round(y1 - y0)));
                 event.run();
                 return;
