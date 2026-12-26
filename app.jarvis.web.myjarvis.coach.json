@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 54,
- "version_name": "1.54",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v54.bin",
- "sha256": "4088a07df450214110462a2b33898cf5fa873f2d3dfee44a25082f7ee37fa10c",
+ "version_code": 55,
+ "version_name": "1.55",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v55.bin",
+ "sha256": "7d7d2c0cddce3ca585dab50e10057adb1d64a0a2313c83ab83a79e27d7a20643",
  "size": 910929,
- "notes": "보여 준 화면까지 가는 길 배우기",
- "published_at": "2026-12-26 00:11",
+ "notes": "긴 화면을 끝까지 읽고 답하기, 안정성 개선",
+ "published_at": "2026-12-26 07:17",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "53e632344102bb9e16e241e3003baddb32c02f271dfc7b35cb682507e7b3a073"
+ "apk_sha256": "ee8c6e334fdfca1c1dfa552c8679644c57a1c06aee49a0af3016e5e9b8f88c52"
 }
