@@ -184,7 +184,7 @@ final class CoachApi {
                 }
                 r.code = c.getResponseCode();
                 InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
-                if (in != null) {
+                if (in != null && !path.equals(CoachPoint.PATH)) { // 손동작 화면은 있는지(코드)만 본다
                     if (r.code == 200 && path.equals("/api/agent/run")) {
                         r.body = firstLine(in); // 나머지는 안 읽고 끊는다 (finally 의 disconnect)
                     } else try (InputStream s = in) {

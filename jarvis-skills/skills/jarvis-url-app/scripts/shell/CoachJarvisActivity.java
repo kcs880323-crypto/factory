@@ -283,7 +283,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
                 if (shown && s != null && s.mission(m, CoachJarvis.mission(m, SystemClock.elapsedRealtime(), userAt), 900)) {
                     userAt = 0;
                     close();
-                }
+                } else if (page != null) page.js(CoachJarvis.missionJs(!shown ? "not_front" : s == null ? "off" : s.missionNo), null);
                 break;
             case "close":
                 close();

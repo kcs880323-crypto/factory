@@ -373,6 +373,46 @@ public class CoachTests {
         ok47("159 소리 다리는 맨 위 자비스 화면에만", js.contains("window.top!==window") && js.contains("location.origin!==\"https://pc.example.net:8443\"") && js.contains("k=\"K\\\"1\""));
     }
 
+    /** 손동작 포인터 (연락 창구 667d): 화면이 보낸 말, 넘기는 길, 막을 화면, 확인 카드, 말로 켜고 끄기. */
+    private static void hand() {
+        CoachPoint.Msg m = CoachPoint.read("{\"type\":\"ready\",\"ok\":true}");
+        ok47("손동작: ready ok", m != null && m.type.equals("ready") && m.on);
+        ok47("손동작: ready ok 없음 = 파일 없음", !CoachPoint.read("{\"type\":\"ready\"}").on);
+        m = CoachPoint.read("{\"type\":\"hand\",\"on\":false,\"why\":\"카메라\\n꺼짐\"}");
+        ok47("손동작: hand 꺼짐 까닭", !m.on && m.why.equals("카메라 꺼짐"));
+        m = CoachPoint.read("{\"type\":\"move\",\"x\":1.2,\"y\":-0.1,\"s\":\"point\"}");
+        ok47("손동작: 점은 화면 안으로", m.x == 1 && m.y == 0 && m.s.equals("point"));
+        ok47("손동작: block·none·모르는 상태는 점을 지움", CoachPoint.read("{\"type\":\"move\",\"s\":\"block\"}").s.equals("none")
+                && CoachPoint.read("{\"type\":\"move\",\"s\":\"none\"}").s.equals("none") && CoachPoint.read("{\"type\":\"move\",\"x\":0.5,\"y\":0.5,\"s\":\"x\"}").s.equals("none"));
+        ok47("손동작: 자리 없는 점은 버림", CoachPoint.read("{\"type\":\"move\",\"s\":\"point\"}") == null);
+        ok47("손동작: tap 번호는 숫자·글 그대로", CoachPoint.read("{\"type\":\"tap\",\"id\":7,\"x\":0.5,\"y\":0.5}").id.equals(7)
+                && CoachPoint.read("{\"type\":\"tap\",\"id\":\"t-7\",\"x\":0.5,\"y\":0.5}").id.equals("t-7"));
+        for (String bad : new String[]{"{\"type\":\"tap\",\"id\":7,\"x\":1.01,\"y\":0.5}", "{\"type\":\"tap\",\"x\":0.5,\"y\":0.5}", "{\"type\":\"tap\",\"id\":\"a);alert(1\",\"x\":0.5,\"y\":0.5}",
+                "{\"type\":\"tap\",\"id\":7,\"x\":\"NaN\",\"y\":0.5}", "{\"type\":\"scroll\",\"x\":0.5,\"y\":0.5}", "{\"type\":\"scroll\",\"x\":0.5,\"y\":0.5,\"dy\":0}", "{\"type\":\"mission\"}", "x", "", null})
+            ok47("손동작: 버리는 말 " + bad, CoachPoint.read(bad) == null);
+        int[] w = CoachPoint.swipe(0.5, 0.5, -0.3, 1000, 2000);
+        ok47("손동작: dy 음수 = 손가락을 위로", w[0] == 500 && w[1] == 1000 && w[2] == 400);
+        w = CoachPoint.swipe(0.01, 0.99, 0.5, 1000, 2000);
+        ok47("손동작: 화면 끝에서는 띄워서 (뒤로 가기·홈이 되지 않게), 길이는 그대로", w[0] == 120 && w[2] == 1760 && w[2] - w[1] == 1000);
+        w = CoachPoint.swipe(0.5, 0.1, -5, 1000, 2000);
+        ok47("손동작: 아주 큰 넘기기도 화면 안", w[1] <= 1760 && w[2] == 240);
+        ok47("손동작: 너무 짧은 넘기기는 안 함", CoachPoint.swipe(0.5, 0.5, 0.01, 1000, 2000) == null);
+        ok47("손동작: 1.0 자리도 화면 안", CoachPoint.px(1, 1080) == 1079 && CoachPoint.px(0, 1080) == 0);
+        ok47("손동작: 금융 앱·비밀번호 칸이면 카메라를 멈춤", !CoachPoint.block("com.kbstar.kbbank", "KB스타뱅킹", false).isEmpty() && !CoachPoint.block("com.example.shop", "가게", true).isEmpty()
+                && CoachPoint.block("com.example.shop", "가게", false).isEmpty());
+        for (String d : new String[]{"보내기", "전송", "삭제", "구매하기", "결제하기", "송금", "승인"}) ok47("손동작: 확인 카드 " + d, CoachPoint.ask("com.example.shop", "가게", d, d));
+        ok47("손동작: 품은 칸의 글이 위험해도 확인 카드", CoachPoint.ask("com.example.shop", "가게", "확인", "확인 결제하기"));
+        ok47("손동작: 보통 단추는 바로", !CoachPoint.ask("com.example.shop", "가게", "다음", "다음") && !CoachPoint.ask("com.example.shop", "가게", "", ""));
+        ok47("손동작: 메신저의 이름 없는 단추·나가기는 확인 카드", CoachPoint.ask("com.kakao.talk", "카카오톡", "", "") && CoachPoint.ask("com.kakao.talk", "카카오톡", "채팅방 나가기", "채팅방 나가기"));
+        ok47("손동작: 메신저의 글은 화면에 돌려주지 않음", CoachPoint.name("com.kakao.talk", "카카오톡", "내일 봐요").isEmpty() && CoachPoint.name("com.example.shop", "가게", " 다음\n쪽 ").equals("다음 쪽"));
+        ok47("손동작: 허락·설치 창", CoachPoint.system("com.google.android.permissioncontroller") && CoachPoint.system("com.google.android.packageinstaller") && !CoachPoint.system("com.example.shop"));
+        ok47("손동작: 결과 글은 새어 나가지 않게", CoachPoint.resultJs("a", false, "\"});alert(1)//", "x").contains("\\\"});alert(1)") && CoachPoint.resultJs(3, true, "다음", "").contains("\"id\":3"));
+        ok47("손동작: 막기", CoachPoint.blockJs("금융·인증 앱").contains("handBlock(true,\"금융·인증 앱\")") && CoachPoint.blockJs("").contains("handBlock(false)"));
+        for (String y : new String[]{"손동작 켜 줘", "손동작 포인터 켜줘", "자비스 손동작 켜줘요.", "손동작 모드 시작해 줘"}) ok47("손동작: 켜기 말 " + y, CoachPoint.said(y) == 1);
+        for (String y : new String[]{"손동작 꺼 줘", "손동작 포인터 꺼줘", "손동작 그만"}) ok47("손동작: 끄기 말 " + y, CoachPoint.said(y) == -1);
+        for (String y : new String[]{"손동작이 뭐야", "불 켜 줘", "손동작 켜는 법 검색해 줘", "카톡으로 손동작 꺼 줘라고 보내 줘", "", null}) ok47("손동작: 다른 말 " + y, CoachPoint.said(y) == 0);
+    }
+
     /** 1.57 리뷰 읽기 (연락 창구 4ec9): 칸마다 2,000자 · 읽는 일은 전에 한 대로 하지 않음 · 못 찾았으면 '끝났어요'가 아님. */
     private static void v157() throws Exception {
         for (String s : new String[]{"리뷰 확인해서 단점 알려 줘", "리뷰 끝까지 읽고 단점만 알려 줘", "이 상품 후기 요약해 줘", "상품평 어때?", "약관 끝까지 읽어 줘", "공지 내용 알려 줘", "기사 요약해 줘"}) ok47("157 긴 글을 읽는 일: " + s, CoachRead.job(s));
@@ -4546,6 +4586,7 @@ public class CoachTests {
         check("/api/urlapp/ask 부를 수 있음 (1.13~1.24 는 막혔음)", CoachPc.apiAllowed("POST", "/api/urlapp/ask"), "");
         check("작업 보기·답 길", CoachPc.apiAllowed("GET", "/api/jobs/active") && CoachPc.apiAllowed("GET", "/api/job/0123456789ab?after=3&wait=20")
                 && CoachPc.apiAllowed("POST", "/api/agent/answer") && CoachPc.apiAllowed("POST", "/api/job/0123456789ab/stop") && CoachPc.apiAllowed("POST", "/api/mobile_coach/plan"), "");
+        check("손동작 화면은 보기만", CoachPc.apiAllowed("GET", CoachPoint.PATH) && !CoachPc.apiAllowed("POST", CoachPoint.PATH) && !CoachPc.apiAllowed("GET", "/hand/x"), "");
         check("다른 길은 못 부름", !CoachPc.apiAllowed("POST", "/api/reels/publish") && !CoachPc.apiAllowed("GET", "/api/memos") && !CoachPc.apiAllowed("POST", "/api/mobile_coach/../agent/run")
                 && !CoachPc.apiAllowed("GET", "/api/agent/run") && !CoachPc.apiAllowed("POST", "/api/activity/act"), "");
         org.json.JSONArray sa = new org.json.JSONArray(), sb = new org.json.JSONArray(), sc = new org.json.JSONArray();
@@ -4755,6 +4796,7 @@ public class CoachTests {
         v157();
         v158();
         v159();
+        hand();
         v128();
         v129();
         v132();

@@ -788,7 +788,7 @@ def android_string(s):
 def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widget_label=False, widget_alt=False,
                  view_hosts=(), update=False, widget_extra_sizes=0, mic=False, notify=False, hotword=False,
                  voice_icon=False, watch=False, widget_alt_extra=0, widget_alt_scroll=False, alarms=False, car=False,
-                 bt_mic=False, call_mode=False, location=False, feed=0, coach=False):
+                 bt_mic=False, call_mode=False, location=False, feed=0, coach=False, hand=False):
     """cards: None(없음) | "intent"(MacroDroid 가 보내 줌) | "listener"(앱이 직접 알림 읽기).
     widget_label: 첫 위젯에 따로 이름(@string/widget_name)이 있는지. widget_alt: 두 번째 위젯(@string/widget_alt_name)."""
     orient = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(orientation)
@@ -1008,6 +1008,19 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
     if location:
         for perm in ("ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"):
             card_perm += f'\n    <uses-permission android:name="android.permission.{perm}" />'
+    # --hand (코치에만): 손동작 포인터의 카메라. 처음 켤 때 앱이 묻고, 작은 창이 떠 있는 동안만 쓴다. 카메라 없는 기기에도 깔리게.
+    if hand:
+        card_perm += '\n    <uses-permission android:name="android.permission.CAMERA" />'
+        card_perm += "".join(f'\n    <uses-feature android:name="android.hardware.{x}" android:required="false" />' for x in ("camera", "camera.autofocus", "camera.front"))
+        card_parts += f"""
+        <activity
+            android:name="app.jarvis.urlapp.CoachCamActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:taskAffinity="{app_id}.float"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+            android:label="@string/app_name" />"""
     # --mic: 마이크 권한(앱이 처음 쓸 때 묻는다)과 폰의 음성 인식·읽어 주기 서비스를 찾는 허락 (안드로이드 11+)
     queries = ""
     if mic:
@@ -3109,12 +3122,12 @@ def save_registry(home, reg):
 
 EXPLICIT_KEYS = ("name", "icon", "icon_color", "accent", "widget", "widget_param", "cards", "cards_via", "color", "bg", "orientation", "external", "allow_host", "desktop",
                  "fullscreen", "keep_awake", "dark", "id", "update_url", "live", "widget_style", "mic", "widget_sizes", "notify",
-                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location", "feed_widget", "feed_sizes", "coach")
+                 "update_encrypt", "hotword", "hotword_phrase", "voice_icon", "voice_icon_name", "watch", "start_tab", "alarms", "car_bt", "bt_mic", "call_mode", "location", "feed_widget", "feed_sizes", "coach", "hand")
 DEFAULTS = {"orientation": "auto", "external": "browser", "allow_host": [], "desktop": False,
             "fullscreen": False, "keep_awake": False, "dark": "auto", "live": False, "widget_style": "auto", "mic": False, "notify": False,
             "update_encrypt": False, "hotword": False, "hotword_phrase": [], "voice_icon": False, "voice_icon_name": None, "watch": False,
             "start_tab": None, "alarms": False, "car_bt": None, "bt_mic": False, "call_mode": False,
-            "location": False, "feed_widget": None, "feed_sizes": None, "coach": False}
+            "location": False, "feed_widget": None, "feed_sizes": None, "coach": False, "hand": False}
 
 
 def cmd_build(args):
@@ -3344,6 +3357,8 @@ def cmd_build(args):
             cfg["feed_widget"] = {"label": feed[0], "path": feed[1], "rows": FEED_ROWS, "refresh_min": 1}
         if opt["coach"]:  # 모바일 라이브 코치: 서버 /api/mobile_coach/* (자동으로 볼 때 최소 간격 12초)
             cfg["coach"] = {"interval_sec": 12, "max_nodes": 60, "max_steps": 10}
+            if opt["hand"]:  # 손동작 포인터 (/hand 화면이 있을 때만 단추가 보인다)
+                cfg["coach"]["hand"] = True
         if widget_js and refresh_plan[0]:
             cfg["widget_offline"] = True
             cfg["widget_offline_hosts"] = refresh_plan[1]
@@ -3396,7 +3411,7 @@ def cmd_build(args):
                                                                   car=bool(car_bt), bt_mic=bt_mic, call_mode=call_mode,
                                                                   location=bool(opt["location"]),
                                                                   feed=len(feed_sizes or FEED_SIZES_DEFAULT) if widget_js and feed else 0,
-                                                                  coach=bool(opt["coach"])),
+                                                                  coach=bool(opt["coach"]), hand=bool(opt["coach"] and opt["hand"])),
                                                      encoding="utf-8")
 
         say("APK 만드는 중")
@@ -3530,6 +3545,10 @@ def cmd_build(args):
             "자동 코칭 POST /api/mobile_coach/analyze (화면이 바뀌면 12초 간격), 시키기 /command → /plan 최대 10번. "
             "금융·결제·인증서·비밀번호 앱은 읽지도 보내지도 시키지도 않음(0바이트), 카톡·텔레그램·문자는 평소 보지 않고 직접 시킨 카톡 보내기만, "
             "비밀번호 칸은 비워 보내고 입력 안 함, 결제·전송·삭제 같은 버튼은 확인 카드 승인 뒤에만. 사이트의 window.urlappMobileControl(command)")
+    if opt["coach"] and opt["hand"]:
+        say("  손동작 포인터: 있음 (CAMERA 권한이 늘어난다 — 처음 켤 때 폰이 묻는다. 말풍선의 [🖐 손동작 켜기]나 '손동작 켜 줘'로 켜고, "
+            "사이트의 /hand?float=1 을 작은 창에 띄운 동안만 카메라가 켜진다. 금융·인증 앱과 비밀번호 칸에서는 카메라를 멈추고 누르지 않으며, "
+            "보내기·삭제·결제 같은 단추는 확인 카드를 손가락으로 승인해야 누른다)")
     if opt["location"]:
         say("  현재 위치: 있음 (앱을 쓰는 동안만 — 사이트가 처음 물을 때 폰이 위치 권한을 한 번 묻는다. 자기 사이트의 "
             "navigator.geolocation·window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy} 또는 {error}, 한 번 재고 끝"
@@ -4597,6 +4616,21 @@ def cmd_selftest(args):
                   and "FOREGROUND_SERVICE_LOCATION" not in mfcl and "assets/urlapp-location.js" in namescl
                   and cfgcl.get("location") is True and re.search(no_exp_co, block(mfcl, "app.jarvis.urlapp.UpdateActivity")) is not None,
                   sorted(set(perms_cl) ^ set(perms_co)))
+            # --hand (손동작 포인터): 켠 앱에만 카메라 권한·허락 창이 있고, 켜지 않은 코치는 그대로
+            build(base + "/coachhand", "--no-fetch", "--coach", "--hand")
+            recch = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/coachhand"))
+            mfch = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", recch["apk"]], tmp_home, "xmltree")
+            with zipfile.ZipFile(recch["apk"]) as z:
+                cfgch = json.loads(z.read("assets/urlapp.json"))
+            perms_ch = re.findall(r'E: uses-permission[^\n]*\n\s+A: [^\n]*name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mfch)
+            check("코치 + 손동작: 늘어난 권한은 카메라 하나뿐(카메라 서비스 없음)·허락 창·카메라 없는 기기도 됨. 켜지 않은 코치엔 카메라 없음",
+                  set(perms_ch) - set(perms_co) == {"android.permission.CAMERA"} and set(perms_co) <= set(perms_ch)
+                  and "FOREGROUND_SERVICE_CAMERA" not in mfch and 'android.hardware.camera"' in mfch
+                  and re.search(no_exp_co, block(mfch, "app.jarvis.urlapp.CoachCamActivity")) is not None
+                  and cfgch["coach"].get("hand") is True
+                  and "android.permission.CAMERA" not in mfco and "CoachCamActivity" not in mfco and "hand" not in cfgco["coach"]
+                  and "android.permission.CAMERA" not in mfcl,
+                  sorted(set(perms_ch) ^ set(perms_co)))
             check("코치: 접근성 설명에 막는 앱·비밀번호·승인 안내 (설정 화면에서 찰스님이 읽는 글)",
                   all(w in strco for w in ("은행", "비밀번호", "카카오톡", "승인")), "")
             check("코치가 없는 앱(자비스 버스·통화·위치 앱)엔 접근성 서비스·코치 없음",
@@ -4819,6 +4853,10 @@ def build_parser():
                    help="모바일 라이브 코치 (따로 만드는 '코치 앱'용 — 접근성 서비스): 화면 위 작은 얼굴 버블, 보고 있는 앱 화면을 "
                         "자기 사이트의 /api/mobile_coach/analyze 로 보내 팁(글자 말풍선), 🎙 시키기 → /command·/plan 으로 앱 열기·누르기·입력. "
                         "금융·결제·인증·비밀번호 앱은 폰에서 먼저 막고(0바이트), 위험 버튼은 확인 카드 승인 뒤에만. 주 앱(자비스)에는 넣지 않는다")
+    b.add_argument("--hand", action=argparse.BooleanOptionalAction, default=None,
+                   help="손동작 포인터 (--coach 에만, 기본 끔): CAMERA 권한을 넣고 사이트의 /hand?float=1 을 코치의 작은 창에 띄워 손으로 점을 "
+                        "움직이고 누른다. 카메라 그림·손 좌표는 적지도 보내지도 않는다. 은행 앱이 카메라 권한이 늘어난 접근성 앱을 "
+                        "의심할 수 있어 따로 켜는 옵션으로 둔다")
     b.add_argument("--location", action=argparse.BooleanOptionalAction, default=None,
                    help="현재 위치 한 번 (앱을 쓰는 동안만, 처음 쓸 때 위치 권한을 묻는다): 사이트의 navigator.geolocation·"
                         "window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy}. --call-mode 와 같이 쓰면 통화 질문에 "

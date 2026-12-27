@@ -85,6 +85,11 @@ final class CoachFloat implements CoachJarvisWeb.Page {
         return up;
     }
 
+    /** 지금 화면에서 차지한 자리 (숨어 있거나 안 떠 있으면 null). */
+    android.graphics.Rect at() {
+        return !up || hidden || lp == null ? null : new android.graphics.Rect(lp.x, lp.y, lp.x + lp.width, lp.y + lp.height);
+    }
+
     // ---------- 뜨고 지기 ----------
 
     /** 띄우고 바로 듣는다. 이미 떠 있으면 답은 그대로 두고 펴서 다시 듣는다. */
@@ -639,6 +644,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
     private void mission(CoachJarvis.Msg m) {
         if (hidden) {
             CoachLog.add(s, "자비스", "말풍선의 부탁(누르는 일)이 왔지만 숨어 있는 때라 하지 않음");
+            if (page != null) page.js(CoachJarvis.missionJs(s.money() ? "money" : hold || hand ? "not_front" : "busy"), null);
             return;
         }
         String no = CoachJarvis.mission(m, SystemClock.elapsedRealtime(), userAt);
@@ -646,7 +652,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
             userAt = 0;
             if (typing) release();
             fold(); // 단추를 가리지 않게 접는다 (누르는 동안은 아예 숨고, 끝나면 접힌 채로 다시 보인다)
-        }
+        } else if (page != null) page.js(CoachJarvis.missionJs(s.missionNo), null);
     }
 
     /** 연 앱이 보이게 윗줄만 남긴다. */

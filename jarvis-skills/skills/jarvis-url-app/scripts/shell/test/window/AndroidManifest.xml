@@ -5,6 +5,7 @@
     <application>
         <activity android:name="app.jarvis.urlapp.CoachJarvisActivity" android:launchMode="singleTask" />
         <activity android:name="app.jarvis.urlapp.CoachFloatActivity" android:launchMode="singleTask" />
+        <activity android:name="app.jarvis.urlapp.CoachCamActivity" />
         <activity android:name="app.jarvis.urlapp.UpdateActivity" />
         <activity android:name="app.jarvis.urlapp.MainActivity" />
     </application>

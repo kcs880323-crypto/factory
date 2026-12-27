@@ -771,6 +771,7 @@ public class CoachService extends AccessibilityService {
         showFace();
         refreshRing();
         lookJarvis(); // 1.56
+        lookHand();
     }
 
     private boolean snoozed() {
@@ -802,6 +803,7 @@ public class CoachService extends AccessibilityService {
             main.postDelayed(teachLook, 300);
         }
         long now = System.currentTimeMillis();
+        if (pointer != null) pointer.changed(type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isIme(pkg) ? pkg : null); // 손동작: 막을 화면이면 카메라부터 멈춘다
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !pkg.equals(fgPkg) && !isIme(pkg)) {
             fgPkg = pkg;
             onForeground();
@@ -1678,6 +1680,17 @@ public class CoachService extends AccessibilityService {
         if (!fromTip && bookTail != null && !bookTail.isEmpty() && System.currentTimeMillis() - bookTailAt < 180_000 && CoachPc.yes(text)) { // 1.44 '새 예약은 할까요?'에 '응'
             beginMore(text);
             startBook(bookTail);
+            return;
+        }
+        if (handOn(this) && CoachPoint.said(text) != 0) { // '손동작 켜 줘'·'손동작 꺼 줘'
+            final boolean yes = CoachPoint.said(text) > 0;
+            log("길", "손동작 " + (yes ? "켜기" : "끄기"));
+            afterTask(text, yes ? "🖐 손동작을 켭니다" : "🖐 손동작을 껐어요");
+            ui(() -> {
+                hideBalloon();
+                refreshRing();
+                pointer(yes);
+            });
             return;
         }
         kakaoTried = false;
@@ -4369,7 +4382,10 @@ public class CoachService extends AccessibilityService {
 
     /** 화면의 한 점에 있는 가장 안쪽 노드 (bounds 로만 누를 때 그 자리의 글자를 보려고). */
     private AccessibilityNodeInfo nodeAt(int x, int y) {
-        AccessibilityNodeInfo root = appRoot();
+        return nodeAt(appRoot(), x, y);
+    }
+
+    private AccessibilityNodeInfo nodeAt(AccessibilityNodeInfo root, int x, int y) {
         if (root == null) return null;
         AccessibilityNodeInfo best = null;
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
@@ -7358,10 +7374,13 @@ public class CoachService extends AccessibilityService {
      * 1.59 말풍선이 부탁한 '누르는 일'(mission, 연락 창구 20261227-143851-server-0309): 🎙 시키기로 그 말을 하신 것과 같게.
      * no = 못 받는 까닭(CoachJarvis.mission). 금융·결제 앱 차단과 확인 카드는 시키기의 것을 그대로 지난다.
      */
+    String missionNo = ""; // 바로 앞 부탁을 못 받은 까닭 (말풍선에 알린다)
+
     boolean mission(CoachJarvis.Msg m, String no, long wait) {
         if (no.isEmpty() && !on(this)) no = "off";
         if (no.isEmpty() && (planRunning || confirmQ != null || teaching)) no = "busy";
         if (no.isEmpty() && money()) no = "money";
+        missionNo = no;
         if (!no.isEmpty()) {
             log("자비스", "말풍선의 부탁(누르는 일)을 받지 않음 — " + no);
             if (no.equals("money")) showMessage("🔒 보호 중", "금융·결제·인증 앱은 대신 누르지 않아요.", false);
@@ -7457,6 +7476,260 @@ public class CoachService extends AccessibilityService {
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         if (floating != null) floating.turned(); // 화면을 돌리거나 접고 펴심
+        if (pointer != null) pointer.turned();
+    }
+
+    // ---------- 손동작 포인터 (--hand 로 만든 앱에만. 연락 창구 20261227-172353-server-667d) ----------
+
+    private LinearLayout rowHand;
+    private TextView pillHand;
+    CoachPointer pointer;
+
+    /** 카메라 권한을 넣어 만든 앱인지. */
+    static boolean handBuilt(Context c) {
+        JSONObject cfg = CoachApi.config(c);
+        return cfg != null && cfg.optBoolean("hand", false);
+    }
+
+    /** 단추를 보일지: 그렇게 만든 앱이고, 자비스 PC 에 화면(/hand)이 있을 때. */
+    static boolean handOn(Context c) {
+        return handBuilt(c) && prefs(c).getBoolean("hand_page", false);
+    }
+
+    static void handSeen(Context c, boolean there) {
+        if (prefs(c).getBoolean("hand_page", false) != there) prefs(c).edit().putBoolean("hand_page", there).apply();
+    }
+
+    /** 켜고 끄기 (단추·말). 하던 일·확인 카드·금융 앱 위에서는 켜지 않는다. */
+    void pointer(boolean yes) {
+        if (!yes) {
+            if (pointer != null) pointer.close("찰스님이 끔");
+            hideBalloon();
+            return;
+        }
+        if (!handOn(this) || confirmQ != null || planRunning || teaching || away()) return;
+        if (money()) {
+            pointerNote("금융·결제·인증 앱 위에서는 손동작도 쉬어요. 다른 화면에서 켜 주세요.");
+            return;
+        }
+        hideBalloon();
+        if (pointer == null) pointer = new CoachPointer(this);
+        pointer.start();
+    }
+
+    void pointerNote(String text) {
+        ui(() -> showMessage("🖐 손동작", text, false));
+    }
+
+    /** 손동작을 끄면 그 손동작이 띄운 확인 카드도 거둔다. */
+    void pointerOff() {
+        if (handAsking) answerConfirm(false);
+    }
+
+    int[] screen() {
+        return screenSize();
+    }
+
+    /** 코치가 대신 누르는 중인지 (찰스님의 손가락과 가르기 위해). */
+    boolean pressing() {
+        return System.currentTimeMillis() <= handTill;
+    }
+
+    private volatile boolean handAsking; // 손동작이 띄운 확인 카드
+
+    /** 코치의 얼굴·말풍선·카톡 카드·답 창이 그 네모를 가리는지. */
+    boolean pointHidden(Rect r) {
+        for (int i = 0; i < 4; i++) {
+            Rect m = mineRect(i);
+            if (m != null && Rect.intersects(m, r)) return true;
+        }
+        return false;
+    }
+
+    private Rect mineRect(int i) {
+        if (i == 3) return floating == null ? null : floating.at();
+        View v = mine(i);
+        if (v == null || v.getParent() == null || v.getVisibility() != View.VISIBLE) return null;
+        int[] at = new int[2];
+        v.getLocationOnScreen(at);
+        return new Rect(at[0], at[1], at[0] + v.getWidth(), at[1] + v.getHeight());
+    }
+
+    /** 보이는 앱 중에 카메라를 멈춰야 할 것이 있으면 그 이름, 없으면 "". */
+    String pointBlock() {
+        if (away()) return "잠금 화면";
+        try {
+            List<AccessibilityNodeInfo> roots = new ArrayList<>();
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r != null) roots.add(r);
+            }
+            if (roots.isEmpty() && appRoot() != null) roots.add(appRoot());
+            for (AccessibilityNodeInfo r : roots) {
+                String pkg = str(r.getPackageName()), b = CoachPoint.block(pkg, label(pkg), false);
+                if (!b.isEmpty()) return b;
+            }
+            for (AccessibilityNodeInfo r : roots) if (password(r)) return CoachPoint.block("", "", true);
+        } catch (RuntimeException ignored) {
+            // 화면이 바뀌는 중 — 다음에 다시 본다
+        }
+        return "";
+    }
+
+    private boolean password(AccessibilityNodeInfo root) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        for (int seen = 0; !q.isEmpty() && seen < 600; seen++) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            if (n.isPassword()) return true;
+            kids(q, n);
+        }
+        return false;
+    }
+
+    /** 그 자리의 맨 위 창 (제 창은 빼고). 없으면 null. */
+    private AccessibilityWindowInfo windowAt(int x, int y) {
+        Rect r = new Rect();
+        for (AccessibilityWindowInfo w : getWindows()) { // 위에 있는 것부터
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+            w.getBoundsInScreen(r);
+            if (r.contains(x, y)) return w;
+        }
+        return null;
+    }
+
+    /** 손동작으로 그 자리를 누르거나 넘겨도 되는지. 안 되면 까닭, 되면 "" (root[0] = 그 창). */
+    private String pointGate(int x, int y, AccessibilityNodeInfo[] root) {
+        if (confirmQ != null) return "확인 카드는 손가락으로 눌러 주세요";
+        if (planRunning) return "시키신 일을 하는 중이에요";
+        if (pointer == null || !pointer.up) return "손동작이 꺼져 있어요";
+        Rect at = new Rect(x, y, x + 1, y + 1), own = pointer.at();
+        if (own != null && Rect.intersects(own, at) || pointHidden(at)) return "자비스 창은 손가락으로 눌러 주세요";
+        String b = pointBlock();
+        if (!b.isEmpty()) return b + "에서는 누르지 않아요";
+        AccessibilityWindowInfo w = windowAt(x, y);
+        if (w != null && w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) return "자판은 손가락으로 눌러 주세요";
+        AccessibilityNodeInfo r = w == null ? null : w.getRoot();
+        if (r == null) return "화면을 읽을 수 없어 누르지 않았어요";
+        String pkg = str(r.getPackageName());
+        if (CoachPolicy.blockedForControl(pkg, label(pkg), "")) return "보호하는 앱이라 누르지 않아요";
+        if (CoachPoint.system(pkg)) return "허락·설치 창은 손가락으로 눌러 주세요";
+        root[0] = r;
+        return "";
+    }
+
+    /** 손동작의 누르기 하나 (손동작 스레드에서). 눌렀으면 "", 아니면 까닭. name[0] = 화면에 돌려줄 단추 이름. */
+    String pointPress(double px, double py, String[] name) {
+        int[] z = screenSize();
+        int x = CoachPoint.px(px, z[0]), y = CoachPoint.px(py, z[1]);
+        AccessibilityNodeInfo[] root = {null};
+        String no = pointGate(x, y, root);
+        if (!no.isEmpty()) return no;
+        String pkg = str(root[0].getPackageName());
+        String[] t = pointWords(root[0], x, y);
+        name[0] = CoachPoint.name(pkg, label(pkg), t[0]);
+        boolean ask = CoachPoint.ask(pkg, label(pkg), t[0], t[1]);
+        if (!ask && !t[0].isEmpty()) { // 예약의 마지막 누르기도 확인 카드로
+            Screen now = capture("", true);
+            ask = now != null && now.nodes != null && CoachBook.bookingPress(t[0], CoachBook.screenText(now.nodes));
+        }
+        if (ask) {
+            if (!pointConfirm(name[0].isEmpty() ? "이 단추" : "'" + name[0] + "'")) return "승인하지 않으셔서 누르지 않았어요";
+            root[0] = null;
+            no = pointGate(x, y, root);
+            if (!no.isEmpty()) return no;
+            if (!pkg.equals(str(root[0].getPackageName())) || !java.util.Arrays.equals(t, pointWords(root[0], x, y))) return "그사이 화면이 바뀌어서 누르지 않았어요";
+        }
+        Path p = new Path();
+        p.moveTo(x, y);
+        return pointGesture(p, 60, "누르지 못했어요", "눌렀는데 확인이 늦어요. 화면을 봐 주세요");
+    }
+
+    /** {그 자리 단추의 글, 그것과 그것을 품은 누르는 칸의 글 전부}. */
+    private String[] pointWords(AccessibilityNodeInfo root, int x, int y) {
+        AccessibilityNodeInfo n = nodeAt(root, x, y), c = n;
+        while (c != null && !c.isClickable()) c = c.getParent();
+        if (n == null) return new String[]{"", ""};
+        String own = (str(n.getText()) + " " + str(n.getContentDescription())).trim();
+        if (own.isEmpty() && c != null) own = (str(c.getText()) + " " + str(c.getContentDescription())).trim();
+        return new String[]{own, (texts(n) + (c == null || c == n ? "" : texts(c))).trim()};
+    }
+
+    /** 손동작의 넘기기 하나. */
+    String pointSwipe(double px, double py, double dy) {
+        int[] z = screenSize(), w = CoachPoint.swipe(px, py, dy, z[0], z[1]);
+        if (w == null) return "너무 짧아요";
+        String no = pointGate(w[0], w[1], new AccessibilityNodeInfo[1]);
+        if (!no.isEmpty()) return no;
+        Path p = new Path();
+        p.moveTo(w[0], w[1]);
+        p.lineTo(w[0], w[2]);
+        return pointGesture(p, 220, "넘기지 못했어요", "넘겼는데 확인이 늦어요");
+    }
+
+    /** 됐으면 "", 폰이 거절했으면 fail, 보냈는데 답이 없으면 late (못 눌렀다고 하면 두 번 누르시게 된다). */
+    private String pointGesture(Path p, long ms, String fail, String late) {
+        CoachPointer c = pointer;
+        if (c == null) return fail;
+        final String[] end = {late};
+        CountDownLatch done = new CountDownLatch(1);
+        c.own(ms + 3500);
+        boolean sent = dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription d) {
+                end[0] = "";
+                done.countDown();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription d) {
+                end[0] = fail;
+                done.countDown();
+            }
+        }, main);
+        try {
+            if (sent) done.await(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        c.own(0);
+        return sent ? end[0] : fail;
+    }
+
+    /** 손동작이 위험한 단추를 가리킴 → 지금 쓰는 확인 카드. 카드가 떠 있는 동안 손동작 누르기는 모두 막혀 손가락으로만 승인된다. */
+    private boolean pointConfirm(String what) {
+        if (face == null) return false; // 카드를 띄울 자리가 없음
+        ArrayBlockingQueue<Boolean> q = new ArrayBlockingQueue<>(1);
+        handAsking = true;
+        confirmQ = q;
+        ui(() -> {
+            confirmLook = new String[]{"🖐 손동작 확인", "누르기 승인"};
+            showConfirm("손동작으로 " + what + "을(를) 누르려고 하세요.\n맞으면 손가락으로 [누르기 승인]을 눌러 주세요.", false);
+            confirmLook = null;
+        });
+        Boolean r = null;
+        try {
+            r = q.poll(CONFIRM_WAIT_S, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        CountDownLatch gone = new CountDownLatch(1);
+        ui(() -> {
+            if (confirmQ == q) confirmQ = null; // 묻는 중에는 말풍선이 안 닫힌다. 그사이 온 손동작은 CoachPointer 의 busy 가 막는다
+            hideBalloon();
+            refreshRing();
+            gone.countDown();
+        });
+        try {
+            gone.await(1, TimeUnit.SECONDS);
+            Thread.sleep(250); // 카드가 화면에서 사라질 때까지
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        handAsking = false;
+        return Boolean.TRUE.equals(r);
     }
 
     /** 상태 답이 올 때마다 (CoachApi). */
@@ -7483,7 +7756,29 @@ public class CoachService extends AccessibilityService {
         jarvisLookAt = now;
         try {
             net.execute(() -> {
-                if (!CoachApi.get(getApplicationContext(), "/api/mobile_coach/status").ok()) jarvisLookAt = System.currentTimeMillis() - 570_000; // 못 닿았으면 30초 뒤부터 다시
+                boolean here = CoachApi.get(getApplicationContext(), "/api/mobile_coach/status").ok();
+                if (!here) jarvisLookAt = System.currentTimeMillis() - 570_000; // 못 닿았으면 30초 뒤부터 다시
+            });
+        } catch (RuntimeException ignored) {
+            // 끝나는 중
+        }
+    }
+
+    private volatile long handLookAt;
+
+    /** 손동작 화면이 자비스에 있는지 (10분에 한 번, 못 닿았으면 30초 뒤부터 다시). 카메라 권한을 넣어 만든 앱에서만. */
+    private void lookHand() {
+        long now = System.currentTimeMillis();
+        if (!handBuilt(this) || now - handLookAt < 600_000) return;
+        handLookAt = now;
+        try {
+            net.execute(() -> {
+                int code = CoachApi.get(getApplicationContext(), CoachPoint.PATH).code;
+                if (code == 200 || code == 404) handSeen(getApplicationContext(), code == 200);
+                else handLookAt = System.currentTimeMillis() - 570_000;
+                if (code == 200) ui(() -> {
+                    if (rowHand != null && rowMain != null && rowMain.getVisibility() == View.VISIBLE) rowHand.setVisibility(View.VISIBLE);
+                });
             });
         } catch (RuntimeException ignored) {
             // 끝나는 중
@@ -7501,7 +7796,7 @@ public class CoachService extends AccessibilityService {
     }
 
     /** 앞에 있는 앱이 금융·결제·인증 앱인지 (말·채팅도 막는 앱). */
-    private boolean money() {
+    boolean money() {
         String p = currentPkg();
         return CoachPolicy.sensitive(p, label(p)) || p.isEmpty() && !fgPkg.isEmpty() && CoachPolicy.sensitive(fgPkg, label(fgPkg));
     }
@@ -7644,6 +7939,12 @@ public class CoachService extends AccessibilityService {
         rowJarvis = row(); // 1.56 자비스에게 묻기: 🎙 시키기(흰 단추)와 헷갈리지 않게 보라색 한 줄
         rowJarvis.addView(pill("🗣 자비스에게 묻기", Color.WHITE, Color.rgb(124, 58, 237), v -> openJarvis("단추")));
         balloon.addView(rowJarvis);
+        if (handBuilt(this)) { // 손동작 포인터 (--hand 로 만든 앱에만)
+            rowHand = row();
+            pillHand = pill("🖐 손동작 켜기", ink, soft, v -> pointer(pointer == null || !pointer.up));
+            rowHand.addView(pillHand);
+            balloon.addView(rowHand);
+        }
         rowDo = row(); // 1.15 팁이 할 일을 말하면 [▶ 이대로 해 줘] — 방법만 알려 주고 멈추지 않게
         rowDo.addView(pill("▶ 이대로 해 줘", Color.WHITE, Color.rgb(37, 99, 235), v -> doTip()));
         balloon.addView(rowDo);
@@ -7769,7 +8070,12 @@ public class CoachService extends AccessibilityService {
         rowMain.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
         rowMain2.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
         rowJarvis.setVisibility("main".equals(mode) && !jarvisPath(this).isEmpty() ? View.VISIBLE : View.GONE);
+        if (rowHand != null) {
+            rowHand.setVisibility("main".equals(mode) && handOn(this) ? View.VISIBLE : View.GONE);
+            pillHand.setText(pointer != null && pointer.up ? "🖐 손동작 끄기" : "🖐 손동작 켜기");
+        }
         lookJarvis();
+        lookHand();
         rowConfirm.setVisibility("confirm".equals(mode) ? View.VISIBLE : View.GONE);
         rowRun.setVisibility("run".equals(mode) ? View.VISIBLE : View.GONE);
         rowTeach.setVisibility("teach".equals(mode) ? View.VISIBLE : View.GONE);
@@ -9800,11 +10106,16 @@ public class CoachService extends AccessibilityService {
         unlocked = new android.content.BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
+                if (i != null && Intent.ACTION_SCREEN_OFF.equals(i.getAction())) { // 손동작: 화면이 꺼지면 카메라도
+                    if (pointer != null) pointer.close("화면이 꺼짐");
+                    return;
+                }
                 if (notesWaiting) main.postDelayed(CoachService.this::showNotes, 300);
             }
         };
         android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_USER_PRESENT);
         f.addAction(Intent.ACTION_SCREEN_ON);
+        if (handBuilt(this)) f.addAction(Intent.ACTION_SCREEN_OFF);
         try {
             registerReceiver(unlocked, f);
         } catch (RuntimeException e) {
@@ -10160,6 +10471,7 @@ public class CoachService extends AccessibilityService {
 
     private void removeOverlay() {
         if (floating != null) floating.close();
+        if (pointer != null) pointer.close("");
         main.removeCallbacks(autoHide);
         main.removeCallbacks(settle);
         main.removeCallbacks(noteHide);

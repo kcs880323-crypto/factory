@@ -258,6 +258,12 @@ final class CoachJarvis {
         return userAt <= 0 || now < userAt || now - userAt > JUST_MS ? "old" : "";
     }
 
+    /** 못 받은 까닭을 말풍선에 알리는 말 (연락 창구 d903). 화면에 그 함수가 없으면 아무 일도 없다. */
+    static String missionJs(String no) {
+        String r = no.equals("old") ? "late" : no.equals("money") ? "blocked_app" : no;
+        return "(function(){try{if(typeof window.coachMission==='function')window.coachMission({ok:false,reason:" + quote(r) + "});}catch(e){}})()";
+    }
+
     private static final String PACKAGE = "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+";
 
     /** 화면이 보낸 알림. 모르는 것은 null. */

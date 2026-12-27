@@ -401,6 +401,7 @@ public class FloatTest {
         post(String.format(LINE, "300", "false"));
         post(KIA);
         assertEquals(1, jobs);
+        assertEquals("받았으면 까닭 없음", "", why());
         assertTrue("접는다", folded());
         post(KIA);
         assertEquals("한 번 말씀에 한 번만", 1, jobs);
@@ -410,12 +411,22 @@ public class FloatTest {
         assertEquals("다시 누르시면 또", 2, jobs);
     }
 
+    /** 화면에 알린 '못 받은 까닭' 가운데 마지막 (없으면 ""). */
+    String why() {
+        for (int i = web().scripts.size() - 1; i >= 0; i--) {
+            String x = web().scripts.get(i);
+            if (x.contains("coachMission({")) return x.replaceAll(".*reason:\"([a-z_]*)\".*", "$1");
+        }
+        return "";
+    }
+
     @Test
     public void 부탁을_받지_않는_때() throws Exception {
         ready();
         talk();
         post(String.format(LINE, "300", "false"));
         post(KIA.replace("com.kia.oneapp.kr", "com.kakaobank.channel"));
+        assertEquals("까닭도 알린다", "blocked_app", why());
         post(KIA.replace("com.kia.oneapp.kr", "../x"));
         assertEquals("금융 앱·이상한 앱", 0, jobs);
         WindowTest.field(CoachService.class, "fgPkg").set(s, "com.kbstar.kbbank");
@@ -424,22 +435,26 @@ public class FloatTest {
         idle(600);
         post(KIA);
         assertEquals("숨은 뒤에도", 0, jobs);
+        assertEquals("blocked_app", why());
         WindowTest.field(CoachService.class, "fgPkg").set(s, "com.example.news");
         WindowTest.field(CoachService.class, "planRunning").set(s, true);
         post(KIA);
         idle(600);
         post(KIA);
         assertEquals("다른 일을 하는 동안", 0, jobs);
+        assertEquals("busy", why());
         WindowTest.field(CoachService.class, "planRunning").set(s, false);
         idle(600);
         CoachService.prefs(app).edit().putBoolean("on", false).apply();
         post(KIA);
         assertEquals("코치가 꺼짐", 0, jobs);
+        assertEquals("off", why());
         CoachService.prefs(app).edit().putBoolean("on", true).apply();
         assertFalse(folded());
         idle(CoachJarvis.JUST_MS);
         post(KIA);
         assertEquals("말씀하신 지 오래됨", 0, jobs);
+        assertEquals("late", why());
         s.floating.close();
         post(KIA);
         assertEquals("닫은 뒤", 0, jobs);

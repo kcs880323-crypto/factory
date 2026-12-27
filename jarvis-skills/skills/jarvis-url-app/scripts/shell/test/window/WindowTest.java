@@ -82,6 +82,11 @@ public class WindowTest {
         }
 
         @Implementation
+        protected String getUrl() {
+            return loads.isEmpty() ? null : loads.get(loads.size() - 1);
+        }
+
+        @Implementation
         protected void addJavascriptInterface(Object o, String n) {
             bridge.put(n, o);
         }
