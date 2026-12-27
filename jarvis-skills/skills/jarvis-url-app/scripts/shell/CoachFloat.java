@@ -64,6 +64,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
     private boolean hearing;
     private String heard = "", waiting = ""; // waiting = 다 들었지만 아직 화면에 못 넘긴 말
     private long waitingAt, openedAt, loginAt;
+    private long userAt; // 1.59 찰스님이 마지막으로 말씀하시거나 이 창을 누르신 때 (mission 에 한 번 쓰면 0)
 
     private boolean hold, hand, hidden, typing; // hold = 허락 창·파일 창이 떠 있음, hand = 코치의 손짓이 지나가는 중
     private boolean low = true;                 // 아래에 붙여 둠
@@ -110,7 +111,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
         cardUp = mini = hold = hand = hidden = typing = false;
         kb = -1;
         insetKb = lastMax = 0;
-        loginAt = 0;
+        loginAt = userAt = 0;
         root = new Box(s);
         buildPill();
         pill("자비스가 듣는 중…", false, false);
@@ -195,7 +196,8 @@ final class CoachFloat implements CoachJarvisWeb.Page {
     /** 숨길 때인지 다시 보고 창에 반영한다. */
     void sync() {
         if (!up) return;
-        boolean hide = hold || hand || s.floatAside();
+        boolean aside = s.floatAside(), hide = hold || hand || aside;
+        if (page != null) page.quiet(hearing || aside || CoachService.askMic); // 1.59 말씀하실 때·숨은 동안은 소리도 멈춤
         if (hide && !hidden && typing) release();
         hidden = hide;
         int f = lp.flags;
@@ -308,6 +310,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
                 if (typing) release();
                 return true;
             }
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) userAt = SystemClock.elapsedRealtime();
             return super.dispatchTouchEvent(e);
         }
 
@@ -489,6 +492,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
 
     @Override
     public void loaded() {
+        sync();
         tellHeard();
         flush();
     }
@@ -587,6 +591,12 @@ final class CoachFloat implements CoachJarvisWeb.Page {
     public void said(CoachJarvis.Msg m) {
         if (!up) return;
         switch (m.type) {
+            case "asked":
+                if (typing) userAt = SystemClock.elapsedRealtime(); // 자판의 엔터로 물으심
+                break;
+            case "mission":
+                mission(m);
+                break;
             case "ready":
                 tellHeard();
                 flush();
@@ -608,6 +618,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
                 if (!CoachFloatActivity.finishEar()) {
                     hearing = false;
                     CoachFloatActivity.stopEar();
+                    sync();
                     tellHeard();
                 }
                 break;
@@ -620,7 +631,21 @@ final class CoachFloat implements CoachJarvisWeb.Page {
             case "close":
                 close();
                 break;
-            default: // asked · state: 화면이 스스로 보여 준다
+            default: // state: 화면이 스스로 보여 준다
+        }
+    }
+
+    /** 1.59 말풍선이 부탁한 '누르는 일' — 🎙 시키기와 같은 길. 찰스님이 방금 말씀하시거나 누르셨을 때 한 번만. */
+    private void mission(CoachJarvis.Msg m) {
+        if (hidden) {
+            CoachLog.add(s, "자비스", "말풍선의 부탁(누르는 일)이 왔지만 숨어 있는 때라 하지 않음");
+            return;
+        }
+        String no = CoachJarvis.mission(m, SystemClock.elapsedRealtime(), userAt);
+        if (s.mission(m, no, 0)) {
+            userAt = 0;
+            if (typing) release();
+            fold(); // 단추를 가리지 않게 접는다 (누르는 동안은 아예 숨고, 끝나면 접힌 채로 다시 보인다)
         }
     }
 
@@ -702,6 +727,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
         if (!up || !waiting.isEmpty()) return;
         hearing = true;
         heard = "";
+        sync(); // 소리부터 멈추고 듣는다
         pillFix.setVisibility(View.GONE);
         if (!cardUp) pill("자비스가 듣는 중…", false, false);
         tellHeard();
@@ -727,6 +753,8 @@ final class CoachFloat implements CoachJarvisWeb.Page {
             deaf(0);
             return;
         }
+        userAt = SystemClock.elapsedRealtime();
+        sync();
         CoachLog.add(s, "자비스", "말씀을 들음 (" + said.length() + "자, 창이 뜬 지 " + (SystemClock.elapsedRealtime() - openedAt) / 1000 + "초)");
         waiting = said;
         waitingAt = SystemClock.elapsedRealtime();
@@ -746,6 +774,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
     void deaf(int error) {
         hearing = false;
         if (!up) return;
+        sync();
         tellHeard(); // coachHear({on:false})
         boolean quiet = error == 0 || error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
         CoachLog.add(s, "자비스", quiet ? "말씀이 없었음" : "듣지 못함 (" + error + ")");

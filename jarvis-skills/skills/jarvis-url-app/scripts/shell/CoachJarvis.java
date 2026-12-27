@@ -20,6 +20,8 @@ final class CoachJarvis {
     static final String FLOAT = "jarvis_bubble_float"; // 1.58 떠 있는 작은 창의 화면 주소 (예: "/coach?float=1", 빈 글 = 전처럼 투명한 창)
     static final String RAW = "UrlAppCoachHost"; // 폰이 넣는 통로의 진짜 이름 (아래 열쇠가 있어야 듣는다)
     static final long TWICE_MS = 300;
+    static final String CAN = "&can=mission"; // 1.59 이 판이 받는 새 신호 (연락 창구 20261227-143851-server-0309. 여럿이면 a,b)
+    static final long JUST_MS = 90_000;       // 1.59 mission 은 찰스님이 말씀하시거나 누르신 뒤 이만큼 안에만 (답을 만드는 동안 포함)
 
     // ---------- 두 번 누르기 ----------
 
@@ -59,7 +61,7 @@ final class CoachJarvis {
             hash = p.substring(h);
             p = p.substring(0, h);
         }
-        return origin + p + (p.contains("?") ? "&" : "?") + "theme=" + (dark ? "dark" : "light") + (blur ? "&blur=1" : "") + hash;
+        return origin + p + (p.contains("?") ? "&" : "?") + "theme=" + (dark ? "dark" : "light") + (blur ? "&blur=1" : "") + CAN + hash;
     }
 
     /** 1.58 떠 있는 창의 주소: 처음 높이(max, CSS px)를 붙인다. 뒤 흐리기는 쓰지 않는다 (뒤 화면을 쓰셔야 하므로). */
@@ -140,7 +142,7 @@ final class CoachJarvis {
 
     /** 1.58 주소와 같이 온 앱 주소(app)를 그 앱으로 바로 열어도 되는지: 지도·유튜브 같은 앱 주소만. 웹·intent·폰 안의 파일은 아니다. */
     static boolean app(String origin, Msg m) {
-        return m != null && !m.app.isEmpty() && link(origin, m.app).equals("app") && (m.pkg.isEmpty() || m.pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+"));
+        return m != null && !m.app.isEmpty() && link(origin, m.app).equals("app") && (m.pkg.isEmpty() || m.pkg.matches(PACKAGE));
     }
 
     // ---------- 1.58 떠 있는 창의 자리 (모두 화면의 점) ----------
@@ -218,6 +220,46 @@ final class CoachJarvis {
         return JSONObject.quote(s).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
     }
 
+    // ---------- 1.59 소리 (🔊 를 켜 두셨으면 누르지 않아도 답이 소리로) ----------
+
+    /**
+     * 자비스 화면의 소리를 앱이 멈추고(마이크를 켤 때·닫을 때·숨길 때), 소리가 나는지 앱에게 알리는 다리. 맨 위 화면에만.
+     * 조용히 할 때(quiet) 새로 틀면 '눌러야 들림'과 같은 까닭(NotAllowedError)으로 돌려보내, 화면이 '눌러서 듣기'를 보이게 한다.
+     */
+    static String soundJs(String origin, String token) {
+        return "(function(){try{if(window.top!==window)return;}catch(e){return;}"
+                + "if(location.origin!==" + quote(bare(origin)) + "||window.__urlappSound)return;"
+                + "var r=window." + RAW + ",k=" + quote(token) + ",q=false,on=false,live=[],P=window.HTMLMediaElement&&HTMLMediaElement.prototype,S=window.AudioBufferSourceNode&&AudioBufferSourceNode.prototype;"
+                + "function tell(){var n=live.length>0;if(n===on)return;on=n;try{r.post(k,JSON.stringify({type:'sound',on:n}));}catch(e){}}"
+                + "function add(x){if(live.indexOf(x)<0)live.push(x);tell();}"
+                + "function del(x){var i=live.indexOf(x);if(i>=0)live.splice(i,1);tell();}"
+                + "function hush(x){try{if(x.pause)x.pause();else x.stop();}catch(e){}}"
+                + "function see(e){var x=e.target;if(!P||!(x instanceof HTMLMediaElement))return;"
+                + "if(e.type==='playing'||e.type==='volumechange'){if(x.paused||x.ended||x.muted)del(x);else if(q)hush(x);else add(x);}else del(x);}"
+                + "var E=['playing','volumechange','pause','ended','error','emptied'];"
+                + "E.forEach(function(t){document.addEventListener(t,see,true);});"
+                + "if(P){var play=P.play;P.play=function(){if(q&&!this.muted)return Promise.reject(new DOMException('quiet','NotAllowedError'));"
+                + "if(!this.isConnected&&!this.__urlappSeen){var x=this;Object.defineProperty(x,'__urlappSeen',{value:1});E.forEach(function(t){x.addEventListener(t,see);});}"
+                + "return play.apply(this,arguments);};}"
+                + "if(S){var start=S.start;S.start=function(){var x=this,v=start.apply(x,arguments);x.addEventListener('ended',function(){del(x);});if(q)hush(x);else add(x);return v;};}"
+                + "Object.defineProperty(window,'__urlappSound',{value:function(v){q=!!v;if(q)live.slice().forEach(hush);}});})();";
+    }
+
+    static String quietJs(boolean quiet) {
+        return "(function(){try{if(window.__urlappSound)window.__urlappSound(" + quiet + ");}catch(e){}})()";
+    }
+
+    // ---------- 1.59 말풍선이 부탁하는 '누르는 일' (mission) ----------
+
+    /** 받아도 되는지: 빈 글 = 됨 · old = 말씀하신 지 오래됨 · money = 금융·결제·인증 앱 · bad = 이상함. userAt = 찰스님이 마지막으로 말씀하시거나 누르신 때 (0 = 이미 썼거나 없음). */
+    static String mission(Msg m, long now, long userAt) {
+        if (m == null || m.value.isEmpty() || !m.pkg.isEmpty() && !m.pkg.matches(PACKAGE)) return "bad";
+        if (CoachPolicy.sensitive(m.pkg, m.app)) return "money";
+        return userAt <= 0 || now < userAt || now - userAt > JUST_MS ? "old" : "";
+    }
+
+    private static final String PACKAGE = "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+";
+
     /** 화면이 보낸 알림. 모르는 것은 null. */
     static final class Msg {
         String type = "", value = "";
@@ -248,6 +290,12 @@ final class CoachJarvis {
                     m.grip = px(o, "grip");
                     m.mini = o.optBoolean("mini", false);
                     return m.height > 0 ? m : null;
+                case "mission": // 1.59 value = 할 일, app = 앱 이름, pkg = 앱
+                    m.value = o.optString("goal", "").replaceAll("\\s+", " ").trim();
+                    m.app = CoachPolicy.cut(o.optString("app_name", "").trim(), 60);
+                    m.pkg = o.optString("package", "").trim();
+                    return m.value.isEmpty() || m.value.length() > CoachPolicy.GOAL_MAX ? null : m; // 잘린 주소로 보내지 않게
+                case "sound": // 1.59 소리가 나기 시작함·끝남 (soundJs)
                 case "typing":
                     m.on = o.optBoolean("on", false);
                     return m;

@@ -285,7 +285,7 @@ public class WindowTest {
     @Test
     public void 화면이_뜨기_전부터_듣고_뜨면_카드로() throws Exception {
         open();
-        assertEquals(SITE + "/coach?theme=light", web().loads.get(0));
+        assertEquals(SITE + "/coach?theme=light&can=mission", web().loads.get(0));
         assertTrue(seen(), seen().contains("듣는 중"));
         partial("내일 날씨");
         assertTrue(seen(), seen().contains("내일 날씨"));
@@ -652,11 +652,39 @@ public class WindowTest {
         c.destroy();
     }
 
+    /** 1.59 예전 창에서도: 누르는 일은 창을 닫고 시키기로, 소리는 듣는 동안·닫으면 멈춤. */
+    @Test
+    public void 누르는_일을_맡기면_닫히고_소리는_듣는_동안_멈춘다() throws Exception {
+        CoachService.prefs(app).edit().putBoolean("on", true).apply();
+        int[] jobs = {0};
+        field(CoachService.class, "plan").set(CoachService.instance, new android.os.Handler(Looper.getMainLooper()) {
+            @Override
+            public boolean sendMessageAtTime(android.os.Message m, long at) {
+                jobs[0]++;
+                return true;
+            }
+        });
+        open();
+        web().finished();
+        assertEquals(1, FloatTest.quiet());
+        web().post(null, FloatTest.KIA);
+        assertEquals("아직 아무 말씀도 안 하심", 0, jobs[0]);
+        say("내 차로 전송해 줘");
+        assertEquals(0, FloatTest.quiet());
+        web().post(null, FloatTest.KIA);
+        assertEquals(1, jobs[0]);
+        assertTrue(a.isFinishing());
+        c.pause().stop().destroy();
+        assertEquals(1, FloatTest.quiet());
+        web().post(null, FloatTest.KIA);
+        assertEquals(1, jobs[0]);
+    }
+
     @Test
     @Config(qualifiers = "night")
     public void 어두운_화면이면_어둡게() throws Exception {
         open();
-        assertEquals(SITE + "/coach?theme=dark", web().loads.get(0));
+        assertEquals(SITE + "/coach?theme=dark&can=mission", web().loads.get(0));
         assertSame(a, a);
     }
 }

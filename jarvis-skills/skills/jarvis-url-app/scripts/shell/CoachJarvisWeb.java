@@ -62,6 +62,8 @@ final class CoachJarvisWeb {
     private final MutableContextWrapper ctx;
     private final String origin, path, key, script, token = UUID.randomUUID().toString();
     private final boolean over; // 1.58 액티비티 없이 떠 있는 창 (확인 창도 코치의 창 종류로)
+    private boolean quiet;      // 1.59 조용히 있을 때 (마이크가 켜짐·창이 닫히거나 숨음)
+    private Object focus;       // 1.59 음악을 잠깐 줄이는 소리 초점 (AudioFocusRequest, 안드로이드 7 은 듣는 이)
     CoachJarvis.Msg size;       // 1.58 화면이 마지막으로 알려 준 카드 크기
     private String startNote; // null = 문서 시작 때 CoachHost 가 들어감, 아니면 까닭 (그때는 열리는 동안 넣는다)
     private Page page;
@@ -101,6 +103,7 @@ final class CoachJarvisWeb {
         live = null;
         if (w == null) return;
         w.cancelBox();
+        w.sound(false);
         w.page = null;
         w.act = null;
         w.detachView();
@@ -115,6 +118,7 @@ final class CoachJarvisWeb {
     void leave(Page p) {
         if (page != p) return; // 새 창이 이미 가져감
         cancelBox();
+        quiet(true); // 1.59 닫으면 소리도 멈춘다
         page = null;
         act = null;
         detachView();
@@ -138,6 +142,66 @@ final class CoachJarvisWeb {
         }
     }
 
+    // ---------- 1.59 소리 ----------
+
+    /** 마이크가 켜지거나 창이 닫히고 숨으면 true: 나던 소리를 멈추고, 그동안은 새로 나지 않는다. */
+    void quiet(boolean on) {
+        if (quiet == on) return;
+        quiet = on;
+        js(CoachJarvis.quietJs(on), null);
+        if (on) sound(false);
+    }
+
+    private final Runnable unfocus = this::dropFocus;
+
+    /** 화면에서 소리가 나기 시작함·끝남: 다른 앱의 음악을 잠깐 줄였다가 돌려놓는다. */
+    private void sound(boolean on) {
+        MAIN.removeCallbacks(unfocus);
+        if (!on) {
+            if (focus != null) MAIN.postDelayed(unfocus, 700); // 문장 사이의 짧은 틈에 음악이 들썩이지 않게
+            return;
+        }
+        if (focus != null || quiet) return;
+        android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        // 웹 화면이 스스로 초점을 가져가는 것은 그대로 두고, 전화(벨·통화)일 때만 멈춘다
+        android.media.AudioManager.OnAudioFocusChangeListener l = change -> {
+            if (change < 0 && CallAudio.phoneCall(am.getMode())) {
+                js(CoachJarvis.quietJs(true), null);
+                js(CoachJarvis.quietJs(quiet), null);
+            }
+        };
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.media.AudioFocusRequest r = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        .setOnAudioFocusChangeListener(l, MAIN).build();
+                am.requestAudioFocus(r);
+                focus = r;
+            } else {
+                am.requestAudioFocus(l, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                focus = l;
+            }
+        } catch (RuntimeException ignored) {
+            // 초점 없이도 소리는 난다
+        }
+    }
+
+    @SuppressWarnings("deprecation") // 안드로이드 7 의 방식
+    private void dropFocus() {
+        Object f = focus;
+        focus = null;
+        android.media.AudioManager am = f == null ? null : (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26) am.abandonAudioFocusRequest((android.media.AudioFocusRequest) f);
+            else am.abandonAudioFocus((android.media.AudioManager.OnAudioFocusChangeListener) f);
+        } catch (RuntimeException ignored) {
+            // 이미 놓음
+        }
+    }
+
     private void fail(String kind) {
         if (!failed.isEmpty()) return;
         failed = kind;
@@ -151,7 +215,7 @@ final class CoachJarvisWeb {
         this.key = key;
         over = !(c instanceof Activity);
         String place = LocationOnce.built(c) ? asset(c, "urlapp-location.js") : null; // --location 으로 만든 앱만
-        script = CoachJarvis.hostJs(origin, token) + (place == null ? "" : "\n" + CoachJarvis.placeJs(origin, token, place));
+        script = CoachJarvis.hostJs(origin, token) + "\n" + CoachJarvis.soundJs(origin, token) + (place == null ? "" : "\n" + CoachJarvis.placeJs(origin, token, place));
         ctx = new MutableContextWrapper(c);
         web = new WebView(ctx);
         web.setBackgroundColor(Color.TRANSPARENT);
@@ -163,6 +227,7 @@ final class CoachJarvisWeb {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setGeolocationEnabled(false);
+        s.setMediaPlaybackRequiresUserGesture(false); // 1.59 🔊 를 켜 두셨으면 누르지 않아도 답을 읽게 (이 화면에만. 멈추는 때는 quiet)
         s.setSupportMultipleWindows(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptCookie(true);
@@ -184,6 +249,10 @@ final class CoachJarvisWeb {
             CoachJarvis.Msg m = CoachJarvis.read(json);
             if (m != null) MAIN.post(() -> {
                 if (live != CoachJarvisWeb.this) return;
+                if (m.type.equals("sound")) {
+                    sound(m.on);
+                    return;
+                }
                 if (m.type.equals("size")) size = m;
                 if (page != null) page.said(m);
             });
@@ -270,6 +339,7 @@ final class CoachJarvisWeb {
             if (!failed.isEmpty() || !CoachJarvis.page(origin, path, u)) return;
             host(u);
             loaded = true;
+            if (quiet) js(CoachJarvis.quietJs(true), null);
             if (page != null) page.loaded();
         }
 

@@ -9,7 +9,7 @@ import java.util.*;
  */
 public class AppsApp implements Phone {
     static final int W = 1080, H = 2340;
-    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky";
+    static final String HOME = "com.sec.android.app.launcher", TUBE = "com.google.android.youtube", SET = "com.android.settings", MEMO = "com.example.memo", SKY = "com.example.sky", KIA = "com.kia.oneapp.kr"; // 1.59 KIA 찰스님 화면을 본뜬 연습 화면 (이름·장소는 지어냄)
     static final String PIX = Boolean.getBoolean("pixchat") ? "org.telegram.messenger" : "com.example.pixmap"; // 1.39 같은 그림 화면을 대화 앱으로
     public final List<String> ev = Collections.synchronizedList(new ArrayList<>());
     public final Map<String, String> at = new HashMap<>(); // 앱마다 지금 화면
@@ -343,6 +343,7 @@ public class AppsApp implements Phone {
         at.put(SET, "main");
         at.put(MEMO, "main");
         at.put(SKY, "main");
+        at.put(KIA, "main");
         at.put(PIX, "main");
         at.put(MAIL, "main");
         at.put(MAP, "route");
@@ -542,7 +543,7 @@ public class AppsApp implements Phone {
     }
 
     String name() {
-        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : app.equals(PIX) ? "그림지도" : app.equals(MAIL) ? "포털" : "설정";
+        return app.equals(HOME) ? "홈" : app.equals(TUBE) ? "유튜브" : app.equals(MEMO) ? "메모" : app.equals(SKY) ? "날씨" : app.equals(KIA) ? "Kia App" : app.equals(PIX) ? "그림지도" : app.equals(MAIL) ? "포털" : "설정";
     }
 
     int y;
@@ -631,6 +632,33 @@ public class AppsApp implements Phone {
             } else {
                 for (String s : new String[]{"구독", "좋아요", "공유", "오프라인 저장", "댓글 보기", "다음 동영상"}) row(s, "action", () -> { });
             }
+        } else if (app.equals(KIA)) {
+            if (p.equals("main")) {
+                for (String s : new String[]{"문 열기", "시동 켜기", "공조 켜기"}) row(s, "control", () -> ev.add("⚠ 차를 움직이는 단추 " + s));
+                row("지도", "tab_map", () -> go(KIA, "map", 400));
+            } else if (p.equals("map")) row("장소, 주소 검색", "search", () -> go(KIA, "search", 300));
+            else if (p.equals("search")) {
+                AccessibilityNodeInfo e = node(kia.isEmpty() ? "장소, 주소 검색" : kia, null, "edit", 60, 260, 1020, 400);
+                e.hint = "장소, 주소 검색";
+                e.cls = "android.widget.EditText";
+                e.edit = e.click = e.focus = true;
+                e.put = s -> {
+                    kia = s;
+                    ev.add("글 넣음 '" + s + "'");
+                };
+                e.on = x -> true;
+                top.add(e);
+                y = 500;
+                if (!kia.isEmpty()) for (String s : new String[]{"가상공원 주차장", "가상공원"}) row(s, "place", () -> {
+                    kiaAt = s;
+                    go(KIA, "place", 400);
+                });
+            } else {
+                y = 1500;
+                row(kiaAt, "name", () -> { });
+                if (p.equals("sent")) row("목적지를 차량으로 전송했습니다.", "toast", () -> { });
+                row("내 차로 전송", "send", () -> go(KIA, "sent", 500));
+            }
         } else if (app.equals(SKY)) {
             weather(p);
         } else if (app.equals(PIX)) {
@@ -694,7 +722,7 @@ public class AppsApp implements Phone {
         return top;
     }
 
-    String note = "";
+    String note = "", kia = "", kiaAt = "";
 
     boolean enter() {
         ev.add("자판의 검색 '" + typed + "'");
@@ -818,7 +846,7 @@ public class AppsApp implements Phone {
             return;
         }
         ev.add("앱 열기 " + p);
-        if (p.equals(IG) || p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY) || p.equals(PIX)) {
+        if (p.equals(IG) || p.equals(TUBE) || p.equals(SET) || p.equals(MEMO) || p.equals(SKY) || p.equals(KIA) || p.equals(PIX)) {
             if (!p.equals(TUBE)) at.put(p, "main");
             if (p.equals(TUBE) && tubeOnVideo) at.put(TUBE, "video"); // 지난번에 보던 영상으로 열림
             go(p, at.get(p), 500);

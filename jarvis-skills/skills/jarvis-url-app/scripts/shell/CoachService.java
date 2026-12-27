@@ -3404,6 +3404,7 @@ public class CoachService extends AccessibilityService {
         }
         planRunning = true;
         planStop = false;
+        ui(this::syncFloat); // 1.59 떠 있는 답 창이 바로 비키게
         String result;
         localNote = null;
         quick(true);
@@ -4234,6 +4235,7 @@ public class CoachService extends AccessibilityService {
                     cmd.notes.clear(); // '검색부터' 부탁은 끝남
                 }
                 String tr = typeText(a, s);
+                if (tr == null) cmd.typed = a.text.trim();
                 if (tr == null) typed(typedPkg, a.text, cmd.book == null && a.last && !CoachPolicy.messenger(typedPkg, label(typedPkg)) && CoachMemo.entersAfter(typedMarks, cmd.said.isEmpty() ? cmd.goal : cmd.said));
                 return tr == null && planStop ? "■ 멈췄어요." : tr;
             case "scroll":
@@ -4344,17 +4346,23 @@ public class CoachService extends AccessibilityService {
             }
         }
         if (!a.targetText.isEmpty()) {
-            AccessibilityNodeInfo loose = null;
+            AccessibilityNodeInfo loose = null, field = null;
+            CoachPolicy.Command now = runCmd;
+            boolean own = "click".equals(a.type) && now != null && a.targetText.equals(now.typed); // 1.59 방금 넣은 글과 같은 이름을 누르라면 글 칸이 아니라 결과 줄
             try {
                 for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(a.targetText)) {
                     if (!n.isVisibleToUser()) continue;
+                    if (own && n.isEditable()) {
+                        if (field == null) field = n;
+                        continue;
+                    }
                     if (a.targetText.contentEquals(str(n.getText())) || a.targetText.contentEquals(str(n.getContentDescription()))) return n;
                     if (loose == null) loose = n;
                 }
             } catch (RuntimeException ignored) {
                 // 못 찾음
             }
-            return loose;
+            return field != null ? field : loose; // 이름이 꼭 같은 줄이 없으면 전처럼
         }
         return null;
     }
@@ -7335,6 +7343,78 @@ public class CoachService extends AccessibilityService {
         if (s != null && !on) s.main.post(() -> {
             if (s.floating != null) s.floating.close();
         });
+    }
+
+    static volatile boolean askMic; // 1.59 🎙 시키기가 듣는 중
+
+    static void askMic(boolean on) {
+        if (askMic == on) return;
+        askMic = on;
+        CoachService s = instance;
+        if (s != null) s.main.post(s::syncFloat);
+    }
+
+    /**
+     * 1.59 말풍선이 부탁한 '누르는 일'(mission, 연락 창구 20261227-143851-server-0309): 🎙 시키기로 그 말을 하신 것과 같게.
+     * no = 못 받는 까닭(CoachJarvis.mission). 금융·결제 앱 차단과 확인 카드는 시키기의 것을 그대로 지난다.
+     */
+    boolean mission(CoachJarvis.Msg m, String no, long wait) {
+        if (no.isEmpty() && !on(this)) no = "off";
+        if (no.isEmpty() && (planRunning || confirmQ != null || teaching)) no = "busy";
+        if (no.isEmpty() && money()) no = "money";
+        if (!no.isEmpty()) {
+            log("자비스", "말풍선의 부탁(누르는 일)을 받지 않음 — " + no);
+            if (no.equals("money")) showMessage("🔒 보호 중", "금융·결제·인증 앱은 대신 누르지 않아요.", false);
+            else if (no.equals("old")) Toast.makeText(this, "말씀하신 지 좀 지나서 누르지 않았어요 — 다시 말씀해 주세요", Toast.LENGTH_LONG).show();
+            else if (no.equals("busy")) Toast.makeText(this, "다른 일을 하는 중이에요 — 끝나면 다시 말씀해 주세요", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        talk = true; // 끝나면 시키기처럼 이어서 듣기 (설정을 따름)
+        plan.postDelayed(() -> runMission(m.value, m.pkg, m.app), wait);
+        return true;
+    }
+
+    /** 앱이 정해져 온 일이라, 말의 갈래(예약·카톡·길안내)를 다시 가리지 않고 그 앱을 열어 PC 의 계획대로 누른다. */
+    private void runMission(String goal, String pkg, String name) {
+        String got = pkg.isEmpty() && name.isEmpty() ? null : CoachPolicy.matchApp(apps(), pkg, name);
+        if (pkg.isEmpty() && name.isEmpty() || got != null && CoachPolicy.messenger(got, label(got)) || CoachPolicy.bulkSocial(goal)) {
+            runGoal(goal); // 대화 앱(보내기 승인)·앱을 모르는 일·대신하지 않는 일은 말로 시키신 것과 똑같이
+            return;
+        }
+        if (planRunning) return;
+        CoachLog.start(this, goal);
+        log("화면", "지금 앱: " + currentPkg() + " · 코치 " + myVersion());
+        log("길", "말풍선에서 부탁한 일 — 앱 '" + (name.isEmpty() ? pkg : name) + "' " + (got == null ? "없음" : got.equals(pkg) ? "있음" : "이름으로 찾음 (" + got + ")"));
+        headText = "";
+        begin(goal);
+        if (got == null) {
+            String end = "'" + (name.isEmpty() ? pkg : name) + "' 앱이 이 폰에 없어요. 설치하신 뒤 다시 말씀해 주세요.";
+            log("끝", end);
+            ui(() -> showMessage("시키기", end, false));
+            afterTask(goal, end);
+            return;
+        }
+        log("앱", "'" + label(got) + "' 공유 글 받기 " + takes(got, new Intent(Intent.ACTION_SEND).setType("text/plain"))
+                + " · 위치 주소(geo) 받기 " + takes(got, new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:37.5,127.0?q=37.5,127.0")))); // 다음에 더 빠른 길이 있는지 보려고
+        CoachPolicy.Command c = new CoachPolicy.Command();
+        c.goal = c.said = c.heard = goal;
+        c.explicit = true;
+        c.pkg = got;
+        c.appName = name;
+        CoachPolicy.Action a = new CoachPolicy.Action();
+        a.type = "open_app";
+        a.pkg = got;
+        a.appName = name;
+        c.initial.add(a);
+        runCommand(c);
+    }
+
+    private String takes(String pkg, Intent i) {
+        try {
+            return getPackageManager().queryIntentActivities(i.setPackage(pkg), 0).isEmpty() ? "안 됨" : "됨";
+        } catch (RuntimeException e) {
+            return "모름";
+        }
     }
 
     CoachFloat floating; // 1.58 자비스 답이 떠 있는 창 (한 번도 안 띄웠으면 null)

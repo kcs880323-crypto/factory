@@ -299,8 +299,8 @@ public class CoachTests {
         for (String bad : new String[]{"{}", "{\"jarvis_bubble_float\":\"\"}", "{\"jarvis_bubble_float\":\"//evil.example/a\"}", "{\"jarvis_bubble_float\":true}", "{\"jarvis_bubble_float\":\"https://evil.example\"}"})
             ok47("158 없거나 이상하면 예전 창: " + bad, CoachJarvis.path(json(bad), CoachJarvis.FLOAT).isEmpty());
         String site = "https://pc.example.net:8443";
-        ok47("158 주소", CoachJarvis.floatUrl(site, "/coach?float=1", true, 420).equals(site + "/coach?float=1&theme=dark&max=420"));
-        ok47("158 # 이 있어도", CoachJarvis.floatUrl(site, "/coach?float=1#a", false, 420).equals(site + "/coach?float=1&theme=light&max=420#a"));
+        ok47("158 주소", CoachJarvis.floatUrl(site, "/coach?float=1", true, 420).equals(site + "/coach?float=1&theme=dark&can=mission&max=420"));
+        ok47("158 # 이 있어도", CoachJarvis.floatUrl(site, "/coach?float=1#a", false, 420).equals(site + "/coach?float=1&theme=light&can=mission&max=420#a"));
         ok47("158 그 화면은 이 창이 연다", CoachJarvis.page(site, "/coach?float=1", CoachJarvis.floatUrl(site, "/coach?float=1", false, 420)) && !CoachJarvis.page(site, "/coach?float=1", site + "/other?float=1"));
 
         CoachJarvis.Msg m = CoachJarvis.read("{\"type\":\"size\",\"height\":312.5,\"grip\":52,\"mini\":false}");
@@ -332,6 +332,45 @@ public class CoachTests {
 
         String js = CoachJarvis.placeJs(site, "KEY\"1", "// 첫 줄\n(function (token) {})(\"__URLAPP_TOKEN__\");");
         ok47("158 위치 함수는 맨 위 자비스 화면에만", js.contains("window.top!==window") && js.contains("location.origin!==\"" + site + "\"") && js.contains("(\"KEY\\\"1\")") && !js.contains("__URLAPP_TOKEN__") && js.contains("\n// 첫 줄\n"));
+    }
+
+    /** 1.59 말풍선이 부탁하는 누르는 일(0309) · 소리. */
+    private static void v159() throws Exception {
+        String goal = "기아 앱에서 '가상공원' (가상시 가상구 가상로 1) 찾아서 내 차로 전송해 줘", kia = "com.kia.oneapp.kr";
+        org.json.JSONObject j = new org.json.JSONObject().put("type", "mission").put("goal", goal).put("package", kia).put("app_name", "Kia App");
+        CoachJarvis.Msg m = CoachJarvis.read(j.toString());
+        ok47("159 부탁을 읽는다", m != null && m.value.equals(goal) && m.pkg.equals(kia) && m.app.equals("Kia App"));
+        ok47("159 할 일이 없거나 너무 길면(잘린 주소로 보내지 않게) 버림", CoachJarvis.read("{\"type\":\"mission\"}") == null && CoachJarvis.read(new org.json.JSONObject(j.toString()).put("goal", "가".repeat(301)).toString()) == null);
+        long now = 1_000_000;
+        ok47("159 방금 말씀하셨으면", CoachJarvis.mission(m, now, now - 30_000).isEmpty() && CoachJarvis.mission(m, now, now).isEmpty());
+        ok47("159 오래됐거나 이미 썼으면 안 함", CoachJarvis.mission(m, now, now - CoachJarvis.JUST_MS - 1).equals("old") && CoachJarvis.mission(m, now, 0).equals("old") && CoachJarvis.mission(m, now, now + 1).equals("old"));
+        for (String[] x : new String[][]{{"com.kakaobank.channel", "카카오뱅크"}, {"viva.republica.toss", "토스"}, {"com.example.a", "가상은행"}, {"com.samsung.android.spay", ""}}) {
+            CoachJarvis.Msg b = CoachJarvis.read(new org.json.JSONObject(j.toString()).put("package", x[0]).put("app_name", x[1]).toString());
+            ok47("159 금융·결제 앱은 안 함: " + x[0], CoachJarvis.mission(b, now, now).equals("money"));
+        }
+        for (String x : new String[]{"kia", "com.kia/.A", "com.kia app", "../x.y"}) ok47("159 이상한 앱: " + x, CoachJarvis.mission(CoachJarvis.read(new org.json.JSONObject(j.toString()).put("package", x).toString()), now, now).equals("bad"));
+        ok47("159 앱을 안 적었으면 말로 시킨 것처럼", CoachJarvis.mission(CoachJarvis.read(new org.json.JSONObject(j.toString()).put("package", "").put("app_name", "").toString()), now, now).isEmpty() && CoachJarvis.mission(null, now, now).equals("bad"));
+
+        ok47("159 기아 앱은 막힌 앱이 아님", !CoachPolicy.sensitive(kia, "Kia App") && !CoachPolicy.sensitive(kia, "기아"));
+        java.util.List<String[]> apps = new java.util.ArrayList<>();
+        apps.add(new String[]{"com.example.kiabook", "기아 책방"});
+        apps.add(new String[]{kia, "Kia App"});
+        ok47("159 앱은 패키지 이름이 먼저", kia.equals(CoachPolicy.matchApp(apps, kia, "기아")));
+        ok47("159 패키지가 다르면 이름으로", kia.equals(CoachPolicy.matchApp(apps, "com.kia.other", "Kia App")) && kia.equals(CoachPolicy.matchApp(apps, "", "kia")));
+        apps.remove(0);
+        ok47("159 폰의 이름이 'Kia App' 이면 '기아'로는 못 찾음 (서버에 알릴 것)", CoachPolicy.matchApp(apps, "com.kia.other", "기아") == null);
+        for (String x : new String[]{"내 차로 전송", "차량으로 전송", "보내기"}) {
+            CoachPolicy.Action a = new CoachPolicy.Action();
+            a.type = "click";
+            a.targetText = x;
+            a.confirmRequired = false;
+            ok47("159 서버가 확인이 필요 없다고 해도 확인 카드: " + x, CoachPolicy.needsConfirm(a, x, ""));
+        }
+        ok47("159 보낸 곳은 '한 번 한 일'로 기억해 되풀이하지 않는다", !CoachMemo.keepable(goal));
+
+        ok47("159 소리 알림", CoachJarvis.read("{\"type\":\"sound\",\"on\":true}").on && !CoachJarvis.read("{\"type\":\"sound\",\"on\":false}").on);
+        String js = CoachJarvis.soundJs("https://pc.example.net:8443", "K\"1");
+        ok47("159 소리 다리는 맨 위 자비스 화면에만", js.contains("window.top!==window") && js.contains("location.origin!==\"https://pc.example.net:8443\"") && js.contains("k=\"K\\\"1\""));
     }
 
     /** 1.57 리뷰 읽기 (연락 창구 4ec9): 칸마다 2,000자 · 읽는 일은 전에 한 대로 하지 않음 · 못 찾았으면 '끝났어요'가 아님. */
@@ -403,8 +442,8 @@ public class CoachTests {
                 "{\"jarvis_bubble\":\"https://evil.example/c\"}", "{\"jarvis_bubble\":\"/\\\\evil.example\"}", "{\"jarvis_bubble\":\"/a b\"}"})
             check("꺼짐·이상한 주소는 안 씀 " + bad, CoachJarvis.path(json(bad)).isEmpty(), CoachJarvis.path(json(bad)));
         check("없는 답", CoachJarvis.path(null).isEmpty(), "");
-        check("주소 만들기", CoachJarvis.url(o, "/coach", true, true).equals(o + "/coach?theme=dark&blur=1"), CoachJarvis.url(o, "/coach", true, true));
-        check("주소 만들기: 이미 ? 가 있음", CoachJarvis.url(o, "/coach?v=2#a", false, false).equals(o + "/coach?v=2&theme=light#a"), CoachJarvis.url(o, "/coach?v=2#a", false, false));
+        check("주소 만들기", CoachJarvis.url(o, "/coach", true, true).equals(o + "/coach?theme=dark&blur=1&can=mission"), CoachJarvis.url(o, "/coach", true, true));
+        check("주소 만들기: 이미 ? 가 있음", CoachJarvis.url(o, "/coach?v=2#a", false, false).equals(o + "/coach?v=2&theme=light&can=mission#a"), CoachJarvis.url(o, "/coach?v=2#a", false, false));
         ok47("그 화면만 연다", CoachJarvis.page(o, "/coach", o + "/coach?theme=dark") && CoachJarvis.page(o, "/coach?v=2", o + "/coach/") && CoachJarvis.page(o2, "/coach", o2 + ":443/coach#x"));
         for (String u : new String[]{"https://pc.example.net/coach", "http://pc.example.net:8443/coach", "https://pc.example.net.evil.example:8443/coach", "https://pc.example.net:8443@evil.example/coach",
                 "https://evil.example/https://pc.example.net:8443/coach", o + "/login", o + "/coachx", o + "/", "javascript:1", "", "about:blank", "https://a@pc.example.net:8443/coach", "//pc.example.net:8443/coach"})
@@ -4715,6 +4754,7 @@ public class CoachTests {
         v156();
         v157();
         v158();
+        v159();
         v128();
         v129();
         v132();

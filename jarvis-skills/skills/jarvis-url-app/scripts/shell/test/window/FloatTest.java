@@ -197,7 +197,7 @@ public class FloatTest {
         assertTrue("자판·뒤로 가기를 뺏지 않는다", has(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE));
         assertFalse(has(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE));
         String u = web().loads.get(0);
-        assertTrue(u, u.matches("\\Qhttps://pc.example.net:8443/coach?float=1&theme=light&max=\\E\\d+"));
+        assertTrue(u, u.matches("\\Qhttps://pc.example.net:8443/coach?float=1&theme=light&can=mission&max=\\E\\d+"));
         int max = Integer.parseInt(u.substring(u.lastIndexOf('=') + 1));
         assertTrue("화면 높이의 60% " + max, max >= 440 && max <= 470);
         assertTrue(seen(), seen().contains("듣는 중"));
@@ -362,6 +362,130 @@ public class FloatTest {
         assertTrue("코치의 손짓이 지나갈 때 방금 숨음", s.floating.hand(true) && !s.floating.hand(true) && lp().alpha == 0f);
         s.floating.hand(false);
         assertEquals(1f, lp().alpha, 0f);
+    }
+
+    // ---------- 1.59 말풍선이 부탁한 누르는 일 · 소리 ----------
+
+    static final String KIA = "{\"type\":\"mission\",\"goal\":\"기아 앱에서 '가상공원' (가상로 1) 찾아서 내 차로 전송해 줘\",\"package\":\"com.kia.oneapp.kr\",\"app_name\":\"Kia App\"}";
+    int jobs;
+
+    /** 시키기가 도는 줄 대신 몇 번 맡겼는지만 센다. */
+    void ready() throws Exception {
+        CoachService.prefs(app).edit().putBoolean("on", true).apply();
+        jobs = 0;
+        WindowTest.field(CoachService.class, "plan").set(s, new android.os.Handler(android.os.Looper.getMainLooper()) {
+            @Override
+            public boolean sendMessageAtTime(android.os.Message m, long at) {
+                jobs++;
+                return true;
+            }
+        });
+    }
+
+    boolean folded() {
+        for (String x : web().scripts) if (x.contains("coachFloat({mini:true})")) return true;
+        return false;
+    }
+
+    /** 앱이 화면에 마지막으로 말한 소리 상태: 1 조용히, 0 소리 됨, -1 말한 적 없음. */
+    static int quiet() {
+        List<String> l = web().scripts;
+        for (int i = l.size() - 1; i >= 0; i--) if (l.get(i).contains("__urlappSound(")) return l.get(i).contains("__urlappSound(true)") ? 1 : 0;
+        return -1;
+    }
+
+    @Test
+    public void 말풍선의_부탁은_시키기로_바로_맡기고_접힌다() throws Exception {
+        ready();
+        talk();
+        post(String.format(LINE, "300", "false"));
+        post(KIA);
+        assertEquals(1, jobs);
+        assertTrue("접는다", folded());
+        post(KIA);
+        assertEquals("한 번 말씀에 한 번만", 1, jobs);
+        touch(MotionEvent.ACTION_DOWN, lp().x + 40, lp().y + 60);
+        touch(MotionEvent.ACTION_UP, lp().x + 40, lp().y + 60);
+        post(KIA);
+        assertEquals("다시 누르시면 또", 2, jobs);
+    }
+
+    @Test
+    public void 부탁을_받지_않는_때() throws Exception {
+        ready();
+        talk();
+        post(String.format(LINE, "300", "false"));
+        post(KIA.replace("com.kia.oneapp.kr", "com.kakaobank.channel"));
+        post(KIA.replace("com.kia.oneapp.kr", "../x"));
+        assertEquals("금융 앱·이상한 앱", 0, jobs);
+        WindowTest.field(CoachService.class, "fgPkg").set(s, "com.kbstar.kbbank");
+        post(KIA);
+        assertEquals("금융 앱 위에서 (창이 숨기 전이라도)", 0, jobs);
+        idle(600);
+        post(KIA);
+        assertEquals("숨은 뒤에도", 0, jobs);
+        WindowTest.field(CoachService.class, "fgPkg").set(s, "com.example.news");
+        WindowTest.field(CoachService.class, "planRunning").set(s, true);
+        post(KIA);
+        idle(600);
+        post(KIA);
+        assertEquals("다른 일을 하는 동안", 0, jobs);
+        WindowTest.field(CoachService.class, "planRunning").set(s, false);
+        idle(600);
+        CoachService.prefs(app).edit().putBoolean("on", false).apply();
+        post(KIA);
+        assertEquals("코치가 꺼짐", 0, jobs);
+        CoachService.prefs(app).edit().putBoolean("on", true).apply();
+        assertFalse(folded());
+        idle(CoachJarvis.JUST_MS);
+        post(KIA);
+        assertEquals("말씀하신 지 오래됨", 0, jobs);
+        s.floating.close();
+        post(KIA);
+        assertEquals("닫은 뒤", 0, jobs);
+    }
+
+    @Test
+    public void 소리는_누르지_않아도_나고_마이크와_닫기와_숨기에_멈춘다() throws Exception {
+        android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(android.content.Context.AUDIO_SERVICE);
+        talk();
+        assertFalse(web().real.getSettings().getMediaPlaybackRequiresUserGesture());
+        assertEquals("다 들은 뒤에는 소리가 난다", 0, quiet());
+        assertNull(shadowOf(am).getLastAudioFocusRequest());
+        post("{\"type\":\"sound\",\"on\":true}");
+        android.media.AudioFocusRequest r = shadowOf(am).getLastAudioFocusRequest().audioFocusRequest;
+        assertEquals("음악은 줄이기만", android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, r.getFocusGain());
+        post("{\"type\":\"sound\",\"on\":false}");
+        idle(200);
+        post("{\"type\":\"sound\",\"on\":true}");
+        idle(2000);
+        assertNull("문장 사이에는 그대로", shadowOf(am).getLastAbandonedAudioFocusRequest());
+        post("{\"type\":\"mic\"}");
+        assertEquals("마이크를 켜면 바로 멈춤", 1, quiet());
+        idle(1000);
+        assertSame("음악을 돌려놓음", r, shadowOf(am).getLastAbandonedAudioFocusRequest());
+        assertTrue(help());
+        post("{\"type\":\"mic_stop\"}");
+        assertEquals(0, quiet());
+        CoachService.askMic(true); // 🎙 시키기가 듣는 동안
+        idle(0);
+        assertEquals(1, quiet());
+        CoachService.askMic(false);
+        idle(0);
+        assertEquals(0, quiet());
+        WindowTest.field(CoachService.class, "planRunning").set(s, true);
+        idle(600);
+        assertEquals("숨으면 멈춤", 1, quiet());
+        WindowTest.field(CoachService.class, "planRunning").set(s, false);
+        idle(600);
+        assertEquals(0, quiet());
+        s.floating.close();
+        assertEquals("닫으면 멈춤", 1, quiet());
+        ask();
+        assertEquals("다시 부르면 듣는 동안은 조용히", 1, quiet());
+        assertTrue(help());
+        say("이어서 하나만");
+        assertEquals(0, quiet());
     }
 
     // ---------- 다시 묻기 · 닫기 ----------

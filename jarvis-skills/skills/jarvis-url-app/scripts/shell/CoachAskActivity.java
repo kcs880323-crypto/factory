@@ -205,6 +205,7 @@ public class CoachAskActivity extends Activity {
         bar(hearing(), false);
         if (glow != null) glow.setStroke(dp(2), BLUE);
         long now = SystemClock.elapsedRealtime();
+        CoachService.askMic(true); // 1.59 떠 있는 답 창의 소리를 멈춘다
         turn = new CoachTurn.Session(follow || CoachService.waitingAnswer(), CoachService.turnPace(this), new CoachTurn.Mic() {
             @Override
             public void start(boolean fresh) {
@@ -267,6 +268,7 @@ public class CoachAskActivity extends Activity {
 
     private void stopListening() {
         listening = false;
+        CoachService.askMic(false);
         if (turn != null) turn.close();
         turn = null;
         if (root != null) root.removeCallbacks(tick);

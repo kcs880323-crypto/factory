@@ -5,7 +5,7 @@ const {chromium}=require('playwright'),http=require('http'),{execSync}=require('
  const s1=http.createServer((q,r)=>{r.setHeader('content-type','text/html; charset=utf-8');r.end(q.url.startsWith('/coach')?page:'안쪽')}).listen(8731);
  const s2=http.createServer((q,r)=>{r.setHeader('content-type','text/html; charset=utf-8');r.end('다른 사이트')}).listen(8732);
  const J=JSON.parse(execSync(process.argv[2]+' http://127.0.0.1:8731 '+require('path').join(__dirname,'../../location.js'),{stdio:['ignore','pipe','ignore']}).toString());
- const b=await chromium.launch(),c=await b.newContext(),p=await c.newPage();let calls=[],bad=0;
+ const b=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']}),c=await b.newContext(),p=await c.newPage();let calls=[],bad=0;
  const ok=(n,x,d)=>{console.log((x?'통과 ':'[실패] ')+n+(x?'':' — '+JSON.stringify(d)));if(!x)bad++};
  // 안드로이드의 통로처럼 모든 창에 보이는 진짜 통로
  await c.exposeBinding('rawPost',(s,k,t)=>{calls.push([k,t,s.frame.url()])});
@@ -36,6 +36,21 @@ const {chromium}=require('playwright'),http=require('http'),{execSync}=require('
  calls=[];const at=p.evaluate(()=>urlappGetLocation(5000));await p.waitForTimeout(50);
  ok('열쇠와 함께 한 번 묻는다',calls.length===1&&calls[0][0]==='KEY'&&calls[0][1]==='place l1 5000',calls);
  await p.evaluate(()=>{window.__urlappLocationDone('l1',{lat:37.1,lon:127.2,accuracy:12})});ok('잰 위치가 온다',JSON.stringify(await at)==='{"lat":37.1,"lon":127.2,"accuracy":12}');
+ // 1.59 소리: 진짜 소리(1.2초 삐)를 누르지 않고 틀어 본다
+ const q=await b.newPage();calls=[];await q.exposeBinding('rawPost',(s,k,t)=>{calls.push([k,t])});
+ await q.addInitScript(()=>{window.UrlAppCoachHost={post:(k,t)=>window.rawPost(k,t)}});await q.addInitScript(J.host+'\n'+J.sound);await q.goto('http://127.0.0.1:8731/coach');
+ const on=()=>calls.map(x=>JSON.parse(x[1])).filter(x=>x.type==='sound').map(x=>x.on);
+ await q.evaluate(()=>{const n=9600,v=new DataView(new ArrayBuffer(44+n*2)),w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);for(let i=0;i<n;i++)v.setInt16(44+i*2,3000*Math.sin(i/3),true);
+  window.beep=()=>{const a=new Audio(URL.createObjectURL(new Blob([v.buffer],{type:'audio/wav'})));window.last=a;return a.play().then(()=>'됨',e=>e.name)}});
+ ok('화면 밖의 소리(new Audio)도 시작·끝을 안다',await q.evaluate(()=>beep())==='됨'&&(await q.waitForFunction(()=>last.ended),await q.waitForTimeout(80),JSON.stringify(on())==='[true,false]'),on());
+ calls=[];await q.evaluate(()=>beep());await q.evaluate(J.quiet);await q.waitForTimeout(80);
+ ok('조용히: 나던 소리가 바로 멈춤',await q.evaluate(()=>last.paused&&last.currentTime<1)&&JSON.stringify(on())==='[true,false]',on());
+ ok('조용한 동안은 새 소리가 안 나고 화면은 눌러야 들림으로 안다',await q.evaluate(()=>beep())==='NotAllowedError'&&await q.evaluate(()=>last.paused));
+ calls=[];await q.evaluate(J.loud);ok('다시 되면 남',await q.evaluate(()=>beep())==='됨');
+ await q.evaluate(()=>last.pause());await q.waitForTimeout(50);ok('화면이 스스로 멈춰도 안다',JSON.stringify(on())==='[true,false]',on());
+ calls=[];await q.evaluate(async()=>{window.cx=new AudioContext();await cx.resume();const f=cx.createBuffer(1,48000*2,48000);window.sb=cx.createBufferSource();sb.buffer=f;sb.connect(cx.destination);sb.addEventListener('ended',()=>window.sbEnd=performance.now());window.sb0=performance.now();sb.start()});
+ await q.evaluate(J.quiet);await q.waitForFunction(()=>window.sbEnd);await q.waitForTimeout(50);ok('WebAudio 로 틀어도 멈춤',await q.evaluate(()=>sbEnd-sb0<1500)&&JSON.stringify(on())==='[true,false]',on());
+ for(const f of q.frames().slice(1)) ok('소리 다리가 안쪽 창에는 없음 '+new URL(f.url()).pathname,await f.evaluate(()=>typeof window.__urlappSound==='undefined'));
  await p.goto('http://127.0.0.1:8732/coach');ok('다른 사이트에는 없음',await p.evaluate(()=>typeof window.CoachHost==='undefined'&&typeof window.urlappGetLocation==='undefined'));
  await b.close();s1.close();s2.close();console.log(bad?'실패 '+bad:'모두 통과');process.exit(bad?1:0)
 })()

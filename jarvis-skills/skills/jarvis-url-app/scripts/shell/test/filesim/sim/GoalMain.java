@@ -17,6 +17,7 @@ import java.util.concurrent.*;
  * 1.38 그림으로만 된 지도 앱("그림지도에서 리뷰 보여 줘"): pix 뒤에 two icon move dead live keys secure black phone(AppsApp.pix), red 위험한 단추(pay 결제 · del 삭제 · noname 이름 모름), byid 칸 번호도 같이, wrong 자리 값이 어긋남,
  *   blindpc 사진을 안 보냈는데 자리를 보냄, noeyes 설정에서 끔. 가짜 PC 는 받은 사진에서 색으로 단추를 찾아 자리를 보내고, 알림이 찍혀 있으면 ⚠ 를 남긴다. 옛 폰은 -Dsdk=33 (SDK=33), 그 앱이 대화 앱(텔레그램)이면 -Dpixchat=true
  * alone xhand 인데 부탁해도 아무도 안 눌러 줌 → 나중에 '#'(찰스님이 그 줄을 누름) "이어서 해 줘"
+ * 1.59 kia 기아 앱이 있음 (kiako 이름이 '기아') · 말이 '*앱*앱 이름*할 일'이면 말풍선이 부탁한 일로
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
 public class GoalMain {
@@ -40,6 +41,16 @@ public class GoalMain {
         if (pkg.equals(AppsApp.SHOP)) return reader(b, t, o, a);
         if (goal.contains("안내 시작")) return t.contains("안내 종료") || !t.contains("출발!") ? o.put("done", true).put("say", t.contains("안내 종료") ? "안내를 시작했어요." : "버튼을 찾지 못했어요.") : o.put("actions", a.put(act("click", "출발!", "")));
         if (goal.contains("리뷰")) return picmap(b, t, o, a);
+        if (goal.contains("내 차로")) { // 1.59 기아 앱 계획: 보내기는 confirm_required:false (자리를 확인했다고)
+            if (!pkg.equals(AppsApp.KIA)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.KIA).put("app_name", "기아")));
+            if (t.contains("목적지를 차량으로 전송했습니다.")) return o.put("done", true).put("say", "가상공원을 차로 보냈어요.");
+            if (t.contains("내 차로 전송")) return o.put("actions", a.put(act("click", "내 차로 전송", "").put("confirm_required", false)));
+            if (t.contains("가상공원 주차장")) return o.put("actions", a.put(act("click", "가상공원", "")));
+            if (t.contains("지도")) return o.put("actions", a.put(act("click", "지도", "")));
+            boolean edit = false;
+            for (int i = 0; i < n.length(); i++) edit |= n.getJSONObject(i).optBoolean("editable");
+            return o.put("actions", a.put(edit ? act("type_text", "장소, 주소 검색", "가상공원") : act("click", "장소, 주소 검색", "")));
+        }
         if (goal.contains("편지")) { // 진짜 기록처럼: 목록에서 요약하지 않고 먼저 아래로 넘긴다
             boolean pic = !b.optString("screenshot_b64").isEmpty();
             if (!pkg.equals(AppsApp.MAIL)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.MAIL).put("app_name", "포털")));
@@ -301,6 +312,7 @@ public class GoalMain {
         ap.put(AppsApp.SET, "설정");
         ap.put(AppsApp.MEMO, "메모");
         ap.put(AppsApp.SKY, "날씨");
+        if (mode.contains("kia")) ap.put(mode.contains("kia2") ? "com.example.kia2" : AppsApp.KIA, mode.contains("kiako") ? "기아" : "Kia App");
         ap.put(AppsApp.PIX, "그림지도");
         ap.put(AppsApp.MAIL, "포털");
         if (mode.contains("mail")) {
@@ -525,7 +537,12 @@ public class GoalMain {
             readScrolls = 0;
             long t0 = System.currentTimeMillis();
             try {
-                go.invoke(svc, s, false);
+                if (s.startsWith("*")) { // 1.59 말풍선이 부탁한 일 (mission): *<앱>*<앱 이름>*<할 일>
+                    String[] m = s.split("\\*", 4);
+                    Method mi = cs.getDeclaredMethod("runMission", String.class, String.class, String.class);
+                    mi.setAccessible(true);
+                    mi.invoke(svc, m[3], m[1], m[2]);
+                } else go.invoke(svc, s, false);
             } catch (InvocationTargetException e) {
                 e.getCause().printStackTrace();
             }

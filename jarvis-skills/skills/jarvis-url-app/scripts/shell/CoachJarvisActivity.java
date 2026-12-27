@@ -147,8 +147,28 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
         }
     }
 
+    private long userAt; // 1.59 찰스님이 마지막으로 말씀하시거나 누르신 때
+
+    /** 1.59 말씀하시는 동안·창이 가려진 동안은 소리도 멈춘다. */
+    private void hush() {
+        if (page != null) page.quiet(hearing || !shown);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) userAt = SystemClock.elapsedRealtime();
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        userAt = SystemClock.elapsedRealtime();
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override
     public void loaded() {
+        hush();
         tellHeard();
         flush();
     }
@@ -257,6 +277,13 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
                 break;
             case "url":
                 if (shown) out().url(m);
+                break;
+            case "mission": // 1.59 누르는 일: 창을 닫고 🎙 시키기와 같은 길로 (화면은 10분 살아 있어 다시 부르면 이어진다)
+                CoachService s = CoachService.instance;
+                if (shown && s != null && s.mission(m, CoachJarvis.mission(m, SystemClock.elapsedRealtime(), userAt), 900)) {
+                    userAt = 0;
+                    close();
+                }
                 break;
             case "close":
                 close();
@@ -437,6 +464,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
         pillFix.setVisibility(View.GONE);
         hearing = true;
         heard = "";
+        hush();
         if (!cardUp) pill("자비스가 듣는 중…", false, false);
         tellHeard();
         long now = SystemClock.elapsedRealtime();
@@ -506,6 +534,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     private void stopListening() {
         turnNo++; // 늦게 오는 알림은 버린다
         hearing = false;
+        hush();
         if (turn != null) turn.close();
         turn = null;
         root.removeCallbacks(tick);
@@ -610,6 +639,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     private void ask(String t) {
         String said = t == null ? "" : t.trim();
         if (said.isEmpty()) return;
+        userAt = SystemClock.elapsedRealtime();
         CoachLog.add(this, "자비스", "말씀을 들음 (" + said.length() + "자, 창이 뜬 지 " + (SystemClock.elapsedRealtime() - openedAt) / 1000 + "초)");
         waiting = said;
         waitingAt = SystemClock.elapsedRealtime();
@@ -693,6 +723,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     protected void onResume() {
         super.onResume();
         shown = true;
+        hush();
         CoachService.faceAside(true); // 얼굴이 카드를 가리지 않게
         if (!away) return;
         away = false;
@@ -706,6 +737,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     protected void onPause() {
         super.onPause();
         shown = false;
+        hush();
         CoachService.faceAside(false);
     }
 
