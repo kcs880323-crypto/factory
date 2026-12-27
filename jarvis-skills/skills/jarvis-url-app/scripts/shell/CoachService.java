@@ -3462,7 +3462,7 @@ public class CoachService extends AccessibilityService {
                 showPcCard();
             } else if (cmd.nav != null) showMessage("🗺 길안내", shown, false);
             else if (stuckNow) showStuck(shown);
-            else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : "시키기", shown, false);
+            else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : end.startsWith(CoachRead.NOT_FOUND) ? "🔎 못 찾았어요" : "시키기", end.startsWith(CoachRead.NOT_FOUND) ? shown.substring(CoachRead.NOT_FOUND.length()) : shown, false);
         });
         afterTask(cmd.heard, end);
     }
@@ -3470,12 +3470,13 @@ public class CoachService extends AccessibilityService {
     // 1.55 PC 가 긴 화면을 끝까지 읽는 중 · 마지막 넘기기가 더는 안 넘어감 (맨 아래)
     private volatile boolean reading, atEnd;
 
-    /** 1.55 /plan 에 보낼 칸: 찰스님이 시키신 일이면 문단은 400자까지 (모두 8,000자). 쓰는 칸·단추·비밀번호 칸과 대화·메일·전화·금융 화면은 그대로. */
+    /** 1.55 /plan 에 보낼 칸: 찰스님이 시키신 일이면 문단은 400자까지 (모두 8,000자), 1.57 긴 글을 읽는 일이면 2,000자까지 (모두 16,000자). 쓰는 칸·단추·비밀번호 칸과 대화·메일·전화·금융 화면은 그대로. */
     private JSONArray planNodes(CoachPolicy.Command cmd, Screen s) {
         if (!cmd.explicit || chatJob || !CoachPolicy.mayLong(s.pkg, s.label, s.title, s.nodes)) return s.nodes;
         List<String[]> raw = new ArrayList<>();
         for (AccessibilityNodeInfo n : s.refs) raw.add(n.isPassword() || n.isEditable() ? null : new String[]{str(n.getText()), str(n.getContentDescription())});
-        return CoachPolicy.longer(s.nodes, raw, true);
+        boolean read = cmd.book == null && (reading || CoachRead.job(cmd.said));
+        return CoachPolicy.longer(s.nodes, raw, true, read ? CoachPolicy.READ_MAX : CoachPolicy.LONG_MAX, read ? CoachPolicy.READ_TOTAL : CoachPolicy.LONG_TOTAL);
     }
 
     private String loop(CoachPolicy.Command cmd) {
@@ -3998,7 +3999,9 @@ public class CoachService extends AccessibilityService {
                 continue;
             }
             lastFix = "";
-            boolean lost = acts.isEmpty() && (!noAnswer.isEmpty() || !(reading && o.optBoolean("done", false)) && CoachThink.stuck(say)); // 1.55 끝까지 읽고 한 답의 '어려워요'는 못 했다는 말이 아니다 · 1.30 '못 찾겠다' = 끝난 게 아니라 막힌 것
+            boolean told = o.optBoolean("done", false) && acts.isEmpty() && noAnswer.isEmpty() && cmd.book == null && cmd.nav == null; // 1.57 PC 가 다 보고 한 마지막 답 (found: 물으신 것을 찾았는지)
+            boolean none = told && (o.has("found") ? !o.optBoolean("found", true) : (reading || CoachRead.job(cmd.said)) && CoachRead.none(say));
+            boolean lost = !(told && o.has("found")) && acts.isEmpty() && (!noAnswer.isEmpty() || !(reading && o.optBoolean("done", false)) && CoachThink.stuck(say)); // 1.55 끝까지 읽고 한 답의 '어려워요'는 못 했다는 말이 아니다 · 1.30 '못 찾겠다' = 끝난 게 아니라 막힌 것
             if (lost && !noAnswer.isEmpty() && cmd.book == null && CoachRead.through(cmd.said) && CoachRead.wants(cmd.said)) { // 1.55
                 String a = readOut(cmd, s);
                 if (a != null) return a;
@@ -4070,7 +4073,8 @@ public class CoachService extends AccessibilityService {
                     if (a != null) return a;
                     say = CoachRead.whole(say);
                 }
-                return "✅ " + (say.isEmpty() ? "다 했어요." : say);
+                if (none) log("PC", "찾는 것을 못 찾았다는 답 → '끝났어요'라고 하지 않음");
+                return none ? CoachRead.NOT_FOUND + (say.isEmpty() ? "찾지 못했어요." : say) : "✅ " + (say.isEmpty() ? "다 했어요." : say);
             }
             if (finger && clickPlain && acts.size() == 1 && "click".equals(acts.get(0).type)) {
                 if (moved(s, wordsNow, cmd)) learnTap(s.pkg);
@@ -4130,7 +4134,7 @@ public class CoachService extends AccessibilityService {
         String t = a.ok() ? CoachRead.answer(a.body.optString("text", "")) : "";
         if (CoachPc.emptyAnswer(t)) t = "";
         log("PC", "화면 읽고 답하기: 글 " + lines.size() + "줄 · " + page + "쪽 · " + (t.isEmpty() ? "답 없음 (" + (a.ok() ? "화면에 없음" : a.code + " " + a.why) + ")" : "답 받음") + " " + (System.currentTimeMillis() - t0) / 100 / 10.0 + "초");
-        return t.isEmpty() ? null : "✅ " + t;
+        return t.isEmpty() ? null : (CoachRead.job(cmd.said) && CoachRead.none(t) ? CoachRead.NOT_FOUND : "✅ ") + t;
     }
 
     /** 1.36 한 동작을 '지금까지 한 일'에 적는다. 대화·파일 앱에서 누른 것은 적지 않는다 (이름이 들어 있다). */

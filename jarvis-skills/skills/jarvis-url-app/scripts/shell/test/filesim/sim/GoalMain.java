@@ -118,6 +118,13 @@ public class GoalMain {
         }
         phone.ev.add("PC 물음" + (goal.contains("(코치:") ? " ⚠ 코치 덧말" : "") + (t.isEmpty() ? " ⚠ 글 없음" : "") + " (긴 칸 " + longest + "자, 모두 " + all + "자)");
         if (t.contains("리뷰 전체보기")) return o.put("actions", a.put(act("click", "리뷰 전체보기", "")));
+        if (t.contains("찜한 사람")) return o.put("done", true).put("say", "이 화면에는 찜한 사람만 있어요.");
+        for (String s : new String[]{"가짜 냄비", "가짜 주전자"}) if (mode0.contains("goods") && t.contains(s)) return o.put("actions", a.put(act("click", s.endsWith("냄비") ? "35" : "88", "")));
+        if (mode0.contains("lack") && readScrolls >= 2) {
+            phone.ev.add("PC: 못 찾음");
+            if (mode0.contains("mark")) o.put("found", mode0.contains("markyes"));
+            return o.put("done", true).put("say", mode0.contains("markyes") ? "후기에 혼자 고치기 어려워요라는 말이 많아요." : mode0.contains("mark") ? "상품 설명만 있는 화면이었어요." : "리뷰를 찾지 못했어요. 별점 옆 숫자를 눌러 리뷰 화면을 연 뒤 다시 시켜 주세요.");
+        }
         if (sig.equals(readSig) || readScrolls >= 10) {
             phone.ev.add("PC: " + (sig.equals(readSig) ? "맨 아래" : "열 번") + " → 답함");
             readScrolls = 0;
@@ -305,6 +312,7 @@ public class GoalMain {
             f.app = AppsApp.SHOP;
             ap.put(AppsApp.SHOP, "가짜상점");
             if (mode.contains("full")) f.at.put(AppsApp.SHOP, "main");
+            if (mode.contains("goods")) f.at.put(AppsApp.SHOP, "goods1");
         }
         if (mode.contains("other")) f.at.put(AppsApp.TALK, "room:이순신");
         if (mode.contains("kt")) ap.put(AppsApp.CB, "재난문자");
@@ -491,6 +499,12 @@ public class GoalMain {
             String s = a[k];
             if (s.equals("#")) { // 찰스님이 그 줄을 직접 누름
                 f.hand();
+                Thread.sleep(500);
+                continue;
+            }
+            if (s.equals("$")) { // 1.57 다음 상품을 여심
+                f.pages = 0;
+                f.at.put(AppsApp.SHOP, "goods2");
                 Thread.sleep(500);
                 continue;
             }

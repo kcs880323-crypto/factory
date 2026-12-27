@@ -384,7 +384,7 @@ final class CoachMemo {
             JSONArray a = new JSONArray(json == null || json.isEmpty() ? "[]" : json);
             for (int i = 0; i < a.length() && l.size() < ROUTES; i++) {
                 Route r = Route.of(a.optJSONObject(i));
-                if (r != null) l.add(r);
+                if (r != null && lasts(r)) l.add(r);
             }
         } catch (Exception ignored) {
             // 깨진 저장분은 버린다
@@ -428,10 +428,23 @@ final class CoachMemo {
     /** 이 말을 기억해도 되는지: 위험한 일·그때 화면을 가리키는 일은 늘 새로 본다. */
     static boolean keepable(String said) {
         String t = said == null ? "" : said.trim();
-        return t.length() >= 3 && t.length() <= 80 && !RISK.matcher(t).find() && !pointing(t) && !words(t).isEmpty();
+        return t.length() >= 3 && t.length() <= 80 && !CoachRead.fresh(t) && !RISK.matcher(t).find() && !pointing(t) && !words(t).isEmpty();
     }
 
     private static final Pattern ONOFF = Pattern.compile("(켜|꺼|끄)(줘|기|고|면|라|둬|놔|\\s|$)"), ONOFF_WORD = Pattern.compile("켜기|끄기|켜짐|꺼짐|사용|시작|중지|해제");
+
+    private static final Pattern COUNT = Pattern.compile("[\\s(\\[★☆+-]*\\d[\\d.,]*\\s*(천|만|k|m)?\\+?\\s*(개|건|명|회)?[\\s)\\]★☆+]*", Pattern.CASE_INSENSITIVE);
+
+    /** 1.57 숫자만 있는 칸('35' = 그 상품의 리뷰 수)을 누르는 걸음인지. 시킨 말 속의 숫자('7번 채널')는 아님. */
+    static boolean count(Act a, String said) {
+        return a.type.endsWith("click") && COUNT.matcher(a.target()).matches() && !flat(said).contains(a.target().replaceAll("[^\\d]", ""));
+    }
+
+    /** 다음에도 맞는 길인지 (1.57 전에 배워 둔 것도 거른다). */
+    private static boolean lasts(Route r) {
+        for (Act a : r.acts) if (count(a, r.said)) return false;
+        return !CoachRead.fresh(r.said);
+    }
 
     /** 화면을 보고 답해야 하는 일인지. */
     static boolean reads(String said) {
@@ -458,7 +471,7 @@ final class CoachMemo {
             }
             if ("open".equals(a.type) || "home".equals(a.type)) l.clear(); // 새 앱부터 다시 시작한 것
             if (a.type.endsWith("click")) {
-                if (a.target().isEmpty() || RISK.matcher(a.text + " " + a.desc).find()) return null;
+                if (a.target().isEmpty() || count(a, said) || RISK.matcher(a.text + " " + a.desc).find()) return null;
                 Act p = l.isEmpty() ? null : l.get(l.size() - 1);
                 if (p != null && p.type.equals(a.type) && p.target().equals(a.target()) && p.pkg.equals(a.pkg) && a.was == 0) { // 안 눌려서 두 번 누른 것
                     if (!a.way.isEmpty()) p.way = a.way;

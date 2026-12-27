@@ -214,7 +214,7 @@ final class CoachPolicy {
 
     // ---------- 1.51 외국어 글은 더 길게 (찰스님 승인 2026-12-25: 한글이 없는 글은 칸마다 400자, 화면 전체 8,000자까지. /analyze 에만) ----------
 
-    static final int LONG_MAX = 400, LONG_TOTAL = 8000;
+    static final int LONG_MAX = 400, LONG_TOTAL = 8000, READ_MAX = 2000, READ_TOTAL = 16000; // READ = 1.57 긴 글을 읽는 일에만 (찰스님 승인 2026-12-27)
     private static final Pattern HANGUL = Pattern.compile("[가-힣ㄱ-ㅎㅏ-ㅣ]"), CJK = Pattern.compile("[\\u3040-\\u30ff\\u3400-\\u9fff]");
     private static final Pattern SECRET_WORD = Pattern.compile("\\b(code|pin|password|passcode|otp)\\b", Pattern.CASE_INSENSITIVE);
 
@@ -224,10 +224,10 @@ final class CoachPolicy {
         return t.length() > TEXT_MAX && !HANGUL.matcher(t).find() && (CJK.matcher(t).find() || t.matches("(?s).*\\p{L}{2,}.* .*\\p{L}{2,}.*"));
     }
 
-    private static String cleanForeign(String s) {
+    private static String cleanForeign(String s, int max) {
         String t = s.replaceAll("(https?://[^\\s?#]{1,80})\\S*", "$1"); // 주소 뒤에 붙은 열쇠는 보내지 않는다
         if (SECRET_WORD.matcher(t).find()) t = t.replaceAll("(?<!\\d)\\d{3,4}[ -]?\\d{1,4}(?!\\d)", "[숫자]");
-        return clean(t, false, LONG_MAX);
+        return clean(t, false, max);
     }
 
     /** 1.55 문단: 80자가 넘고 띄어쓰기로 나뉜 글 (한글도). 주소·열쇠 같은 한 덩어리는 아님. */
@@ -275,6 +275,11 @@ final class CoachPolicy {
 
     /** all = 1.55 한글 문단도 (/plan 에만). 그때는 글과 설명이 다 있으면 글만 길게. */
     static JSONArray longer(JSONArray nodes, List<String[]> raw, boolean all) {
+        return longer(nodes, raw, all, LONG_MAX, LONG_TOTAL);
+    }
+
+    /** each·total = 칸마다·화면 전체의 한도. */
+    static JSONArray longer(JSONArray nodes, List<String[]> raw, boolean all, int each, int total) {
         JSONArray out = new JSONArray();
         int sum = 0;
         for (int i = 0; i < nodes.length(); i++) {
@@ -294,8 +299,8 @@ final class CoachPolicy {
                     if (all && k == 1 && !n.optString("text").isEmpty()) continue;
                     if (!(all ? paragraph(r[k]) : foreign(r[k])) || !clean(r[k], false).equals(was)) continue; // 그 사이 글이 바뀐 칸은 손대지 않는다
                     if (k == 1 && r[0] != null && r[0].trim().equals(r[1].trim())) continue; // 같은 글을 두 번 보내지 않는다
-                    String t = cleanForeign(r[k]);
-                    int room = LONG_TOTAL - sum + was.length();
+                    String t = cleanForeign(r[k], each);
+                    int room = total - sum + was.length();
                     if (t.length() > room) t = room <= was.length() ? was : t.substring(0, room - 1) + "…";
                     if (t.length() <= was.length()) continue;
                     c.put(key, t);
@@ -306,7 +311,7 @@ final class CoachPolicy {
                 out.put(n);
             }
         }
-        for (int i = out.length() - 1; i >= 0 && sum > LONG_TOTAL; i--) { // 짧은 글만으로 넘으면 뒤에서부터 설명을 뺀다
+        for (int i = out.length() - 1; i >= 0 && sum > total; i--) { // 짧은 글만으로 넘으면 뒤에서부터 설명을 뺀다
             JSONObject c = out.optJSONObject(i);
             if (c.optString("text").isEmpty()) continue;
             sum -= c.optString("desc").length();
@@ -1324,7 +1329,7 @@ final class CoachPolicy {
     /** 시킨 일이 막혀서 끝났는지 (찰스님이 멈춤·보호 앱·로그인·서버 못 닿음·취소는 아니고, 못 찾음·더 못 함·물어봄). */
     static boolean stuck(String result) {
         if (result == null || result.isEmpty()) return false;
-        for (String p : new String[]{"✅", "🔒", "■", "🔑", "취소", "📝", "💬", "👋"}) if (result.startsWith(p)) return false;
+        for (String p : new String[]{"✅", "🔒", "■", "🔑", "취소", "📝", "💬", "👋", CoachRead.NOT_FOUND}) if (result.startsWith(p)) return false;
         if (result.contains("코치 서버에 닿지") || result.contains("PC 자비스가") || result.contains("대화용 AI")) return false;
         return true;
     }

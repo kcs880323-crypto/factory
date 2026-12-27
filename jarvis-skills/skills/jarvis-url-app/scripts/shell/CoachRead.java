@@ -48,6 +48,33 @@ final class CoachRead {
         return say != null && GOING.matcher(say).find();
     }
 
+    // ---------- 1.57 리뷰 읽기 (연락 창구 4ec9, 찰스님 승인 2026-12-27) ----------
+
+    private static final Pattern REVIEW = Pattern.compile("리뷰|후기|상품평"), TOPIC = Pattern.compile("리뷰|후기|상품평|댓글|약관|규정|설명서|안내문|공지|기사|본문"),
+            DIG = Pattern.compile("읽|훑|확인|알려|말해|요약|정리|추려|단점|장점|불만|아쉬운|문제|주의|핵심|나쁜|좋은 ?점|평가|어때|어떤지"),
+            WRITES = Pattern.compile("안 ?읽|읽음|달아|(리뷰|후기|상품평|댓글)[^ ]* ?.{0,12}(써|쓰|적어|남겨|올려|등록)|올려|삭제|지워|신고|틀어|재생"),
+            LACK = Pattern.compile("(?<!(다는|라는|없는|있는|나쁜|낮은|불편한|부정적인) )(리뷰|후기|상품평|댓글|약관|규정|설명서|안내문|공지|기사|본문)( ?(화면|내용|목록|탭|글))?(을|를|은|는|이|가|까지)? ?((더|아직|하나도|전혀) ?)?"
+                    + "(못 ?(찾|읽)|(찾|읽)지 ?(는 ?)?못|(찾|읽)을 ?수 ?(가 ?)?없|안 ?보(여|이|였)|보이지 ?않)(?![^.!?]{0,8}(지만|는데|으나))");
+
+    /** 긴 글을 읽고 알려 달라는 말 ('리뷰 확인해서 단점 알려 줘') → /plan 에 칸마다 2,000자까지. */
+    static boolean job(String said) {
+        String s = said == null ? "" : said;
+        return through(s) || TOPIC.matcher(s).find() && DIG.matcher(s).find() && !WRITES.matcher(s).find();
+    }
+
+    /** 상품마다 다른 화면을 읽는 말 (리뷰·끝까지 읽기) → 전에 누른 차례를 되풀이하지 않는다 (기록: 다른 상품의 리뷰 수 '35'를 누름). */
+    static boolean fresh(String said) {
+        return through(said) || job(said) && REVIEW.matcher(said).find();
+    }
+
+    /** 읽을 글을 못 찾았다는 답인지 (첫 문장). '불편하다는 리뷰는 못 찾았어요'처럼 다 읽고 한 답은 아님. */
+    static boolean none(String say) {
+        String s = say == null ? "" : say.trim();
+        return LACK.matcher(s.split("(?<=[.!?])\\s|\n", 2)[0]).find();
+    }
+
+    static final String NOT_FOUND = "🔎 ";
+
     /** 1.49 PC 가 180자에서 자른 말인지 (끝맺지 못함). */
     static boolean clipped(String say) {
         return say.length() >= 165 && !say.trim().matches("(?s).*([.!?…)」'\"\\]]|요|다|죠|음)");

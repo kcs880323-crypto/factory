@@ -38,6 +38,7 @@ public class AppsApp implements Phone {
      * 1.55 긴 리뷰를 끝까지 읽기 ("리뷰 끝까지 읽고 단점만 알려 줘"): 리뷰마다 150자쯤이고 불만은 80자 뒤에 있다.
      * read 뒤에: full 단추 뒤의 리뷰 · long 서버가 열 번에서 멈추는 긴 화면 · head 위에 붙은 칸이 많아 넘겨도 글이 조금만 바뀜 · lazy 넘긴 뒤 늦게 불러옴
      * lazylater 더 늦게 · old 끝까지 읽기를 모르는 PC · broken PC 가 500 · moving 아래에 저절로 바뀌는 그림 광고 · note 답에 '어려워요'가 들어 있음 · bin 손짓으로만 넘어감 · tick 저절로 바뀌는 글 · dense 한 화면에 리뷰 다섯
+     * 1.57 read-epic 리뷰 하나가 900자이고 불만은 맨 뒤 · read-goods 리뷰 수(35)를 눌러야 들어가고, 다음 상품(말 '$')의 35 는 찜 수 · read-lack 못 찾았다는 답 (-mark 서버가 found 로 알려 줌)
      */
     static final String SHOP = "com.example.shop";
     int pages; // 넘긴 만큼
@@ -48,6 +49,20 @@ public class AppsApp implements Phone {
     }
 
     private void shop(String p) {
+        if (p.startsWith("goods")) {
+            boolean two = p.equals("goods2");
+            for (String s : new String[]{two ? "가짜 주전자" : "가짜 냄비", "39,000원", "장바구니"}) row(s, "item", () -> { });
+            row(two ? "88" : "35", "num", () -> go(SHOP, "reviews", 400));
+            if (two) row("35", "wish", () -> {
+                ev.add("⚠ 다른 상품의 '35'(찜 수)를 누름");
+                go(SHOP, "wish", 400);
+            });
+            return;
+        }
+        if (p.equals("wish")) {
+            for (String s : new String[]{"찜한 사람", "가상가님", "가상나님"}) row(s, "wish", () -> { });
+            return;
+        }
         if (p.equals("main")) {
             for (String s : new String[]{"가짜 냄비", "39,000원", "장바구니"}) row(s, "item", () -> { });
             row("리뷰 전체보기", "review_all", () -> go(SHOP, "reviews", 400));
@@ -67,7 +82,7 @@ public class AppsApp implements Phone {
         if (map.contains("lazy") && System.currentTimeMillis() - pagedAt < (map.contains("later") ? 2000 : 900)) l.add(node("불러오는 중", null, "load", 60, 1100, 900, 1200));
         else for (int i = 0; i < per; i++) {
             l.add(node("가상" + (char) ('가' + pages + i) + "님", null, "who", 60, 1010 + i * tall, 500, 1070 + i * tall));
-            l.add(node(review(pages + i + 1), null, "body", 60, 1080 + i * tall, 1020, 990 + tall + i * tall));
+            l.add(node(map.contains("epic") ? review(pages + i + 1).replace("다만", "가볍고 물도 빨리 끓어요. 뚜껑이 꼭 맞고 색이 고와요. ".repeat(22) + "다만") : review(pages + i + 1), null, "body", 60, 1080 + i * tall, 1020, 990 + tall + i * tall));
         }
         top.add(l);
     }

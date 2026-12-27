@@ -291,6 +291,65 @@ public class CoachTests {
 
     /** 1.55 /plan 에 한글 문단 400자 (찰스님 승인 2026-12-26, 연락 창구 ab2c·3448) · 긴 화면 끝까지 읽기. */
     /** 1.56 자비스에게 묻기 — 주소·다른 사이트 막기·주고받는 말·두 번 누르기. */
+    /** 1.57 리뷰 읽기 (연락 창구 4ec9): 칸마다 2,000자 · 읽는 일은 전에 한 대로 하지 않음 · 못 찾았으면 '끝났어요'가 아님. */
+    private static void v157() throws Exception {
+        for (String s : new String[]{"리뷰 확인해서 단점 알려 줘", "리뷰 끝까지 읽고 단점만 알려 줘", "이 상품 후기 요약해 줘", "상품평 어때?", "약관 끝까지 읽어 줘", "공지 내용 알려 줘", "기사 요약해 줘"}) ok47("157 긴 글을 읽는 일: " + s, CoachRead.job(s));
+        for (String s : new String[]{"", "유튜브에서 냄비 리뷰 틀어 줘", "리뷰 써 줘", "리뷰에 좋다고 적어 줘", "댓글 달아 줘", "편지함 들어가서 최근 편지 요약해줘", "다크 모드 켜 줘", "유튜브에서 뉴스 틀어 줘", "배터리 몇 퍼센트인지 알려 줘", "내일 6시 2명 예약해줘", "리뷰 삭제해 줘"}) ok47("157 아님: " + s, !CoachRead.job(s));
+        ok47("157 null", !CoachRead.job(null) && !CoachRead.fresh(null) && !CoachRead.none(null));
+        for (String s : new String[]{"리뷰 확인해서 단점 알려 줘", "약관 끝까지 읽어 줘", "쿠팡에서 냄비 후기 요약해 줘"}) ok47("157 전에 한 대로 하지 않음: " + s, CoachRead.fresh(s) && !CoachMemo.keepable(s));
+        for (String s : new String[]{"유튜브에서 뉴스 틀어 줘", "회사 앱 공지 알려 줘", "편지함 들어가서 최근 편지 요약해줘", "배터리 몇 퍼센트인지 알려 줘", "유튜브에서 냄비 리뷰 틀어 줘"}) ok47("157 전처럼 기억함: " + s, CoachMemo.keepable(s));
+
+        for (String s : new String[]{"리뷰를 찾지 못했어요. 상품 설명만 있어요.", "리뷰를 못 찾았어요.", "이 상품은 리뷰를 찾지 못했어요", "이 화면에서는 리뷰 화면을 찾을 수 없어요.", "리뷰가 보이지 않아요.", "후기를 하나도 못 읽었어요. 다시 시켜 주세요.", "리뷰는 안 보여요."}) ok47("157 못 찾음: " + s, CoachRead.none(s));
+        for (String s : new String[]{"", "단점은 손잡이가 헐거워지는 것이에요. 혼자 고치기 어려워요라는 말이 많아요.", "리뷰 35개에서 단점은 찾지 못했어요.", "손잡이가 헐겁다는 리뷰는 찾지 못했어요.", "불편하다는 글은 못 찾았어요.", "리뷰를 찾지 못했지만 설명에는 무겁다고 적혀 있어요.", "단점은 세 가지예요. 사진 리뷰는 못 찾았어요.", "나쁜 리뷰는 안 보여요."}) ok47("157 다 읽고 한 답: " + s, !CoachRead.none(s));
+        ok47("157 못 찾았으면 막힘 카드도 끝도 아님", !CoachPolicy.stuck("🔎 리뷰를 찾지 못했어요.") && !CoachTalk.finished("🔎 리뷰를 찾지 못했어요."));
+
+        for (String s : new String[]{"35", "(35)", "4.8", "★ 4.8", "1,234", "35개", "1.2만", "999+"}) {
+            ok47("157 숫자만 있는 칸은 기억하지 않음: " + s, road("가짜상점에서 냄비 보여 줘", act("open", ""), act("click", s)) == null);
+        }
+        ok47("157 말씀하신 숫자는 기억", road("가짜티비에서 7번 채널 틀어 줘", act("open", ""), act("click", "7")) != null);
+        for (String s : new String[]{"99+ 편지함", "뉴스 모음 2시간", "리뷰 35", "2배속"}) ok47("157 글이 있는 칸은 기억: " + s, road("가짜상점에서 냄비 보여 줘", act("open", ""), act("click", s)) != null);
+        CoachMemo.Route good = road("유튜브에서 뉴스 틀어 줘", act("open", ""), act("click", "검색"), act("type", "뉴스"), act("click", "뉴스")), num = road("가짜상점에서 냄비 보여 줘", act("open", ""), act("click", "냄비")), rev = road("유튜브에서 뉴스 틀어 줘", act("open", ""), act("click", "검색"));
+        num.acts.get(1).text = "35"; // 1.56 까지 배워 둔 것
+        rev.said = "리뷰 확인해서 단점 알려 줘";
+        List<CoachMemo.Route> back = CoachMemo.routes(CoachMemo.routesJson(java.util.Arrays.asList(good, num, rev)));
+        ok47("157 전에 배워 둔 숫자·리뷰 길은 버리고 나머지는 그대로", back.size() == 1 && back.get(0).said.equals("유튜브에서 뉴스 틀어 줘") && back.get(0).acts.size() == 4);
+
+        StringBuilder big = new StringBuilder();
+        while (big.length() < 2600) big.append("이 냄비는 두 달째 쓰고 있어요. 열이 고르게 퍼져서 좋아요. ");
+        org.json.JSONArray nodes = new org.json.JSONArray();
+        List<String[]> raw = new ArrayList<>();
+        String[] cls = {"TextView", "Button", "EditText", "CheckBox"};
+        for (int i = 0; i < 60; i++) {
+            String c = "android.widget." + (i < 4 ? cls[i] : "TextView");
+            nodes.put(CoachPolicy.node("n" + i, i + " " + big, "", c, false, i == 2, false, 0, i, 9, i + 1));
+            raw.add(i == 2 ? null : new String[]{i + " " + big, ""});
+        }
+        nodes.put(CoachPolicy.node("pw", big.toString(), "", "android.widget.TextView", false, false, true, 0, 70, 9, 71));
+        raw.add(null);
+        String was = nodes.toString();
+        org.json.JSONArray l = CoachPolicy.longer(nodes, raw, true, CoachPolicy.READ_MAX, CoachPolicy.READ_TOTAL), old = CoachPolicy.longer(nodes, raw, true);
+        int sum = 0, s4 = 0;
+        for (int i = 0; i < l.length(); i++) {
+            sum += l.optJSONObject(i).optString("text").length();
+            s4 += old.optJSONObject(i).optString("text").length();
+        }
+        ok47("157 읽는 일은 칸마다 2,000자", l.optJSONObject(0).optString("text").length() == 2000);
+        for (int i = 1; i < 4; i++) ok47("157 단추·쓰는 칸은 80자 " + cls[i], l.optJSONObject(i).optString("text").length() == 80);
+        ok47("157 비밀번호 칸은 빈 글", l.optJSONObject(60).optString("text").isEmpty());
+        ok47("157 화면 전체 16,000자 " + sum, sum <= 16000 && sum > 15900);
+        ok47("157 다른 일은 400자·8,000자 그대로 " + s4, old.optJSONObject(0).optString("text").length() == 400 && s4 <= 8000 && s4 > 7900);
+        ok47("157 폰의 칸은 그대로", nodes.toString().equals(was));
+        CoachPolicy.Action a = new CoachPolicy.Action();
+        a.type = "click";
+        a.targetText = l.optJSONObject(0).optString("text");
+        CoachPolicy.shortTarget(a, nodes, l);
+        ok47("157 긴 글로 짚어도 그 칸", a.targetId.equals("n0") && a.targetText.equals(nodes.optJSONObject(0).optString("text")));
+        String card = big.substring(0, 900) + " 카드 1234-5678-9012-3456 인증번호 482913 입니다";
+        org.json.JSONArray cn = new org.json.JSONArray().put(CoachPolicy.node("c", card, "", "android.widget.TextView", false, false, false, 0, 0, 9, 9));
+        String cs157 = CoachPolicy.longer(cn, java.util.Arrays.<String[]>asList(new String[]{card, ""}), true, CoachPolicy.READ_MAX, CoachPolicy.READ_TOTAL).optJSONObject(0).optString("text");
+        ok47("157 길어진 글 속의 카드·인증 번호도 가림", cs157.length() > 800 && !cs157.contains("5678") && !cs157.contains("482913"));
+    }
+
     private static void v156() {
         String o = "https://pc.example.net:8443", o2 = "https://pc.example.net";
         ok47("두 번 누르기: 0.3초 안", CoachJarvis.twice(1000, 1300) && CoachJarvis.twice(1000, 1080));
@@ -4611,6 +4670,7 @@ public class CoachTests {
         v154();
         v155();
         v156();
+        v157();
         v128();
         v129();
         v132();
