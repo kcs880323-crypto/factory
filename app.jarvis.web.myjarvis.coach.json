@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 58,
- "version_name": "1.58",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v58.bin",
- "sha256": "dd8ac76c6bcad178ce17bba9107ebae3d67b41f38d8e1051f3f6bc2c0a4772bd",
- "size": 947864,
- "notes": "떠 있는 작은 답 창 · 위치로 길 묻기 · 아이콘 꾹 눌러 바로 업데이트",
- "published_at": "2026-12-27 03:49",
+ "version_code": 59,
+ "version_name": "1.59",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v59.bin",
+ "sha256": "74188be19024c6a070614b5e7b09f42c1c45db75ad8278a47f5d0ec0057596d4",
+ "size": 951960,
+ "notes": "말풍선에서 바로 시키기, 답을 바로 소리로 듣기",
+ "published_at": "2026-12-27 06:52",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "69d25633565dee7802fe2578921e9de365b1875cdd73d535e163763a3d6e09fe"
+ "apk_sha256": "7867d78687389fdaf013b94865a153454ded74a7558ea9d4cce61b0212439d4c"
 }
