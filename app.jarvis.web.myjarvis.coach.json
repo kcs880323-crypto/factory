@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 56,
- "version_name": "1.56",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v56.bin",
- "sha256": "401bcccd3892240465bdafb48465d9c6a5fc3a60927100b6a5f41d7ed29bbbf0",
+ "version_code": 57,
+ "version_name": "1.57",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v57.bin",
+ "sha256": "85086a8b9663c34a505e0aec30884e5f837441970ef0b1494e5650ba1390225d",
  "size": 927313,
- "notes": "코치에서 바로 자비스에게 묻기: 얼굴 두 번 누르기 또는 보라색 단추",
- "published_at": "2026-12-27 01:30",
+ "notes": "리뷰 읽기 다듬기: 긴 리뷰도 끝까지 읽고, 못 찾으면 못 찾았다고 알려 줌",
+ "published_at": "2026-12-27 01:58",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "efd3e1ef30c5c66a89a104b8fac7396bf934747d11d5ade8dc1f44fe85ecbf4f"
+ "apk_sha256": "68eaff0be7f1ffce1b2f4ef65bfb65658fb89efc34891ea728ce20d92cbff00d"
 }
