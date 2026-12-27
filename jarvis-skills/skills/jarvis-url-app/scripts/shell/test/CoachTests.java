@@ -382,11 +382,21 @@ public class CoachTests {
         }
     }
 
+    private static String read62(String s) {
+        CoachPoint.Msg m = CoachPoint.read(s);
+        return m == null ? "" : m.name + "/" + m.id;
+    }
+
     private static void hand() {
         ok47("손동작: 자비스가 읽은 켜기·끄기", CoachPoint.asked(js60("{\"ok\":true,\"kind\":\"hand_pointer\",\"on\":true}")) == 1
                 && CoachPoint.asked(js60("{\"command\":{\"kind\":\"hand_pointer\",\"on\":false}}")) == -1);
         ok47("손동작: on 이 참·거짓이 아니거나 다른 종류면 아님", CoachPoint.asked(js60("{\"kind\":\"hand_pointer\"}")) == 0 && CoachPoint.asked(js60("{\"kind\":\"hand_pointer\",\"on\":\"true\"}")) == 0
                 && CoachPoint.asked(js60("{\"kind\":\"app_control\",\"on\":true}")) == 0 && CoachPoint.asked(js60("{\"matched\":false,\"command\":{\"kind\":\"hand_pointer\",\"on\":true}}")) == 0 && CoachPoint.asked(null) == 0);
+        ok47("손동작: 홈·뒤로·최근 앱", read62("{\"type\":\"key\",\"id\":12,\"name\":\"home\"}").equals("home/12") && read62("{\"type\":\"key\",\"id\":\"a-1\",\"name\":\"back\"}").equals("back/a-1")
+                && read62("{\"type\":\"key\",\"id\":13,\"name\":\"recents\"}").equals("recents/13"));
+        for (String bad : new String[]{"{\"type\":\"key\",\"id\":1,\"name\":\"power\"}", "{\"type\":\"key\",\"id\":1}", "{\"type\":\"key\",\"name\":\"home\"}", "{\"type\":\"key\",\"id\":1.5,\"name\":\"home\"}",
+                "{\"type\":\"key\",\"id\":1,\"name\":\"HOME\"}", "{\"type\":\"key\",\"id\":\"a b\",\"name\":\"home\"}"}) ok47("손동작: 모르는 key 는 버림 " + bad, CoachPoint.read(bad) == null);
+        ok47("손동작: key 이름", CoachPoint.key("home").equals("홈") && CoachPoint.key("back").equals("뒤로") && CoachPoint.key("recents").equals("최근 앱") && CoachPoint.key("x").isEmpty() && CoachPoint.key(null).isEmpty());
         ok47("손동작: 네모까지 거리", CoachPoint.far(5, 5, 0, 0, 10, 10) == 0 && CoachPoint.far(13, 14, 0, 0, 11, 11) == 5 && CoachPoint.far(-3, 5, 0, 0, 10, 10) == 3);
         ok47("손동작: 단추 안쪽 자리", java.util.Arrays.equals(CoachPoint.inside(50, 130, 0, 0, 100, 100, 12), new int[]{50, 87})
                 && java.util.Arrays.equals(CoachPoint.inside(0, 0, 10, 10, 15, 15, 12), new int[]{12, 12}));

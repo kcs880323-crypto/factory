@@ -14,6 +14,8 @@ final class CoachPoint {
     static final String PATH = "/hand?float=1";
     static final long LOST_MS = 125_000; // 손이 이만큼 안 보이면 앱도 끈다 (화면이 먼저 끄지만, 화면이 멈췄을 때를 위해)
     static final int WIDTH = 260, HEIGHT = 76; // dp
+    static final long TOUCH_MS = 1_000; // 손가락이 닿고 이만큼은 홈·뒤로·최근 앱을 하지 않는다 (연락 창구 9b8c)
+    static final long LATE_MS = 4_000; // 폰이 버벅여 이만큼 밀린 홈·뒤로·최근 앱은 버린다 (다시 하신 것과 겹쳐 두 번 되지 않게)
     static final int NEAR = 24; // dp: 빗나간 누르기를 가까운 단추로 맞춰 드리는 거리 (연락 창구 2238)
 
     private CoachPoint() {
@@ -21,7 +23,8 @@ final class CoachPoint {
 
     /** 화면이 보낸 말 하나. */
     static final class Msg {
-        String type = "", s = "", why = "";
+        String type = "", s = "", why = "", name = ""; // name = 할 일 (key: home·back·recents)
+        long cameAt; // 앱에 온 때 (0 = 모름)
         Object id; // 글 또는 정수 그대로 돌려준다
         boolean on;
         double x, y, dy;
@@ -55,16 +58,26 @@ final class CoachPoint {
                 m.y = clamp(m.y);
                 return m;
             case "tap":
-                Object id = o.opt("id");
-                if (!(id instanceof Integer || id instanceof Long || id instanceof String && ((String) id).matches("[\\w.:-]{1,40}"))) return null;
-                m.id = id;
-                return at(m, o) && in(m.x) && in(m.y) ? m : null;
+                return id(m, o) && at(m, o) && in(m.x) && in(m.y) ? m : null;
+            case "key": // 1.62 손바닥을 펴고 쓱: 홈·뒤로·최근 앱
+                m.name = o.optString("name", "");
+                return id(m, o) && !key(m.name).isEmpty() ? m : null;
             case "scroll":
                 m.dy = o.optDouble("dy", Double.NaN);
                 return at(m, o) && in(m.x) && in(m.y) && !Double.isNaN(m.dy) && !Double.isInfinite(m.dy) && m.dy != 0 ? m : null;
             default:
                 return null;
         }
+    }
+
+    private static boolean id(Msg m, JSONObject o) {
+        m.id = o.opt("id");
+        return m.id instanceof Integer || m.id instanceof Long || m.id instanceof String && ((String) m.id).matches("[\\w.:-]{1,40}");
+    }
+
+    /** 점 옆에 보이고 화면에 돌려줄 이름. 모르는 것은 "". */
+    static String key(String name) {
+        return "home".equals(name) ? "홈" : "back".equals(name) ? "뒤로" : "recents".equals(name) ? "최근 앱" : "";
     }
 
     private static boolean at(Msg m, JSONObject o) {

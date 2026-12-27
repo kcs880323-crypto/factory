@@ -153,7 +153,7 @@ public class PointerTest {
         WindowTest.idle(0);
         assertTrue(s.pointer.up);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue("카메라 켜기", until(() -> sent("window.handStart()")));
+        assertTrue("카메라 켜기", until(() -> sent("window.handStart({keys:true})")));
         post("{\"type\":\"hand\",\"on\":true}");
     }
 
@@ -255,7 +255,7 @@ public class PointerTest {
         assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, lp.type);
         assertTrue(lp.width == 520 && lp.height == 152 && lp.alpha == 1f);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart()")));
+        assertTrue(until(() -> sent("window.handStart({keys:true})")));
     }
 
     @Test
@@ -294,7 +294,7 @@ public class PointerTest {
 
     void on2() throws Exception {
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart()")));
+        assertTrue(until(() -> sent("window.handStart({keys:true})")));
         post("{\"type\":\"hand\",\"on\":true}");
     }
 
@@ -362,7 +362,7 @@ public class PointerTest {
         s.pointer(true);
         WindowTest.idle(0);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart()")));
+        assertTrue(until(() -> sent("window.handStart({keys:true})")));
         for (int i = 0; i < 200; i++) WindowTest.idle(1000);
         assertTrue(s.pointer.up);
         post("{\"type\":\"hand\",\"on\":true}");
@@ -395,6 +395,157 @@ public class PointerTest {
         WindowTest.idle(0);
         assertFalse(s.pointer.up);
         assertTrue(balloon(), balloon().contains("들어 있지 않아요"));
+    }
+
+    // ---------- 홈·뒤로·최근 앱 ----------
+
+    void key(Object id, String name) throws Exception {
+        post("{\"type\":\"key\",\"id\":" + (id instanceof String ? "\"" + id + "\"" : id) + ",\"name\":\"" + name + "\"}");
+    }
+
+    String keyNow(String name) {
+        return s.pointKey(name, android.os.SystemClock.elapsedRealtime());
+    }
+
+    @Test
+    public void 폰이_버벅여_밀린_것은_버린다() throws Exception {
+        on();
+        long now = android.os.SystemClock.elapsedRealtime();
+        WindowTest.idle(4500);
+        assertTrue(s.pointKey("back", now).contains("늦어서"));
+        assertTrue(did().isEmpty());
+        assertEquals("", s.pointKey("back", now + 3000));
+        assertEquals(1, did().size());
+    }
+
+    List<Integer> did() {
+        return shadowOf(s).getGlobalActionsPerformed();
+    }
+
+    static final int HOME = CoachService.GLOBAL_ACTION_HOME, BACK = CoachService.GLOBAL_ACTION_BACK, RECENTS = CoachService.GLOBAL_ACTION_RECENTS;
+
+    @Test
+    public void 홈_뒤로_최근_앱을_하고_무엇을_했는지_점_옆에_보인다() throws Exception {
+        on();
+        post("{\"type\":\"move\",\"x\":0.4,\"y\":0.6,\"s\":\"pause\"}");
+        String[][] all = {{"home", "홈"}, {"back", "뒤로"}, {"recents", "최근 앱"}};
+        for (int i = 0; i < 3; i++) {
+            final int id = 10 + i;
+            key(id, all[i][0]);
+            String label = all[i][1];
+            assertTrue(label, until(() -> answered(id, true, "\"label\":\"" + label + "\"")));
+            assertEquals(i + 1, did().size());
+            assertEquals(label, s.pointer.tag.getText().toString());
+            WindowManager.LayoutParams p = (WindowManager.LayoutParams) s.pointer.tag.getLayoutParams();
+            assertTrue("손가락을 막지 않는다", (p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0);
+            assertTrue("점 오른쪽 옆", p.x > W * 0.4 && p.x < W * 0.4 + 80 && p.y < H * 0.6 && p.y + p.height > H * 0.6);
+            assertTrue("손동작은 계속 켜져 있다", s.pointer.up && s.pointer.dot != null);
+        }
+        assertEquals(Arrays.asList(HOME, BACK, RECENTS), did());
+        WindowTest.idle(1500);
+        assertNull("글자는 잠깐만", s.pointer.tag);
+        assertEquals("화면을 누르지는 않는다", 0, gestures());
+        tap(20, 0.5, yy(900));
+        pressed(1);
+        assertTrue("이어서 누르기", until(() -> answered(20, true, "다음")));
+    }
+
+    @Test
+    public void 글자는_화면_밖이나_카메라_표시_위로_가지_않는다() throws Exception {
+        on();
+        double[][] at = {{0.99, 0.5}, {0.5, 0.0}, {0.0, 1.0}, {0.3, 0.06}};
+        for (int i = 0; i < at.length; i++) {
+            final int id = i;
+            post("{\"type\":\"move\",\"x\":" + at[i][0] + ",\"y\":" + at[i][1] + ",\"s\":\"pause\"}");
+            key(id, "recents");
+            assertTrue(until(() -> answered(id, true, "최근 앱")));
+            WindowManager.LayoutParams p = (WindowManager.LayoutParams) s.pointer.tag.getLayoutParams();
+            Rect r = new Rect(p.x, p.y, p.x + p.width, p.y + p.height);
+            assertTrue(r + "", r.left >= 0 && r.top >= 0 && r.right <= W && r.bottom <= H);
+            assertFalse(r + "", Rect.intersects(r, s.pointer.at()));
+        }
+    }
+
+    @Test
+    public void 같은_번호는_한_번만_모르는_이름은_무시한다() throws Exception {
+        on();
+        key(5, "home");
+        assertTrue(until(() -> answered(5, true, "홈")));
+        key(5, "home");
+        key(5, "back");
+        key(6, "power");
+        key(7, "");
+        post("{\"type\":\"key\",\"name\":\"home\"}");
+        Thread.sleep(150);
+        WindowTest.idle(0);
+        assertEquals(1, did().size());
+        post("{\"type\":\"hand\",\"on\":true}"); // 카메라를 새로 켜면 번호가 처음부터일 수 있다
+        key(5, "back");
+        assertTrue(until(() -> did().size() == 2));
+    }
+
+    @Test
+    public void 승인_카드가_떠_있으면_홈도_뒤로도_하지_않는다() throws Exception {
+        screen("com.example.shop", node("삭제", 0, 800, W, 1000, false));
+        on();
+        tap(1, 0.5, yy(900));
+        assertTrue(until(() -> WindowTest.field(CoachService.class, "confirmQ").get(s) != null && balloon().contains("누르기 승인")));
+        for (String k : new String[]{"home", "back", "recents"}) {
+            key(k + "1", k);
+            assertFalse("직접 불러도", keyNow(k).isEmpty());
+        }
+        assertTrue(until(() -> answered2("home1") && answered2("back1") && answered2("recents1")));
+        assertTrue("카드는 그대로", WindowTest.field(CoachService.class, "confirmQ").get(s) != null);
+        assertTrue(did().isEmpty() && gestures() == 0);
+        assertNull(s.pointer.tag);
+        press("누르기 승인"); // 손가락으로
+        pressed(1);
+    }
+
+    boolean answered2(String id) {
+        for (String x : new ArrayList<>(web().scripts)) if (x.contains("handResult") && x.contains("\"id\":\"" + id + "\"") && x.contains("\"ok\":false")) return true;
+        return false;
+    }
+
+    @Test
+    public void 금융_앱_비밀번호_칸_잠금_화면에_늦게_온_것은_버린다() throws Exception {
+        on();
+        screen("com.kbstar.kbbank", node("이체", 0, 800, W, 1000, false));
+        assertFalse("앱이 아직 못 알아챘어도", keyNow("home").isEmpty());
+        key(1, "home");
+        assertTrue(until(() -> answered(1, false, "금융")));
+        screen("com.example.shop", node("", 0, 800, W, 1000, true));
+        key(2, "back");
+        assertTrue(until(() -> answered(2, false, "쉬어요")));
+        screen("com.example.shop", node("다음", 0, 800, W, 1000, false));
+        shadowOf((android.app.KeyguardManager) app.getSystemService(android.content.Context.KEYGUARD_SERVICE)).setKeyguardLocked(true);
+        for (String k : new String[]{"home", "back", "recents"}) assertTrue(keyNow(k).contains("잠금"));
+        shadowOf((android.app.KeyguardManager) app.getSystemService(android.content.Context.KEYGUARD_SERVICE)).setKeyguardLocked(false);
+        assertTrue(did().isEmpty());
+    }
+
+    @Test
+    public void 손가락으로_만진_직후와_일하는_중에는_쉬고_허락_창에서는_뒤로를_안_한다() throws Exception {
+        on();
+        View root = (View) f("root");
+        root.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, 0, 0, 0));
+        key(1, "home");
+        assertTrue(until(() -> answered(1, false, "손가락")));
+        WindowTest.idle(1100);
+        java.lang.reflect.Field run = WindowTest.field(CoachService.class, "planRunning");
+        run.set(s, true);
+        assertTrue(keyNow("home").contains("하는 중"));
+        run.set(s, false);
+        screen("com.google.android.permissioncontroller", node("허용", 0, 800, W, 1000, false));
+        assertFalse(keyNow("back").isEmpty());
+        assertTrue(did().isEmpty());
+        screen("com.example.shop", node("다음", 0, 800, W, 1000, false));
+        key(2, "home");
+        assertTrue(until(() -> answered(2, true, "홈")));
+        s.pointer(false);
+        assertNull("끄면 글자도", s.pointer.tag);
+        assertFalse("꺼진 뒤에 온 것", keyNow("home").isEmpty());
+        assertEquals(1, did().size());
     }
 
     // ---------- 누르기 ----------

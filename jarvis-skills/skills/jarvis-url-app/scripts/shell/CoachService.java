@@ -7727,6 +7727,26 @@ public class CoachService extends AccessibilityService {
         return pointGesture(p, 220, "넘기지 못했어요", "넘겼는데 확인이 늦어요");
     }
 
+    /** 손동작의 홈·뒤로·최근 앱 하나 (손동작 스레드에서). 했으면 "", 아니면 까닭. 승인 카드는 승인도 취소도 손가락으로만. */
+    String pointKey(String name, long cameAt) {
+        if (confirmQ != null) return "확인 카드는 손가락으로 눌러 주세요";
+        if (planRunning) return "시키신 일을 하는 중이에요";
+        CoachPointer c = pointer;
+        if (c == null || !c.up) return "손동작이 꺼져 있어요";
+        if (c.justTouched()) return "방금 손가락으로 만지셔서 쉬어요";
+        String b = pointBlock();
+        if (!b.isEmpty()) return b + "에서는 쉬어요";
+        if ("back".equals(name)) { // 뒤로는 앞에 있는 앱이 받는다: 누르기를 막는 곳은 뒤로도 막는다 (홈·최근 앱은 폰이 받는다)
+            AccessibilityNodeInfo r = appRoot();
+            String pkg = r == null ? "" : str(r.getPackageName());
+            if (CoachPoint.system(pkg)) return "허락·설치 창은 손가락으로 눌러 주세요";
+            if (CoachPolicy.blockedForControl(pkg, label(pkg), "")) return "보호하는 앱이라 하지 않아요";
+        }
+        int act = "home".equals(name) ? GLOBAL_ACTION_HOME : "back".equals(name) ? GLOBAL_ACTION_BACK : "recents".equals(name) ? GLOBAL_ACTION_RECENTS : 0;
+        if (android.os.SystemClock.elapsedRealtime() - cameAt > CoachPoint.LATE_MS) return "너무 늦어서 하지 않았어요. 다시 해 주세요";
+        return act != 0 && performGlobalAction(act) ? "" : "폰이 받지 않았어요";
+    }
+
     /** 됐으면 "", 폰이 거절했으면 fail, 보냈는데 답이 없으면 late (못 눌렀다고 하면 두 번 누르시게 된다). */
     private String pointGesture(Path p, long ms, String fail, String late) {
         CoachPointer c = pointer;

@@ -33,6 +33,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import java.util.UUID;
 
@@ -44,7 +45,7 @@ import java.util.UUID;
  */
 final class CoachPointer {
     static final int REQ_CAM = 91;
-    private static final long READY_MS = 30_000, TICK_MS = 1_000, OFF_MS = 2_500, OWN_MS = 200; // 처음에는 손 인식 파일을 받느라 늦다
+    private static final long READY_MS = 30_000, TICK_MS = 1_000, OFF_MS = 2_500, OWN_MS = 200, TAG_MS = 1_300; // 처음에는 손 인식 파일을 받느라 늦다
 
     private final CoachService s;
     private final WindowManager wm;
@@ -67,6 +68,10 @@ final class CoachPointer {
     private volatile long ownTill; // 이때까지의 누름은 앱이 대신 누른 것
     private volatile boolean busy;  // 누르는 중이거나 확인 카드를 기다리는 중
     private volatile CoachPoint.Msg move;
+    private volatile long touchedAt; // 손가락이 닿은 때 (0 = 아직)
+    private final java.util.ArrayDeque<String> keysDone = new java.util.ArrayDeque<>(); // 이미 한 key 번호
+    private double lastX = 0.5, lastY = 0.5; // 점이 마지막으로 있던 자리 (글자를 그 옆에)
+    TextView tag;
 
     CoachPointer(CoachService s) {
         this.s = s;
@@ -97,6 +102,9 @@ final class CoachPointer {
         ready = asked = camera = busy = false;
         block = "";
         move = null;
+        touchedAt = 0;
+        keysDone.clear();
+        lastX = lastY = 0.5;
         openedAt = seenAt = SystemClock.elapsedRealtime();
         lookedAt = 0;
         try {
@@ -165,6 +173,7 @@ final class CoachPointer {
         s.main.removeCallbacks(off);
         s.main.removeCallbacks(draw);
         noDot();
+        noTag();
         if (web != null) {
             js(CoachPoint.call("handStop", ""));
             try {
@@ -245,6 +254,7 @@ final class CoachPointer {
         block = why;
         if (!why.isEmpty()) {
             noDot();
+            noTag();
             if (!was) CoachLog.add(s, "손동작", why + " → 카메라 멈춤");
         }
         if (!ready) return;
@@ -260,7 +270,7 @@ final class CoachPointer {
     private void begin() {
         asked = true;
         seenAt = SystemClock.elapsedRealtime();
-        js(CoachPoint.call("handStart", ""));
+        js(CoachPoint.call("handStart", "{keys:true}")); // 1.62 홈·뒤로·최근 앱도 받는다 (모르는 화면은 그냥 넘긴다)
     }
 
     // ---------- 화면이 한 말 ----------
@@ -271,6 +281,7 @@ final class CoachPointer {
             if (!token.equals(key)) return;
             CoachPoint.Msg m = CoachPoint.read(json);
             if (m == null) return;
+            m.cameAt = SystemClock.elapsedRealtime();
             if (m.type.equals("move")) { // 잦으므로 마지막 자리만
                 boolean first = move == null;
                 move = m;
@@ -297,10 +308,19 @@ final class CoachPointer {
                 s.main.removeCallbacks(off);
                 if (m.on) {
                     seenAt = SystemClock.elapsedRealtime();
+                    keysDone.clear(); // 화면이 번호를 처음부터 다시 셀 수 있다
                     break;
                 }
                 noDot();
                 if (block.isEmpty()) s.main.postDelayed(off, OFF_MS); // 까닭을 읽으실 틈. 막아서 꺼진 것이면 창은 그대로
+                break;
+            case "key":
+                seenAt = SystemClock.elapsedRealtime();
+                String n = String.valueOf(m.id);
+                if (keysDone.contains(n)) break; // 같은 번호는 한 번만
+                keysDone.addLast(n);
+                while (keysDone.size() > 40) keysDone.removeFirst();
+                act(m);
                 break;
             case "tap":
             case "scroll":
@@ -326,10 +346,10 @@ final class CoachPointer {
 
     private void act(CoachPoint.Msg m) {
         Handler h = work;
-        boolean tap = m.type.equals("tap");
+        boolean tap = m.type.equals("tap"), key = m.type.equals("key");
         String no = !block.isEmpty() ? block + "에서는 쉬어요" : busy || h == null ? "앞의 것을 하는 중이에요" : "";
         if (!no.isEmpty()) {
-            if (tap) js(CoachPoint.resultJs(m.id, false, "", no));
+            if (tap || key) js(CoachPoint.resultJs(m.id, false, "", no));
             return;
         }
         busy = true;
@@ -337,16 +357,19 @@ final class CoachPointer {
             String[] name = {""};
             String why;
             try {
-                why = tap ? s.pointPress(m.x, m.y, name) : s.pointSwipe(m.x, m.y, m.dy);
+                if (key) name[0] = CoachPoint.key(m.name);
+                why = key ? s.pointKey(m.name, m.cameAt) : tap ? s.pointPress(m.x, m.y, name) : s.pointSwipe(m.x, m.y, m.dy);
             } catch (RuntimeException e) {
-                why = "누르지 못했어요 (" + e.getClass().getSimpleName() + ")";
+                why = (key ? "하지 못했어요 (" : "누르지 못했어요 (") + e.getClass().getSimpleName() + ")";
             } finally {
                 busy = false;
             }
             final String w = why;
             s.main.post(() -> {
-                if (!up || !tap) return;
-                CoachLog.add(s, "손동작", w.isEmpty() ? "누름" : "안 누름 — " + w); // 자리·단추 이름은 적지 않는다
+                if (!up || !tap && !key) return;
+                if (key && w.isEmpty()) tag(name[0]); // 다르게 읽혔을 때 바로 알아보시게 (연락 창구 2517)
+                if (key) CoachLog.add(s, "손동작", name[0] + (w.isEmpty() ? "" : " 안 함 — " + w));
+                else CoachLog.add(s, "손동작", w.isEmpty() ? "누름" : "안 누름 — " + w); // 자리·단추 이름은 적지 않는다
                 js(CoachPoint.resultJs(m.id, w.isEmpty(), name[0], w));
             });
         });
@@ -374,6 +397,8 @@ final class CoachPointer {
             return;
         }
         seenAt = SystemClock.elapsedRealtime();
+        lastX = m.x;
+        lastY = m.y;
         int[] z = s.screen();
         int size = dp(30);
         if (dot == null) {
@@ -415,6 +440,62 @@ final class CoachPointer {
             // 이미 사라짐
         }
         dot = null;
+    }
+
+    /** 방금 한 일을 점 옆에 잠깐: 홈 · 뒤로 · 최근 앱. 손가락도 손동작도 막지 않는다. */
+    private void tag(String text) {
+        noTag();
+        if (text.isEmpty() || !block.isEmpty()) return;
+        TextView t = new TextView(s);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(16);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setSingleLine();
+        t.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(230, 15, 23, 42));
+        bg.setCornerRadius(dp(14));
+        t.setBackground(bg);
+        t.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int w = t.getMeasuredWidth(), h = t.getMeasuredHeight(), gap = dp(22), edge = dp(8);
+        int[] z = s.screen();
+        int cx = CoachPoint.px(lastX, z[0]), x = cx + gap;
+        if (x + w > z[0] - edge) x = cx - gap - w; // 오른쪽에 자리가 없으면 왼쪽에
+        int y = keep(CoachPoint.px(lastY, z[1]) - h / 2, z[1] - h);
+        x = keep(x, z[0] - w);
+        Rect own = at();
+        if (own != null && Rect.intersects(own, new Rect(x, y, x + w, y + h))) // '카메라 켜짐' 표시는 가리지 않는다
+            y = own.bottom + edge + h <= z[1] ? own.bottom + edge : keep(own.top - edge - h, z[1] - h);
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= 30) {
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            p.setFitInsetsTypes(0);
+        }
+        p.x = x;
+        p.y = y;
+        try {
+            wm.addView(t, p);
+        } catch (RuntimeException e) {
+            return; // 글자만 못 보인다
+        }
+        tag = t;
+        s.main.postDelayed(tagOff, TAG_MS);
+    }
+
+    private final Runnable tagOff = this::noTag;
+
+    private void noTag() {
+        s.main.removeCallbacks(tagOff);
+        if (tag != null) try {
+            wm.removeView(tag);
+        } catch (RuntimeException ignored) {
+            // 이미 사라짐
+        }
+        tag = null;
     }
 
     // ---------- 창 자리 ----------
@@ -467,7 +548,14 @@ final class CoachPointer {
 
     /** 손가락이 화면에 닿음 (앱이 대신 누른 것은 빼고) → 손동작이 물러난다. */
     void touched() {
-        if (up && SystemClock.elapsedRealtime() > ownTill && !s.pressing()) js(CoachPoint.call("handTouched", ""));
+        if (!up || SystemClock.elapsedRealtime() <= ownTill || s.pressing()) return;
+        touchedAt = SystemClock.elapsedRealtime();
+        js(CoachPoint.call("handTouched", ""));
+    }
+
+    /** 방금 손가락으로 만지셨는지. */
+    boolean justTouched() {
+        return touchedAt > 0 && SystemClock.elapsedRealtime() - touchedAt < CoachPoint.TOUCH_MS;
     }
 
     private final class Box extends FrameLayout {

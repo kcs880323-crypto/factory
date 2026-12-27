@@ -3548,7 +3548,7 @@ def cmd_build(args):
     if opt["coach"] and opt["hand"]:
         say("  손동작 포인터: 있음 (CAMERA 권한이 늘어난다 — 처음 켤 때 폰이 묻는다. 말풍선의 [🖐 손동작 켜기]나 '손동작 켜 줘'로 켜고, "
             "사이트의 /hand?float=1 을 작은 창에 띄운 동안만 카메라가 켜진다. 금융·인증 앱과 비밀번호 칸에서는 카메라를 멈추고 누르지 않으며, "
-            "보내기·삭제·결제 같은 단추는 확인 카드를 손가락으로 승인해야 누른다)")
+            "보내기·삭제·결제 같은 단추는 확인 카드를 손가락으로 승인해야 누른다. 손바닥을 펴고 잠깐 멈췄다가 위로=홈, 왼쪽=뒤로, 오른쪽=최근 앱)")
     if opt["location"]:
         say("  현재 위치: 있음 (앱을 쓰는 동안만 — 사이트가 처음 물을 때 폰이 위치 권한을 한 번 묻는다. 자기 사이트의 "
             "navigator.geolocation·window.urlappGetLocation(timeoutMs) → {lat, lon, accuracy} 또는 {error}, 한 번 재고 끝"
