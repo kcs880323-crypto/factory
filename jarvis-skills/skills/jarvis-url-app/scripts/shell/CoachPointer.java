@@ -44,7 +44,7 @@ import java.util.UUID;
  */
 final class CoachPointer {
     static final int REQ_CAM = 91;
-    private static final long READY_MS = 15_000, TICK_MS = 1_000, OFF_MS = 2_500, OWN_MS = 200;
+    private static final long READY_MS = 30_000, TICK_MS = 1_000, OFF_MS = 2_500, OWN_MS = 200; // 처음에는 손 인식 파일을 받느라 늦다
 
     private final CoachService s;
     private final WindowManager wm;
