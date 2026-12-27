@@ -566,6 +566,18 @@ final class CoachPointer {
         @Override
         public void onPageFinished(WebView v, String u) {
             host(u);
+            if (up && v == web && !ready && CoachJarvis.page(origin, path, u)) login(v, 2);
+        }
+
+        /** 로그인 전에는 같은 주소가 로그인 화면을 200 으로 준다: 손동작 함수가 없으면 30초를 기다리지 않고 알린다 (연락 창구 2fce). */
+        private void login(WebView v, int left) {
+            v.evaluateJavascript("typeof window.handStart", r -> {
+                if (!up || v != web || ready || !"\"undefined\"".equals(r)) return;
+                if (left > 0) s.main.postDelayed(() -> {
+                    if (up && v == web && !ready) login(v, left - 1);
+                }, 700);
+                else fail("자비스에 먼저 로그인해 주세요. '자비스 코치' 앱을 열면 로그인할 수 있어요.");
+            });
         }
 
         @Override

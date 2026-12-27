@@ -14,6 +14,7 @@ final class CoachPoint {
     static final String PATH = "/hand?float=1";
     static final long LOST_MS = 125_000; // 손이 이만큼 안 보이면 앱도 끈다 (화면이 먼저 끄지만, 화면이 멈췄을 때를 위해)
     static final int WIDTH = 260, HEIGHT = 76; // dp
+    static final int NEAR = 24; // dp: 빗나간 누르기를 가까운 단추로 맞춰 드리는 거리 (연락 창구 2238)
 
     private CoachPoint() {
     }
@@ -101,6 +102,23 @@ final class CoachPoint {
         return new int[]{px, Math.max(top, Math.min(bottom, from)), to};
     }
 
+    /** 그 자리에서 네모(왼쪽·위·오른쪽·아래) 안의 가장 가까운 자리 {x, y}. 가장자리에서는 inset 만큼 안쪽 (작은 네모면 한가운데까지만). */
+    static int[] inside(int x, int y, int l, int t, int r, int b, int inset) {
+        int dx = Math.min(inset, (r - l - 1) / 2), dy = Math.min(inset, (b - t - 1) / 2);
+        return new int[]{Math.max(l + dx, Math.min(r - 1 - dx, x)), Math.max(t + dy, Math.min(b - 1 - dy, y))};
+    }
+
+    /** 그 자리에서 네모까지의 거리 (안이면 0). */
+    static double far(int x, int y, int l, int t, int r, int b) {
+        return Math.hypot(Math.max(0, Math.max(l - x, x - (r - 1))), Math.max(0, Math.max(t - y, y - (b - 1))));
+    }
+
+    /** 단추로 알리지 않아도 손가락을 받는 그림판(지도·영상·게임)과 막대: 여기서는 옆 단추로 맞추지 않는다. */
+    static boolean canvas(String cls) {
+        String c = cls == null ? "" : cls;
+        return c.endsWith("SurfaceView") || c.endsWith("TextureView") || c.endsWith("SeekBar") || c.endsWith("MapView");
+    }
+
     /** 카메라까지 멈출 화면이면 화면에 보일 이름, 아니면 "". password = 비밀번호 칸이 보임. */
     static String block(String pkg, String label, boolean password) {
         if (CoachPolicy.sensitive(pkg, label)) return "금융·인증 앱";
@@ -151,6 +169,16 @@ final class CoachPoint {
     }
 
     // ---------- 말로 ----------
+
+    /** 서버 /command 의 답이 {"kind":"hand_pointer","on":true|false} 이면 1 / -1, 아니면 0 (on 은 참·거짓일 때만). */
+    static int asked(JSONObject body) {
+        if (body == null) return 0;
+        JSONObject c = body.optJSONObject("command");
+        if (c != null && body.has("matched") && !body.optBoolean("matched", false)) return 0;
+        if (c == null) c = body;
+        Object on = c.opt("on");
+        return !"hand_pointer".equals(c.optString("kind", "")) || !(on instanceof Boolean) ? 0 : (Boolean) on ? 1 : -1;
+    }
 
     /** "손동작 켜 줘" = 1, "손동작 꺼 줘" = -1, 다른 말 = 0. 그 말뿐일 때만. */
     static int said(String text) {

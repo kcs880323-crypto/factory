@@ -52,6 +52,7 @@ public class PointerTest {
     public void before() throws Exception {
         app = RuntimeEnvironment.getApplication();
         WindowTest.webs.clear();
+        WindowTest.Web.hand = "function";
         config(true);
         W = app.getResources().getDisplayMetrics().widthPixels;
         H = app.getResources().getDisplayMetrics().heightPixels;
@@ -320,7 +321,120 @@ public class PointerTest {
         assertTrue(web().dead);
     }
 
+    @Test
+    public void 집기로_바뀌어도_점의_가운데는_그대로() throws Exception {
+        on();
+        for (String st : new String[]{"point", "pinch", "scroll", "pause", "pinch", "point"}) {
+            post("{\"type\":\"move\",\"x\":0.3,\"y\":0.6,\"s\":\"" + st + "\"}");
+            WindowManager.LayoutParams d = (WindowManager.LayoutParams) f("dotLp");
+            assertEquals(st, Math.round(W * 0.3), d.x + d.width / 2, 1);
+            assertEquals(st, Math.round(H * 0.6), d.y + d.height / 2, 1);
+            assertEquals(1f, s.pointer.dot.getScaleX(), 0);
+            assertEquals(1f, s.pointer.dot.getScaleY(), 0);
+        }
+    }
+
+    @Test
+    public void 로그인_화면이_대신_나오면_30초를_기다리지_않고_알린다() throws Exception {
+        WindowTest.Web.hand = "undefined";
+        s.pointer(true);
+        WindowTest.idle(0);
+        android.webkit.WebView w = s.pointer.web;
+        android.webkit.WebViewClient c = (android.webkit.WebViewClient) shadowOf(w).getWebViewClient();
+        c.onPageFinished(w, w.getUrl());
+        WindowTest.idle(500);
+        assertTrue("늦게 생기는 함수일 수 있어 잠깐은 더 본다", s.pointer.up);
+        for (int i = 0; i < 5; i++) WindowTest.idle(700);
+        assertFalse(s.pointer.up);
+        assertTrue(balloon(), balloon().contains("로그인"));
+        WindowTest.Web.hand = "function";
+        CoachService.handSeen(app, true); // 다른 시험의 가짜 서버가 /hand 에 404 를 답해 두었을 수 있다
+        s.pointer(true);
+        WindowTest.idle(0);
+        w = s.pointer.web;
+        ((android.webkit.WebViewClient) shadowOf(w).getWebViewClient()).onPageFinished(w, w.getUrl());
+        for (int i = 0; i < 5; i++) WindowTest.idle(700);
+        assertTrue("손동작 화면이면 그대로", s.pointer.up);
+    }
+
+    @Test
+    public void 손_인식_파일을_받는_동안은_2분을_세지_않는다() throws Exception {
+        s.pointer(true);
+        WindowTest.idle(0);
+        post("{\"type\":\"ready\",\"ok\":true}");
+        assertTrue(until(() -> sent("window.handStart()")));
+        for (int i = 0; i < 200; i++) WindowTest.idle(1000);
+        assertTrue(s.pointer.up);
+        post("{\"type\":\"hand\",\"on\":true}");
+        for (int i = 0; i < 100; i++) WindowTest.idle(1000);
+        assertTrue("켜진 때부터 센다", s.pointer.up);
+    }
+
+    @Test
+    public void 자비스가_말을_읽어_켜고_끈다() throws Exception {
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("handSaid", String.class, boolean.class);
+        m.setAccessible(true);
+        CoachService.handSeen(app, false);
+        java.lang.reflect.Field talk = WindowTest.field(CoachService.class, "talk");
+        talk.set(s, true);
+        java.lang.reflect.Field me = WindowTest.field(CoachService.class, "instance");
+        me.set(null, s); // 앱에서는 서비스가 연결될 때 채워진다
+        try {
+            m.invoke(s, "손으로 할래", true);
+        } finally {
+            me.set(null, null);
+        }
+        WindowTest.idle(0);
+        assertTrue(s.pointer != null && s.pointer.up);
+        assertFalse("듣는 창이 손동작 위에 다시 뜨지 않게", (Boolean) talk.get(s));
+        m.invoke(s, "그만할래", false);
+        WindowTest.idle(0);
+        assertFalse(s.pointer.up);
+        config(false); // 카메라를 뺀 되돌릴 판
+        m.invoke(s, "손으로 할래", true);
+        WindowTest.idle(0);
+        assertFalse(s.pointer.up);
+        assertTrue(balloon(), balloon().contains("들어 있지 않아요"));
+    }
+
     // ---------- 누르기 ----------
+
+    AccessibilityNodeInfo on(AccessibilityNodeInfo n) {
+        n.setEnabled(true);
+        return n;
+    }
+
+    @Test
+    public void 조금_빗나가면_가까운_단추로_맞춘다() throws Exception { // xhdpi: 24dp = 48px
+        screen("com.example.shop", on(node("다음", 100, 800, 400, 900, false)), on(node("이전", 100, 960, 400, 1060, false)));
+        on();
+        tap(1, 250.0 / W, yy(925)); // 다음에서 25, 이전에서 35
+        RectF r = pressed(1);
+        assertEquals(250, r.left, 2);
+        assertTrue("단추 안쪽 " + r, r.top >= 800 && r.top < 895);
+        assertTrue(until(() -> answered(1, true, "다음")));
+        tap(2, 250.0 / W, yy(1200)); // 멀면 그 자리 그대로
+        r = pressed(2);
+        assertEquals(1200, r.top, 2);
+    }
+
+    @Test
+    public void 승인이_필요한_단추나_꺼진_단추로는_맞추지_않는다() throws Exception {
+        screen("com.example.shop", on(node("삭제", 100, 800, 400, 900, false)), node("다음", 500, 800, 700, 900, false));
+        on();
+        tap(1, 250.0 / W, yy(925));
+        assertTrue("'삭제'가 있는 화면의 빈 곳은 여쭌다", until(() -> WindowTest.field(CoachService.class, "confirmQ").get(s) != null && balloon().contains("누르기 승인")));
+        assertFalse("삭제로 맞추지 않음", balloon().contains("'삭제'"));
+        assertEquals(0, gestures());
+        press("누르기 승인");
+        RectF r = pressed(1);
+        assertEquals("승인하셔도 가리키신 빈 자리 그대로", 925, r.top, 2);
+        assertTrue(until(() -> answered(1, true, "")));
+        screen("com.example.shop", node("다음", 500, 800, 700, 900, false));
+        tap(2, 600.0 / W, yy(925));
+        r = pressed(2);
+        assertEquals("꺼진 단추", 925, r.top, 2);
+    }
 
     @Test
     public void 보통_단추는_그_자리를_한_번_누르고_이름을_돌려준다() throws Exception {

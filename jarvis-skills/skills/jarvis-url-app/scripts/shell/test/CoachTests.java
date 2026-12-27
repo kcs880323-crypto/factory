@@ -374,7 +374,23 @@ public class CoachTests {
     }
 
     /** 손동작 포인터 (연락 창구 667d): 화면이 보낸 말, 넘기는 길, 막을 화면, 확인 카드, 말로 켜고 끄기. */
+    private static JSONObject js60(String s) {
+        try {
+            return new JSONObject(s);
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
     private static void hand() {
+        ok47("손동작: 자비스가 읽은 켜기·끄기", CoachPoint.asked(js60("{\"ok\":true,\"kind\":\"hand_pointer\",\"on\":true}")) == 1
+                && CoachPoint.asked(js60("{\"command\":{\"kind\":\"hand_pointer\",\"on\":false}}")) == -1);
+        ok47("손동작: on 이 참·거짓이 아니거나 다른 종류면 아님", CoachPoint.asked(js60("{\"kind\":\"hand_pointer\"}")) == 0 && CoachPoint.asked(js60("{\"kind\":\"hand_pointer\",\"on\":\"true\"}")) == 0
+                && CoachPoint.asked(js60("{\"kind\":\"app_control\",\"on\":true}")) == 0 && CoachPoint.asked(js60("{\"matched\":false,\"command\":{\"kind\":\"hand_pointer\",\"on\":true}}")) == 0 && CoachPoint.asked(null) == 0);
+        ok47("손동작: 네모까지 거리", CoachPoint.far(5, 5, 0, 0, 10, 10) == 0 && CoachPoint.far(13, 14, 0, 0, 11, 11) == 5 && CoachPoint.far(-3, 5, 0, 0, 10, 10) == 3);
+        ok47("손동작: 단추 안쪽 자리", java.util.Arrays.equals(CoachPoint.inside(50, 130, 0, 0, 100, 100, 12), new int[]{50, 87})
+                && java.util.Arrays.equals(CoachPoint.inside(0, 0, 10, 10, 15, 15, 12), new int[]{12, 12}));
+        ok47("손동작: 지도·영상·막대에서는 안 맞춤", CoachPoint.canvas("android.view.SurfaceView") && CoachPoint.canvas("android.widget.SeekBar") && !CoachPoint.canvas("android.widget.FrameLayout") && !CoachPoint.canvas(null));
         CoachPoint.Msg m = CoachPoint.read("{\"type\":\"ready\",\"ok\":true}");
         ok47("손동작: ready ok", m != null && m.type.equals("ready") && m.on);
         ok47("손동작: ready ok 없음 = 파일 없음", !CoachPoint.read("{\"type\":\"ready\"}").on);

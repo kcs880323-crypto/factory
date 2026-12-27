@@ -91,13 +91,17 @@ public class WindowTest {
             bridge.put(n, o);
         }
 
+        static String hand = "function"; // 손동작 화면에 handStart 가 있는지
+
         @Implementation
         protected void evaluateJavascript(String s, ValueCallback<String> cb) {
             scripts.add(s);
             String r = s.contains("coachHear") || s.contains("coachAsk") ? ready : "null";
             if (r.equals("1") && s.contains("window.coachHear(")) heard.add(s.substring(s.indexOf("window.coachHear("), s.indexOf(");}catch")));
             if (r.equals("1") && s.contains("window.coachAsk(")) asked.add(s.substring(s.indexOf("window.coachAsk("), s.indexOf(");if(p")));
-            if (cb != null) new android.os.Handler(Looper.getMainLooper()).post(() -> cb.onReceiveValue("\"" + r + "\""));
+            if (s.equals("typeof window.handStart")) r = hand;
+            final String back = r;
+            if (cb != null) new android.os.Handler(Looper.getMainLooper()).post(() -> cb.onReceiveValue("\"" + back + "\""));
         }
 
         @Implementation

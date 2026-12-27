@@ -1683,14 +1683,7 @@ public class CoachService extends AccessibilityService {
             return;
         }
         if (handOn(this) && CoachPoint.said(text) != 0) { // '손동작 켜 줘'·'손동작 꺼 줘'
-            final boolean yes = CoachPoint.said(text) > 0;
-            log("길", "손동작 " + (yes ? "켜기" : "끄기"));
-            afterTask(text, yes ? "🖐 손동작을 켭니다" : "🖐 손동작을 껐어요");
-            ui(() -> {
-                hideBalloon();
-                refreshRing();
-                pointer(yes);
-            });
+            handSaid(text, CoachPoint.said(text) > 0);
             return;
         }
         kakaoTried = false;
@@ -1855,6 +1848,10 @@ public class CoachService extends AccessibilityService {
                 log("PC", "명령 읽기: 로그인 필요(401)");
                 ui(() -> showMessage("🔑 로그인이 필요해요", "'자비스 코치' 앱을 열어 자비스에 로그인해 주세요.", false));
                 task = new CoachTalk.Task(said, "🔑 로그인이 필요함", System.currentTimeMillis());
+                return;
+            }
+            if (r.ok() && !fromTip && CoachPoint.asked(r.body) != 0) { // 자비스가 '손동작 켜기·끄기'로 읽음
+                handSaid(text, CoachPoint.asked(r.body) > 0);
                 return;
             }
             if (r.ok()) cmd = CoachPolicy.command(r.body);
@@ -7517,6 +7514,22 @@ public class CoachService extends AccessibilityService {
         pointer.start();
     }
 
+    /** 말로 켜고 끄기 (폰이 알아들었거나 자비스가 /command 로 알려 줌). */
+    private void handSaid(String text, boolean yes) {
+        boolean built = handBuilt(this);
+        log("길", "손동작 " + (yes ? "켜기" : "끄기") + (built ? "" : " — 이 버전에는 없음"));
+        String no = "이 버전에는 손동작(카메라)이 들어 있지 않아요.";
+        if (built && yes) endTalk(); // 이어서 듣는 창이 손동작 위에 다시 뜨지 않게
+        afterTask(text, !built ? no : yes ? "🖐 손동작을 켭니다" : "🖐 손동작을 껐어요");
+        if (built && yes) handSeen(this, true); // 자비스가 켜라고 했으면 화면도 있다 (없으면 열 때 404 로 알게 된다)
+        ui(() -> {
+            hideBalloon();
+            refreshRing();
+            if (built) pointer(yes);
+            else pointerNote(no);
+        });
+    }
+
     void pointerNote(String text) {
         ui(() -> showMessage("🖐 손동작", text, false));
     }
@@ -7628,13 +7641,14 @@ public class CoachService extends AccessibilityService {
         String no = pointGate(x, y, root);
         if (!no.isEmpty()) return no;
         String pkg = str(root[0].getPackageName());
+        int[] near = pointNear(root[0], x, y);
+        if (near != null && pointGate(near[0], near[1], new AccessibilityNodeInfo[1]).isEmpty() && !pointAsk(pkg, pointWords(root[0], near[0], near[1]))) {
+            x = near[0]; // 승인이 필요한 단추로는 맞추지 않는다 (정확히 가리키셨을 때만)
+            y = near[1];
+        }
         String[] t = pointWords(root[0], x, y);
         name[0] = CoachPoint.name(pkg, label(pkg), t[0]);
-        boolean ask = CoachPoint.ask(pkg, label(pkg), t[0], t[1]);
-        if (!ask && !t[0].isEmpty()) { // 예약의 마지막 누르기도 확인 카드로
-            Screen now = capture("", true);
-            ask = now != null && now.nodes != null && CoachBook.bookingPress(t[0], CoachBook.screenText(now.nodes));
-        }
+        boolean ask = pointAsk(pkg, t);
         if (ask) {
             if (!pointConfirm(name[0].isEmpty() ? "이 단추" : "'" + name[0] + "'")) return "승인하지 않으셔서 누르지 않았어요";
             root[0] = null;
@@ -7645,6 +7659,50 @@ public class CoachService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x, y);
         return pointGesture(p, 60, "누르지 못했어요", "눌렀는데 확인이 늦어요. 화면을 봐 주세요");
+    }
+
+    /** 바로 누르지 않고 여쭐 단추인지 (예약의 마지막 누르기도). */
+    private boolean pointAsk(String pkg, String[] t) {
+        if (CoachPoint.ask(pkg, label(pkg), t[0], t[1])) return true;
+        if (t[0].isEmpty()) return false;
+        Screen now = capture("", true);
+        return now != null && now.nodes != null && CoachBook.bookingPress(t[0], CoachBook.screenText(now.nodes));
+    }
+
+    private static boolean pressable(AccessibilityNodeInfo n) {
+        return n.isClickable() || n.isLongClickable() || n.isCheckable() || n.isEditable();
+    }
+
+    /** 그 자리에 누를 것이 없을 때만: 24dp 안에서 가장 가까운 단추의 안쪽 자리. 없으면 null. */
+    private int[] pointNear(AccessibilityNodeInfo root, int x, int y) {
+        AccessibilityNodeInfo at = nodeAt(root, x, y);
+        if (at != null && CoachPoint.canvas(str(at.getClassName()))) return null;
+        for (AccessibilityNodeInfo n = at; n != null; n = n.getParent()) if (pressable(n)) return null;
+        float dp = getResources().getDisplayMetrics().density;
+        double best = CoachPoint.NEAR * dp;
+        AccessibilityNodeInfo hit = null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        Rect r = new Rect();
+        for (int seen = 0; !q.isEmpty() && seen < 800; seen++) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            if (n.isClickable() && n.isEnabled() && !r.isEmpty()) {
+                double d = CoachPoint.far(x, y, r.left, r.top, r.right, r.bottom);
+                if (d <= best && (hit == null || d < best)) {
+                    best = d;
+                    hit = n;
+                }
+            }
+            kids(q, n);
+        }
+        if (hit == null) return null;
+        hit.getBoundsInScreen(r);
+        int[] p = CoachPoint.inside(x, y, r.left, r.top, r.right, r.bottom, Math.round(6 * dp));
+        AccessibilityNodeInfo c = nodeAt(root, p[0], p[1]);
+        while (c != null && !c.isClickable()) c = c.getParent();
+        return hit.equals(c) ? p : null; // 다른 것이 덮고 있으면 맞추지 않는다
     }
 
     /** {그 자리 단추의 글, 그것과 그것을 품은 누르는 칸의 글 전부}. */
