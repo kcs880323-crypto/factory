@@ -770,6 +770,7 @@ public class CoachService extends AccessibilityService {
         }
         showFace();
         refreshRing();
+        lookJarvis(); // 1.56
     }
 
     private boolean snoozed() {
@@ -7231,6 +7232,9 @@ public class CoachService extends AccessibilityService {
 
     private final class FaceTouch implements View.OnTouchListener {
         float downX, downY;
+        long tapAt; // 1.56 바로 앞에 한 번 누르고 뗀 때
+        boolean second;
+        String ringWas, ideasWas;
         int startX, startY;
         boolean dragging, longFired;
         final Runnable longPress = () -> {
@@ -7246,6 +7250,8 @@ public class CoachService extends AccessibilityService {
                 case MotionEvent.ACTION_DOWN:
                     downX = e.getRawX();
                     downY = e.getRawY();
+                    second = CoachJarvis.twice(tapAt, android.os.SystemClock.uptimeMillis());
+                    tapAt = 0;
                     startX = faceLp.x;
                     startY = faceLp.y;
                     dragging = false;
@@ -7276,12 +7282,89 @@ public class CoachService extends AccessibilityService {
                     if (dragging) {
                         prefs(CoachService.this).edit().putInt("face_x", faceLp.x).putInt("face_y", faceLp.y).apply();
                     } else if (!longFired && e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        // 1.56 한 번 누르기는 기다리지 않고 전처럼 바로. 0.3초 안에 또 누르시면 방금 뜬 말풍선을 거두고 자비스에게 묻기
+                        if (second && faceTwice(ringWas, ideasWas)) return true;
+                        ringWas = ringState;
+                        ideasWas = prefs(CoachService.this).getString("idea_stats", "");
                         onFaceTap();
+                        tapAt = android.os.SystemClock.uptimeMillis();
                     }
                     return true;
                 default:
                     return false;
             }
+        }
+    }
+
+    // ---------- 1.56 자비스에게 묻기 (답은 PC 자비스의 /coach 화면이 그린다 — CoachJarvisActivity) ----------
+
+    private LinearLayout rowJarvis;
+    private volatile long jarvisLookAt;
+
+    /** 서버가 알려 준 답 화면의 길 ("/coach"). 빈 글이면 꺼진 것 — 단추도 두 번 누르기도 없다. */
+    static String jarvisPath(Context c) {
+        return prefs(c).getString(CoachJarvis.KEY, "");
+    }
+
+    /** 상태 답이 올 때마다 (CoachApi). */
+    static void jarvisSeen(Context c, JSONObject status) {
+        String now = CoachJarvis.path(status);
+        CoachService s = instance;
+        if (s != null) s.jarvisLookAt = System.currentTimeMillis();
+        if (now.equals(jarvisPath(c))) return;
+        prefs(c).edit().putString(CoachJarvis.KEY, now).apply();
+        CoachLog.add(c, "자비스", now.isEmpty() ? "묻기 꺼짐 (서버에 답 화면 없음)" : "묻기 켜짐");
+        if (s != null) s.ui(() -> {
+            if (s.rowJarvis != null && s.rowMain != null) s.rowJarvis.setVisibility(s.rowMain.getVisibility() == View.VISIBLE && !now.isEmpty() ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    /** 답 화면이 있는지 서버에 묻는다 (10분에 한 번, 얼굴이 뜨거나 말풍선이 열릴 때). */
+    private void lookJarvis() {
+        long now = System.currentTimeMillis();
+        if (now - jarvisLookAt < 600_000 || !CoachApi.enabled(this)) return;
+        jarvisLookAt = now;
+        try {
+            net.execute(() -> {
+                if (!CoachApi.get(getApplicationContext(), "/api/mobile_coach/status").ok()) jarvisLookAt = System.currentTimeMillis() - 570_000; // 못 닿았으면 30초 뒤부터 다시
+            });
+        } catch (RuntimeException ignored) {
+            // 끝나는 중
+        }
+    }
+
+    /** 두 번 누르기. 하던 일·승인·보여 주기 중이거나 서버에 답 화면이 없으면 false = 지금까지처럼 한 번 누르기 두 번. */
+    private boolean faceTwice(String ringWas, String ideasWas) {
+        if (confirmQ != null || teaching || planRunning || jarvisPath(this).isEmpty()) return false;
+        if (ideasWas != null) prefs(this).edit().putString("idea_stats", ideasWas).apply(); // 첫 누르기가 닫은 제안을 '싫어서 닫음'으로 세지 않는다
+        hideBalloon();
+        if ("tip".equals(ringWas) && (lastTip != null || lastIdea != null)) setRing("tip"); // 아직 안 읽으신 팁은 남긴다
+        openJarvis("두 번 누름");
+        return true;
+    }
+
+    /** 앞에 있는 앱이 금융·결제·인증 앱인지 (말·채팅도 막는 앱). */
+    private boolean money() {
+        String p = currentPkg();
+        return CoachPolicy.sensitive(p, label(p)) || p.isEmpty() && !fgPkg.isEmpty() && CoachPolicy.sensitive(fgPkg, label(fgPkg));
+    }
+
+    /** 화면은 읽지 않는다. 말한 글만 자비스에게 간다. */
+    private void openJarvis(String how) {
+        if (confirmQ != null || teaching || planRunning) return;
+        if (money()) {
+            log("자비스", "금융 앱 위라 열지 않음");
+            showMessage("🔒 보호 중", "금융·결제·인증 앱 위에서는 자비스에게 묻기도 쉬어요. 다른 화면에서 다시 불러 주세요.", false);
+            return;
+        }
+        endTalk(); // 앞 일의 '이어서 듣기' 막대가 겹쳐 뜨지 않게
+        if (tts != null && tts.isSpeaking()) tts.stop(); // 읽어 주는 소리를 말씀으로 듣지 않게
+        hideBalloon();
+        log("자비스", "묻기 — " + how);
+        try {
+            startActivity(new Intent(this, CoachJarvisActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "자비스에게 묻기 창을 열 수 없어요", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -7397,6 +7480,9 @@ public class CoachService extends AccessibilityService {
         rowMain.addView(pill("✨ 지금 봐줘", ink, soft, v -> lookNow()));
         rowMain.addView(pill("🎙 시키기", ink, soft, v -> openAsk()));
         balloon.addView(rowMain);
+        rowJarvis = row(); // 1.56 자비스에게 묻기: 🎙 시키기(흰 단추)와 헷갈리지 않게 보라색 한 줄
+        rowJarvis.addView(pill("🗣 자비스에게 묻기", Color.WHITE, Color.rgb(124, 58, 237), v -> openJarvis("단추")));
+        balloon.addView(rowJarvis);
         rowDo = row(); // 1.15 팁이 할 일을 말하면 [▶ 이대로 해 줘] — 방법만 알려 주고 멈추지 않게
         rowDo.addView(pill("▶ 이대로 해 줘", Color.WHITE, Color.rgb(37, 99, 235), v -> doTip()));
         balloon.addView(rowDo);
@@ -7521,6 +7607,8 @@ public class CoachService extends AccessibilityService {
         balloonAt = System.currentTimeMillis();
         rowMain.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
         rowMain2.setVisibility("main".equals(mode) ? View.VISIBLE : View.GONE);
+        rowJarvis.setVisibility("main".equals(mode) && !jarvisPath(this).isEmpty() ? View.VISIBLE : View.GONE);
+        lookJarvis();
         rowConfirm.setVisibility("confirm".equals(mode) ? View.VISIBLE : View.GONE);
         rowRun.setVisibility("run".equals(mode) ? View.VISIBLE : View.GONE);
         rowTeach.setVisibility("teach".equals(mode) ? View.VISIBLE : View.GONE);

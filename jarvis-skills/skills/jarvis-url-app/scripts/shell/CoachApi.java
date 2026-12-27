@@ -196,6 +196,7 @@ final class CoachApi {
                         }
                     }
                 }
+                if (r.code == 200 && r.body != null && path.equals("/api/mobile_coach/status")) CoachService.jarvisSeen(ctx, r.body); // 1.56 자비스에게 묻기 화면이 있는지
                 if (r.code == 401) r.why = "로그인 필요";
                 else if (r.code == 403) r.why = "서버가 막음 (403)";
                 else if (r.code == 404) r.why = "서버에 코치 기능이 없어요 (404)";

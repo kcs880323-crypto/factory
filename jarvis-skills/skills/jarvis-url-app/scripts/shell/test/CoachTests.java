@@ -290,6 +290,45 @@ public class CoachTests {
     }
 
     /** 1.55 /plan 에 한글 문단 400자 (찰스님 승인 2026-12-26, 연락 창구 ab2c·3448) · 긴 화면 끝까지 읽기. */
+    /** 1.56 자비스에게 묻기 — 주소·다른 사이트 막기·주고받는 말·두 번 누르기. */
+    private static void v156() {
+        String o = "https://pc.example.net:8443", o2 = "https://pc.example.net";
+        ok47("두 번 누르기: 0.3초 안", CoachJarvis.twice(1000, 1300) && CoachJarvis.twice(1000, 1080));
+        ok47("두 번 누르기 아님: 0.3초 넘음·처음", !CoachJarvis.twice(1000, 1301) && !CoachJarvis.twice(0, 100) && !CoachJarvis.twice(1000, 900));
+        check("화면 주소", CoachJarvis.path(json("{\"jarvis_bubble\":\"/coach\"}")).equals("/coach"), "");
+        check("화면 주소: 안쪽 칸", CoachJarvis.path(json("{\"mobile_coach\":{\"jarvis_bubble\":\"/coach\"}}")).equals("/coach"), "");
+        for (String bad : new String[]{"{}", "{\"jarvis_bubble\":\"\"}", "{\"jarvis_bubble\":null}", "{\"jarvis_bubble\":true}", "{\"jarvis_bubble\":\"//evil.example/c\"}",
+                "{\"jarvis_bubble\":\"https://evil.example/c\"}", "{\"jarvis_bubble\":\"/\\\\evil.example\"}", "{\"jarvis_bubble\":\"/a b\"}"})
+            check("꺼짐·이상한 주소는 안 씀 " + bad, CoachJarvis.path(json(bad)).isEmpty(), CoachJarvis.path(json(bad)));
+        check("없는 답", CoachJarvis.path(null).isEmpty(), "");
+        check("주소 만들기", CoachJarvis.url(o, "/coach", true, true).equals(o + "/coach?theme=dark&blur=1"), CoachJarvis.url(o, "/coach", true, true));
+        check("주소 만들기: 이미 ? 가 있음", CoachJarvis.url(o, "/coach?v=2#a", false, false).equals(o + "/coach?v=2&theme=light#a"), CoachJarvis.url(o, "/coach?v=2#a", false, false));
+        ok47("그 화면만 연다", CoachJarvis.page(o, "/coach", o + "/coach?theme=dark") && CoachJarvis.page(o, "/coach?v=2", o + "/coach/") && CoachJarvis.page(o2, "/coach", o2 + ":443/coach#x"));
+        for (String u : new String[]{"https://pc.example.net/coach", "http://pc.example.net:8443/coach", "https://pc.example.net.evil.example:8443/coach", "https://pc.example.net:8443@evil.example/coach",
+                "https://evil.example/https://pc.example.net:8443/coach", o + "/login", o + "/coachx", o + "/", "javascript:1", "", "about:blank", "https://a@pc.example.net:8443/coach", "//pc.example.net:8443/coach"})
+            check("열지 않는 주소 " + u, !CoachJarvis.page(o, "/coach", u), "");
+        check("없는 주소", !CoachJarvis.page(o, "/coach", null) && !CoachJarvis.same(null, o), "");
+        String[][] links = {{o + "/?conv=3", "jarvis"}, {"/files/a.pdf", "jarvis"}, {"https://map.kakao.com/link/map/1", "web"}, {"http://example.com", "web"}, {"kakaomap://route?ep=1,2", "app"}, {"nmap://route", "app"},
+                {"vnd.youtube:abc", "app"}, {"tel:02-123-4567", "app"}, {"mailto:a@b.example", "app"}, {"market://details?id=x", "app"}, {"intent://x#Intent;scheme=nmap;end", "intent"}, {"INTENT://x", "intent"},
+                {"javascript:alert(1)", ""}, {"JavaScript:alert(1)", ""}, {"file:///sdcard/a", ""}, {"content://x/y", ""}, {"data:text/html,x", ""}, {"blob:https://x", ""}, {"android-app://x", ""}, {"//evil.example/a", ""}, {"그냥 글", ""}, {"", ""}, {"https://", ""}};
+        for (String[] l : links) check("링크 " + l[0], CoachJarvis.link(o, l[0]).equals(l[1]), CoachJarvis.link(o, l[0]));
+        check("자비스 앱으로 넘길 길", CoachJarvis.inner(o, o + "/?conv=3#m").equals("/?conv=3#m") && CoachJarvis.inner(o, o).equals("/") && CoachJarvis.inner(o, "https://x.example/a").isEmpty(), "");
+        check("출처 모양", CoachJarvis.bare("https://PC.example.net:443").equals(o2) && CoachJarvis.bare(o).equals(o) && CoachJarvis.bare("http://a.example").equals("http://a.example"), "");
+        check("자비스 앱 이름", CoachJarvis.mainApp("app.x.y.coach").equals("app.x.y") && CoachJarvis.mainApp("app.x.y").isEmpty() && CoachJarvis.mainApp(null).isEmpty(), "");
+        String said = "\"따옴표\" 랑 \\ 랑\n줄 </script> \u2028 끝";
+        String js = CoachJarvis.askJs(said, false);
+        check("들은 그대로 (글이 코드가 되지 않음)", js.contains("\\\"따옴표\\\"") && !js.contains("\n") && !js.contains("\u2028") && js.contains("voice:true,speak:false"), js);
+        check("듣기 끝에는 글을 안 보냄", CoachJarvis.hearJs(false, "비밀").contains("on:false") && !CoachJarvis.hearJs(false, "비밀").contains("비밀"), "");
+        CoachJarvis.Msg m = CoachJarvis.read("{\"type\":\"open\",\"path\":\"/?conv=1\"}");
+        check("알림: 이어 보기", m != null && m.type.equals("open") && m.value.equals("/?conv=1"), "");
+        m = CoachJarvis.read("{\"type\":\"done\",\"ok\":false,\"error\":\"시간\"}");
+        check("알림: 답 못 함", m != null && !m.ok && m.value.equals("시간"), "");
+        for (String t : new String[]{"ready", "asked", "state", "mic", "mic_stop", "close", "url", "done"}) check("알림 " + t, CoachJarvis.read("{\"type\":\"" + t + "\"}") != null, "");
+        for (String t : new String[]{null, "", "글", "[]", "{}", "{\"type\":\"eval\"}"}) check("모르는 알림은 버림 " + t, CoachJarvis.read(t) == null, "");
+        for (String w : new String[]{"login", "404", "gone", "slow", "net", "HTTP 500"}) check("안 될 때 말 " + w, CoachJarvis.why(w).length() > 5, "");
+        for (String money : new String[]{"com.kbstar.kbbank", "viva.republica.toss", "com.kakaopay.app"}) check("묻기도 쉬는 앱 " + money, CoachPolicy.sensitive(money, ""), "");
+    }
+
     private static void v155() throws Exception {
         String ko = "이 냄비는 두 달째 쓰고 있어요. 처음에는 열이 고르게 퍼지고 바닥이 두꺼워서 만족스러웠습니다. 뚜껑도 잘 맞고 넘치지도 않아요. 그런데 요즘 손잡이 나사가 자꾸 풀려서 불편합니다.";
         StringBuilder big = new StringBuilder();
@@ -4571,6 +4610,7 @@ public class CoachTests {
         v153();
         v154();
         v155();
+        v156();
         v128();
         v129();
         v132();

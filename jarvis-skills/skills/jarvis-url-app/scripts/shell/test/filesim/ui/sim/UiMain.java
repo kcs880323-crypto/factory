@@ -196,6 +196,150 @@ public class UiMain {
 
     static int seq;
 
+    /** 손가락으로 얼굴을 한 번: 떼고 나서 바로 무엇이 보이는지까지 (기다림 없이). */
+    static void face(long gap) throws Exception {
+        View v = (View) get("face");
+        if (gap > 0) Thread.sleep(gap);
+        if (v.touch == null) { // 진짜 얼굴에 붙는 것 그대로
+            Constructor<?> c = Class.forName(cs.getName() + "$FaceTouch").getDeclaredConstructor(cs);
+            c.setAccessible(true);
+            v.touch = (View.OnTouchListener) c.newInstance(svc);
+        }
+        v.touch.onTouch(v, new android.view.MotionEvent(0, 5000, 5000));
+        v.touch.onTouch(v, new android.view.MotionEvent(1, 5000, 5000));
+    }
+
+    static String openedNow() {
+        String s = "";
+        for (Object i : Ui.opened) s += String.valueOf(i) + ";";
+        return s;
+    }
+
+    /** 1.56 자비스에게 묻기: 새 단추·두 번 누르기, 그리고 한 번 누르기·길게 누르기·시키기가 전과 같은지. */
+    static void jarvis(android.content.SharedPreferences p, List<JSONObject> got) throws Exception {
+        System.out.println("자비스에게 묻기 (1.56)");
+        class Memo extends Screen { // 코치가 여는 창을 적어 둔다
+            Memo(String pkg, String... x) {
+                super(pkg, x);
+            }
+
+            public void open(android.content.Intent i) {
+                Ui.opened.add(i.action);
+            }
+        }
+        Phone memo = new Memo("com.example.memo", "회의 메모", "내용");
+        p.edit().putString("jarvis_bubble", "").apply();
+        clean();
+        screen(memo, "com.example.memo");
+        face(400);
+        check("서버에 답 화면이 없으면 새 단추 없음, 말풍선은 전처럼", up("balloon") && !sees("balloon", "자비스에게 묻기") && sees("balloon", "🎙 시키기") && sees("balloon", "지금 봐줘") && sees("balloon", "듣기"), text("bTitle"));
+        face(50);
+        check("그때 빠르게 두 번은 전처럼 열렸다 닫힘", !up("balloon") && Ui.opened.isEmpty(), openedNow());
+
+        call("jarvisSeen", svc, new JSONObject("{\"ok\":true,\"jarvis_bubble\":\"/coach\"}"));
+        clean();
+        long t0 = System.nanoTime();
+        face(400);
+        long ms = (System.nanoTime() - t0) / 1000000 - 400;
+        check("한 번 누르기: 손을 떼자마자 말풍선 (기다림 없음)", up("balloon") && Ui.opened.isEmpty() && ms < 200, ms + "ms");
+        check("새 단추가 보이고 시키기도 그대로", sees("balloon", "🗣 자비스에게 묻기") && sees("balloon", "🎙 시키기"), "");
+        face(500);
+        check("천천히 두 번(0.5초)은 전처럼 닫힘", !up("balloon") && Ui.opened.isEmpty(), openedNow());
+
+        clean();
+        face(400);
+        face(80);
+        check("빠르게 두 번: 말풍선은 사라지고 묻기 창", !up("balloon") && Ui.opened.size() == 1 && openedNow().contains("CoachJarvisActivity"), openedNow());
+        face(80);
+        check("바로 이어진 세 번째는 한 번 누르기", Ui.opened.size() == 1 && up("balloon"), openedNow());
+
+        clean();
+        face(400);
+        press("balloon", "🗣 자비스에게 묻기");
+        check("새 단추 → 묻기 창, 말풍선은 사라짐", Ui.opened.size() == 1 && openedNow().contains("CoachJarvisActivity") && !up("balloon"), openedNow());
+        clean();
+        face(400);
+        press("balloon", "🎙 시키기");
+        check("시키기는 전과 같은 창", Ui.opened.size() == 1 && openedNow().contains("CoachAskActivity"), openedNow());
+
+        for (String bank : new String[]{"com.kbstar.kbbank", "viva.republica.toss"}) {
+            clean();
+            got.clear();
+            screen(new Memo(bank, "이체", "*확인"), bank);
+            face(400);
+            face(80);
+            check("금융 앱 위: 두 번 눌러도 안 열리고 까닭을 말함 " + bank, Ui.opened.isEmpty() && up("balloon") && text("bText").contains("금융"), openedNow() + text("bText"));
+            press("balloon", "🗣 자비스에게 묻기");
+            check("금융 앱 위: 새 단추도 " + bank, Ui.opened.isEmpty() && got.isEmpty(), openedNow() + got.size());
+        }
+        clean();
+        screen(memo, "com.example.memo");
+        set("planRunning", true);
+        face(400);
+        face(80);
+        check("시킨 일을 하는 중에는 전처럼 (멈추기 말풍선, 창 안 뜸)", Ui.opened.isEmpty() && up("balloon") && sees("balloon", "멈추기") && !sees("balloon", "🗣 자비스에게"), openedNow() + up("balloon") + text("bTitle") + "/" + text("bText"));
+        set("planRunning", false);
+        clean();
+        face(400);
+        check("보통 말풍선 말고는 새 단추 없음 (승인·막힘 카드)", up("balloon"), "");
+        call("showBalloon", "offer");
+        check("막힘 카드에는 새 단추 없음", !sees("balloon", "자비스에게 묻기"), "");
+
+        clean();
+        got.clear();
+        set("talk", true);
+        set("instance", svc);
+        call("openJarvis", "시험");
+        set("instance", null);
+        check("앞 일의 이어 듣기가 겹치지 않음 · 화면은 보내지 않음", !(boolean) get("talk") && got.isEmpty(), got.size());
+
+        clean();
+        View v = (View) get("face");
+        Thread.sleep(400);
+        v.touch.onTouch(v, new android.view.MotionEvent(0, 5000, 5000));
+        boolean armed = false;
+        for (Object[] k : Ui.later) armed |= (long) k[1] == 800;
+        v.touch.onTouch(v, new android.view.MotionEvent(1, 5000, 5000));
+        boolean still = false;
+        for (Object[] k : Ui.later) still |= (long) k[1] == 800;
+        check("길게 누르기는 전처럼 0.8초", armed && !still, armed + "," + still);
+        face(80);
+        Thread.sleep(320);
+        clean();
+        face(0);
+        v.touch.onTouch(v, new android.view.MotionEvent(0, 5000, 5000));
+        v.touch.onTouch(v, new android.view.MotionEvent(2, 5600, 5600));
+        v.touch.onTouch(v, new android.view.MotionEvent(1, 5600, 5600));
+        check("누르고 바로 끌면 옮기기 (묻기 아님)", Ui.opened.isEmpty(), openedNow());
+
+        // 두 번 누르기의 첫 누르기가 제안을 닫아도 '싫어서 닫음'으로 세지 않는다
+        clean();
+        Thread.sleep(400);
+        p.edit().putString("idea_stats", "").apply();
+        face(0);
+        set("tipUp", true);
+        set("tipKind", "tip:com.example.memo");
+        Thread.sleep(400);
+        face(0);
+        String one = p.getString("idea_stats", "");
+        clean();
+        p.edit().putString("idea_stats", "").apply();
+        Thread.sleep(400);
+        face(0);
+        set("tipUp", true);
+        set("tipKind", "tip:com.example.memo");
+        Thread.sleep(400);
+        face(0);
+        face(80);
+        check("한 번 눌러 닫으면 전처럼 세고, 두 번 누르기면 세지 않음", one.contains("memo") && p.getString("idea_stats", "").isEmpty() && Ui.opened.size() == 1, one + " / " + p.getString("idea_stats", ""));
+        call("jarvisSeen", svc, new JSONObject("{\"ok\":true}"));
+        clean();
+        Thread.sleep(400);
+        face(0);
+        check("서버가 끄면 새 단추도 사라짐", !sees("balloon", "자비스에게 묻기") && p.getString("jarvis_bubble", "x").isEmpty(), "");
+        clean();
+    }
+
     static void kakao(String who, String room, String text) throws Exception {
         android.app.Notification n = new android.app.Notification();
         n.extras.putCharSequence("android.title", who);
@@ -757,6 +901,7 @@ public class UiMain {
             if (n == 0) check("✕ → 앱·종류만 한 번 알림", got.size() == 1 && got.get(0).optString("package").equals("com.example.memo") && got.get(0).optString("kind").equals("일정") && got.get(0).optBoolean("closed") && got.get(0).length() == 3, got.toString());
             else check("알리지 않음 " + n, got.isEmpty(), got.toString());
         }
+        jarvis(p, got);
         System.out.println("화면 부품 시험: " + ok + "개 통과, " + bad + "개 실패");
         System.exit(bad == 0 ? 0 : 1);
     }
