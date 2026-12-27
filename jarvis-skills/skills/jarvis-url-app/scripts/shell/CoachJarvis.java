@@ -17,6 +17,7 @@ final class CoachJarvis {
     }
 
     static final String KEY = "jarvis_bubble"; // PC → 폰: /api/mobile_coach/status (예: "/coach", 빈 글 = 꺼짐)
+    static final String FLOAT = "jarvis_bubble_float"; // 1.58 떠 있는 작은 창의 화면 주소 (예: "/coach?float=1", 빈 글 = 전처럼 투명한 창)
     static final String RAW = "UrlAppCoachHost"; // 폰이 넣는 통로의 진짜 이름 (아래 열쇠가 있어야 듣는다)
     static final long TWICE_MS = 300;
 
@@ -31,10 +32,14 @@ final class CoachJarvis {
 
     /** 상태 답의 화면 주소. 없거나 이상하면 빈 글(단추를 숨긴다). */
     static String path(JSONObject status) {
+        return path(status, KEY);
+    }
+
+    static String path(JSONObject status, String key) {
         if (status == null) return "";
-        Object v = status.opt(KEY);
+        Object v = status.opt(key);
         JSONObject m = status.optJSONObject("mobile_coach");
-        if (v == null && m != null) v = m.opt(KEY);
+        if (v == null && m != null) v = m.opt(key);
         return v instanceof String && inside((String) v) ? ((String) v).trim() : "";
     }
 
@@ -55,6 +60,13 @@ final class CoachJarvis {
             p = p.substring(0, h);
         }
         return origin + p + (p.contains("?") ? "&" : "?") + "theme=" + (dark ? "dark" : "light") + (blur ? "&blur=1" : "") + hash;
+    }
+
+    /** 1.58 떠 있는 창의 주소: 처음 높이(max, CSS px)를 붙인다. 뒤 흐리기는 쓰지 않는다 (뒤 화면을 쓰셔야 하므로). */
+    static String floatUrl(String origin, String path, boolean dark, int max) {
+        String u = url(origin, path, dark, false);
+        int h = u.indexOf('#');
+        return (h < 0 ? u : u.substring(0, h)) + "&max=" + max + (h < 0 ? "" : u.substring(h));
     }
 
     private static String origin(String url) {
@@ -126,7 +138,50 @@ final class CoachJarvis {
         }
     }
 
+    /** 1.58 주소와 같이 온 앱 주소(app)를 그 앱으로 바로 열어도 되는지: 지도·유튜브 같은 앱 주소만. 웹·intent·폰 안의 파일은 아니다. */
+    static boolean app(String origin, Msg m) {
+        return m != null && !m.app.isEmpty() && link(origin, m.app).equals("app") && (m.pkg.isEmpty() || m.pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+"));
+    }
+
+    // ---------- 1.58 떠 있는 창의 자리 (모두 화면의 점) ----------
+
+    /** 창의 폭: 폰에서는 화면만큼, 펼친 화면·태블릿에서는 480dp 까지 (남는 자리로 뒤 화면을 쓰시게). */
+    static int floatWidth(int screenW, float density) {
+        return Math.min(screenW, Math.round(480 * density));
+    }
+
+    /** 카드가 쓸 수 있는 가장 큰 높이: 화면의 60%. 자판이 올라오면(limit) 그 위에 남는 만큼. */
+    static int floatMax(int screenH, int top, int limit) {
+        return Math.max(1, Math.min(Math.round(screenH * 0.6f), limit - top));
+    }
+
+    /** 창의 위쪽 자리. 아래에 붙여 둔 창(low)은 아래 끝(edge)을, 위에 둔 창은 위 끝을 지키며 커진다. 화면과 자판 밖으로는 안 나간다. */
+    static int floatY(boolean low, int edge, int h, int top, int limit) {
+        int y = low ? edge - h : edge;
+        return Math.max(top, Math.min(y, limit - h));
+    }
+
+    /** 끌어 놓은 자리에서 아래에 붙일지 (창의 가운데가 화면의 아래쪽). */
+    static boolean low(int y, int h, int top, int limit) {
+        return y + h / 2 > (top + limit) / 2;
+    }
+
     // ---------- 화면과 주고받는 말 ----------
+
+    /** 앱이 화면에게: 쓸 수 있는 높이(max, CSS px. 0 이면 뺌)와 접기·펴기(null 이면 그대로). */
+    static String floatJs(int max, Boolean mini) {
+        String o = (max > 0 ? "max:" + max : "") + (mini == null ? "" : (max > 0 ? "," : "") + "mini:" + mini);
+        return "(function(){if(typeof window.coachFloat!=='function')return '0';try{window.coachFloat({" + o + "});}catch(e){return '2';}return '1';})()";
+    }
+
+    /** 글 쓰기를 그만두게 (뒤 앱을 누르셨거나 자판을 내리심). */
+    static final String BLUR = "(function(){try{var a=document.activeElement;if(a&&a!==document.body&&a.blur)a.blur();}catch(e){}})()";
+
+    /** 1.58 위치 함수(urlapp-location.js)를 자비스 화면의 맨 위에만 (안쪽 창에는 넣지 않는다). */
+    static String placeJs(String origin, String token, String src) {
+        return "(function(){try{if(window.top!==window)return;}catch(e){return;}if(location.origin!==" + quote(bare(origin)) + ")return;\n"
+                + src.replace("\"__URLAPP_TOKEN__\"", quote(token)) + "\n})();";
+    }
 
     /**
      * window.CoachHost 를 자비스 화면에만 만든다. 안드로이드의 통로(addJavascriptInterface)는 안쪽 창(iframe)에도 모두 보이므로,
@@ -167,6 +222,9 @@ final class CoachJarvis {
     static final class Msg {
         String type = "", value = "";
         boolean ok = true;
+        String app = "", pkg = "";    // 1.58 url: 그 앱의 주소와 이름 (없을 수 있다)
+        float height, grip;           // 1.58 size: 카드 높이 · 끌 수 있는 윗줄 (CSS px)
+        boolean mini, on;             // 1.58 size: 접힘 · typing: 글 쓰는 중
     }
 
     static Msg read(String json) {
@@ -182,6 +240,16 @@ final class CoachJarvis {
                     return m;
                 case "url":
                     m.value = o.optString("url", "");
+                    m.app = o.optString("app", "").trim();
+                    m.pkg = o.optString("package", "").trim();
+                    return m;
+                case "size":
+                    m.height = px(o, "height");
+                    m.grip = px(o, "grip");
+                    m.mini = o.optBoolean("mini", false);
+                    return m.height > 0 ? m : null;
+                case "typing":
+                    m.on = o.optBoolean("on", false);
                     return m;
                 case "state":
                     m.value = o.optString("value", "");
@@ -201,6 +269,11 @@ final class CoachJarvis {
         } catch (JSONException e) {
             return null;
         }
+    }
+
+    private static float px(JSONObject o, String k) {
+        double v = o.optDouble(k, 0);
+        return v > 0 && v < 20_000 ? (float) v : 0;
     }
 
     // ---------- 자비스 앱 ----------

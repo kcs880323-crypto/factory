@@ -805,6 +805,7 @@ public class CoachService extends AccessibilityService {
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !pkg.equals(fgPkg) && !isIme(pkg)) {
             fgPkg = pkg;
             onForeground();
+            syncFloat(); // 1.58 금융 앱이 앞에 오면 답 창을 바로 숨긴다
         }
         lastEventAt = now;
         if (pendingSince == 0) pendingSince = now;
@@ -6749,7 +6750,12 @@ public class CoachService extends AccessibilityService {
     private boolean handTouch; // 지금 이어지는 누름이 코치의 것
     private final Runnable touchBack = () -> {
         for (int i = 0; i < 3; i++) touchAgain(i);
+        handOff();
     };
+
+    private void handOff() {
+        if (floating != null) floating.hand(false); // 1.58 비켜 있던 답 창을 다시
+    }
 
     /** 얼굴·말풍선·카톡 카드에 닿은 것이 코치 자신의 손짓이면 true (모른 척한다). */
     private boolean ownHand(MotionEvent e) {
@@ -7199,7 +7205,7 @@ public class CoachService extends AccessibilityService {
 
     /** 그 자리를 가린 제 창만 손짓이 지나가게 (다른 때는 그대로 눌린다 — ■ 멈추기가 늘 들게). 방금 바꾼 것이 있으면 true: 먹을 때까지 기다려야 한다. */
     private boolean letThrough(float x, float y) {
-        boolean fresh = false;
+        boolean fresh = floating != null && floating.hand(true);
         for (int i = 0; i < 3; i++) {
             if (!covers(i, x, y)) {
                 touchAgain(i);
@@ -7310,11 +7316,78 @@ public class CoachService extends AccessibilityService {
         return prefs(c).getString(CoachJarvis.KEY, "");
     }
 
+    /** 1.58 떠 있는 창의 화면 주소 ("/coach?float=1"). 빈 글이면 PC 자비스가 아직 모르거나 설정에서 끔 → 투명한 창으로. */
+    static String floatPath(Context c) {
+        return floatOn(c) ? prefs(c).getString(CoachJarvis.FLOAT, "") : "";
+    }
+
+    static boolean floatKnown(Context c) {
+        return !prefs(c).getString(CoachJarvis.FLOAT, "").isEmpty();
+    }
+
+    static boolean floatOn(Context c) {
+        return prefs(c).getBoolean("float_on", true);
+    }
+
+    static void setFloatOn(Context c, boolean on) {
+        prefs(c).edit().putBoolean("float_on", on).apply();
+        CoachService s = instance;
+        if (s != null && !on) s.main.post(() -> {
+            if (s.floating != null) s.floating.close();
+        });
+    }
+
+    CoachFloat floating; // 1.58 자비스 답이 떠 있는 창 (한 번도 안 띄웠으면 null)
+
+    /** 떠 있는 답 창이 비켜야 할 때: 코치가 일하는 중(승인·보여 주기 포함) · 잠금 화면 · 금융·결제·인증 앱 위. */
+    boolean floatAside() {
+        return planRunning || confirmQ != null || teaching || away() || money();
+    }
+
+    private void syncFloat() {
+        if (floating != null) floating.sync();
+    }
+
+    /** 자판의 위쪽 자리 (화면의 점). 없거나 떠 있는 작은 자판이면 -1. */
+    int imeTop() {
+        try {
+            int w = getResources().getDisplayMetrics().widthPixels;
+            for (AccessibilityWindowInfo x : getWindows()) {
+                if (x.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+                Rect r = new Rect();
+                x.getBoundsInScreen(r);
+                if (r.width() * 10 >= w * 6 && r.height() >= dp(100) && r.top > 0) return r.top;
+            }
+        } catch (RuntimeException ignored) {
+            // 창이 바뀌는 중
+        }
+        return -1;
+    }
+
+    /** 로그인하고 오셨는지 서버에 묻는다 (떠 있는 창이 로그인을 기다릴 때만). */
+    void askJarvis() {
+        try {
+            net.execute(() -> CoachApi.get(getApplicationContext(), "/api/mobile_coach/status"));
+        } catch (RuntimeException ignored) {
+            // 끝나는 중
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (floating != null) floating.turned(); // 화면을 돌리거나 접고 펴심
+    }
+
     /** 상태 답이 올 때마다 (CoachApi). */
     static void jarvisSeen(Context c, JSONObject status) {
-        String now = CoachJarvis.path(status);
+        String now = CoachJarvis.path(status), flo = CoachJarvis.path(status, CoachJarvis.FLOAT);
         CoachService s = instance;
         if (s != null) s.jarvisLookAt = System.currentTimeMillis();
+        if (s != null) s.ui(() -> {
+            if (s.floating != null) s.floating.welcome();
+        });
+        if (!flo.equals(prefs(c).getString(CoachJarvis.FLOAT, ""))) prefs(c).edit().putString(CoachJarvis.FLOAT, flo).apply();
         if (now.equals(jarvisPath(c))) return;
         prefs(c).edit().putString(CoachJarvis.KEY, now).apply();
         CoachLog.add(c, "자비스", now.isEmpty() ? "묻기 꺼짐 (서버에 답 화면 없음)" : "묻기 켜짐");
@@ -7365,6 +7438,10 @@ public class CoachService extends AccessibilityService {
         if (tts != null && tts.isSpeaking()) tts.stop(); // 읽어 주는 소리를 말씀으로 듣지 않게
         hideBalloon();
         log("자비스", "묻기 — " + how);
+        if (!floatPath(this).isEmpty() || floating != null && floating.up()) {
+            if (floating == null) floating = new CoachFloat(this);
+            if (floating.show()) return;
+        }
         try {
             startActivity(new Intent(this, CoachJarvisActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
         } catch (RuntimeException e) {
@@ -10002,6 +10079,7 @@ public class CoachService extends AccessibilityService {
     }
 
     private void removeOverlay() {
+        if (floating != null) floating.close();
         main.removeCallbacks(autoHide);
         main.removeCallbacks(settle);
         main.removeCallbacks(noteHide);

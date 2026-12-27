@@ -140,6 +140,12 @@ final class LocationOnce {
         return false;
     }
 
+    /** 폰의 위치 스위치가 켜져 있나. */
+    static boolean enabled(Context c) {
+        LocationManager lm = c.getSystemService(LocationManager.class);
+        return lm != null && servicesOn(lm);
+    }
+
     private static boolean servicesOn(LocationManager lm) {
         try {
             if (Build.VERSION.SDK_INT >= 28) return lm.isLocationEnabled();

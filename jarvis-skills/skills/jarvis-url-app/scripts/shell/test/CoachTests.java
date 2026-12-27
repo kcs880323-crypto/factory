@@ -291,6 +291,49 @@ public class CoachTests {
 
     /** 1.55 /plan 에 한글 문단 400자 (찰스님 승인 2026-12-26, 연락 창구 ab2c·3448) · 긴 화면 끝까지 읽기. */
     /** 1.56 자비스에게 묻기 — 주소·다른 사이트 막기·주고받는 말·두 번 누르기. */
+    /** 1.58 떠 있는 답 창(ba18) · 위치 함수(fc02) · 지도 앱으로 바로. */
+    private static void v158() throws Exception {
+        org.json.JSONObject st = json("{\"jarvis_bubble\":\"/coach\",\"jarvis_bubble_float\":\"/coach?float=1\"}");
+        ok47("158 서버의 두 주소", CoachJarvis.path(st).equals("/coach") && CoachJarvis.path(st, CoachJarvis.FLOAT).equals("/coach?float=1"));
+        ok47("158 mobile_coach 안에 있어도", CoachJarvis.path(json("{\"mobile_coach\":{\"jarvis_bubble_float\":\"/coach?float=1\"}}"), CoachJarvis.FLOAT).equals("/coach?float=1"));
+        for (String bad : new String[]{"{}", "{\"jarvis_bubble_float\":\"\"}", "{\"jarvis_bubble_float\":\"//evil.example/a\"}", "{\"jarvis_bubble_float\":true}", "{\"jarvis_bubble_float\":\"https://evil.example\"}"})
+            ok47("158 없거나 이상하면 예전 창: " + bad, CoachJarvis.path(json(bad), CoachJarvis.FLOAT).isEmpty());
+        String site = "https://pc.example.net:8443";
+        ok47("158 주소", CoachJarvis.floatUrl(site, "/coach?float=1", true, 420).equals(site + "/coach?float=1&theme=dark&max=420"));
+        ok47("158 # 이 있어도", CoachJarvis.floatUrl(site, "/coach?float=1#a", false, 420).equals(site + "/coach?float=1&theme=light&max=420#a"));
+        ok47("158 그 화면은 이 창이 연다", CoachJarvis.page(site, "/coach?float=1", CoachJarvis.floatUrl(site, "/coach?float=1", false, 420)) && !CoachJarvis.page(site, "/coach?float=1", site + "/other?float=1"));
+
+        CoachJarvis.Msg m = CoachJarvis.read("{\"type\":\"size\",\"height\":312.5,\"grip\":52,\"mini\":false}");
+        ok47("158 크기", m != null && m.height == 312.5f && m.grip == 52f && !m.mini);
+        ok47("158 접힘", CoachJarvis.read("{\"type\":\"size\",\"height\":52,\"grip\":52,\"mini\":true}").mini);
+        for (String bad : new String[]{"{\"type\":\"size\"}", "{\"type\":\"size\",\"height\":0}", "{\"type\":\"size\",\"height\":-5}", "{\"type\":\"size\",\"height\":\"NaN\"}", "{\"type\":\"size\",\"height\":1e9}"})
+            ok47("158 이상한 크기는 버림: " + bad, CoachJarvis.read(bad) == null);
+        ok47("158 글 쓰는 중", CoachJarvis.read("{\"type\":\"typing\",\"on\":true}").on && !CoachJarvis.read("{\"type\":\"typing\",\"on\":false}").on && !CoachJarvis.read("{\"type\":\"typing\"}").on);
+        ok47("158 앱에게 알리는 말", CoachJarvis.floatJs(420, null).contains("coachFloat({max:420})") && CoachJarvis.floatJs(0, true).contains("coachFloat({mini:true})") && CoachJarvis.floatJs(420, false).contains("coachFloat({max:420,mini:false})"));
+
+        String[][] apps = {{"kakaomap://route?sp=1,2&ep=3,4&by=FOOT", "net.daum.android.map", "1"}, {"nmap://route/walk?dlat=1", "com.nhn.android.nmap", "1"}, {"kakaomap://route?ep=1,2", "", "1"},
+                {"https://evil.example/", "net.daum.android.map", ""}, {"intent://x#Intent;component=a/.B;end", "net.daum.android.map", ""}, {"javascript:alert(1)", "", ""}, {"file:///sdcard/a", "", ""},
+                {"content://x/y", "", ""}, {"", "net.daum.android.map", ""}, {"kakaomap://route", "net.daum.android.map/.Secret", ""}, {"kakaomap://route", "map", ""}, {"kakaomap://route", "a b.c", ""}, {site + "/x", "", ""}};
+        for (String[] x : apps) {
+            CoachJarvis.Msg u = CoachJarvis.read(new org.json.JSONObject().put("type", "url").put("url", "https://map.kakao.com/link/map/1").put("app", x[0]).put("package", x[1]).toString());
+            ok47("158 앱 주소 " + x[0] + " · " + x[1], u.value.equals("https://map.kakao.com/link/map/1") && CoachJarvis.app(site, u) == !x[2].isEmpty());
+        }
+        CoachJarvis.Msg plain = CoachJarvis.read("{\"type\":\"url\",\"url\":\"kakaomap://route?ep=1,2\"}");
+        ok47("158 app 이 없으면 전처럼 url 로 (kakaomap:// 도 앱 주소)", !CoachJarvis.app(site, plain) && CoachJarvis.link(site, plain.value).equals("app") && !CoachJarvis.app(site, null));
+
+        // 자리: 화면 1080×2340(3배), 위 막대 90, 아래 쓸 수 있는 끝 2200
+        ok47("158 폰은 화면 폭, 펼친 화면은 480dp", CoachJarvis.floatWidth(1080, 3f) == 1080 && CoachJarvis.floatWidth(2208, 2.5f) == 1200);
+        ok47("158 높이는 60%, 자판이 뜨면 남는 만큼", CoachJarvis.floatMax(2340, 90, 2200) == 1404 && CoachJarvis.floatMax(2340, 90, 1300) == 1210 && CoachJarvis.floatMax(400, 90, 80) == 1);
+        ok47("158 아래에 붙이면 위로 자란다", CoachJarvis.floatY(true, 2176, 156, 90, 2200) == 2020 && CoachJarvis.floatY(true, 2176, 900, 90, 2200) == 1276);
+        ok47("158 위에 붙이면 아래로 자란다", CoachJarvis.floatY(false, 200, 156, 90, 2200) == 200 && CoachJarvis.floatY(false, 200, 900, 90, 2200) == 200);
+        ok47("158 자판 위로 비킨다", CoachJarvis.floatY(true, 2176, 900, 90, 1300) == 400 && CoachJarvis.floatY(false, 1000, 900, 90, 1300) == 400);
+        ok47("158 화면 밖으로 안 나간다", CoachJarvis.floatY(false, -50, 156, 90, 2200) == 90 && CoachJarvis.floatY(true, 5000, 156, 90, 2200) == 2044 && CoachJarvis.floatY(true, 100, 900, 90, 2200) == 90);
+        ok47("158 놓은 자리로 위·아래를 정한다", CoachJarvis.low(1500, 300, 90, 2200) && !CoachJarvis.low(200, 300, 90, 2200));
+
+        String js = CoachJarvis.placeJs(site, "KEY\"1", "// 첫 줄\n(function (token) {})(\"__URLAPP_TOKEN__\");");
+        ok47("158 위치 함수는 맨 위 자비스 화면에만", js.contains("window.top!==window") && js.contains("location.origin!==\"" + site + "\"") && js.contains("(\"KEY\\\"1\")") && !js.contains("__URLAPP_TOKEN__") && js.contains("\n// 첫 줄\n"));
+    }
+
     /** 1.57 리뷰 읽기 (연락 창구 4ec9): 칸마다 2,000자 · 읽는 일은 전에 한 대로 하지 않음 · 못 찾았으면 '끝났어요'가 아님. */
     private static void v157() throws Exception {
         for (String s : new String[]{"리뷰 확인해서 단점 알려 줘", "리뷰 끝까지 읽고 단점만 알려 줘", "이 상품 후기 요약해 줘", "상품평 어때?", "약관 끝까지 읽어 줘", "공지 내용 알려 줘", "기사 요약해 줘"}) ok47("157 긴 글을 읽는 일: " + s, CoachRead.job(s));
@@ -4671,6 +4714,7 @@ public class CoachTests {
         v155();
         v156();
         v157();
+        v158();
         v128();
         v129();
         v132();

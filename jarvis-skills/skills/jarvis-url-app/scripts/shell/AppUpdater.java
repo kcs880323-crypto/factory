@@ -86,9 +86,23 @@ final class AppUpdater {
 
     /** 새 버전 확인. userAsked 가 아니면 6시간에 한 번만, 결과가 '최신'이면 조용히. */
     static void check(Activity a, boolean userAsked) {
+        check(a, userAsked, null);
+    }
+
+    /**
+     * 1.58 앱 아이콘 꾹 누르기 → '업데이트' (UpdateActivity): 묻지 않고 확인 → 받기 → 설치까지 이어서 한다. 끝나거나 못 하면 end.
+     * 안드로이드가 확인을 요구하는 폰에서는 설치 확인 창이 한 번 뜬다 (UpdateReceiver).
+     */
+    static void now(Activity a, Runnable end) {
+        check(a, true, end);
+    }
+
+    /** end 가 있으면 묻지 않고 끝까지 하는 길. */
+    private static void check(Activity a, boolean userAsked, Runnable end) {
         String url = manifestUrl(a);
         if (url == null) {
             if (userAsked) toast(a, "이 앱에는 업데이트 주소가 없어요.");
+            if (end != null) end.run();
             return;
         }
         SharedPreferences p = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -113,13 +127,16 @@ final class AppUpdater {
                 if (a.isFinishing()) return;
                 if (f == null) {
                     if (userAsked) toast(a, "업데이트를 확인하지 못했어요 (" + fe + ")");
+                    if (end != null) end.run();
                     return;
                 }
                 if (!f.newerThan(installedCode(a))) {
                     if (userAsked) toast(a, "최신 버전이에요 (" + installedName(a) + ")");
+                    if (end != null) end.run();
                     return;
                 }
-                offer(a, f);
+                if (end == null) offer(a, f);
+                else download(a, f, end);
             });
         });
     }
@@ -131,17 +148,26 @@ final class AppUpdater {
                         + (f.notes.isEmpty() ? "" : "\n\n" + f.notes)
                         + "\n\n'업데이트'를 누르면 받은 뒤 안드로이드 설치 화면이 떠요. 거기서 '업데이트'를 누르면 끝나요. "
                         + "로그인과 설정은 그대로예요.")
-                .setPositiveButton("업데이트", (d, w) -> download(a, f))
+                .setPositiveButton("업데이트", (d, w) -> download(a, f, null))
                 .setNegativeButton("나중에", null)
                 .show();
     }
 
-    private static void download(Activity a, UpdateInfo f) {
-        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            new AlertDialog.Builder(a)
+    /** 투명한 창(UpdateActivity)에서도 폰의 보통 안내 창 모양으로. */
+    private static AlertDialog.Builder box(Activity a) {
+        return a instanceof UpdateActivity ? new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert) : new AlertDialog.Builder(a);
+    }
+
+    static boolean allowed(Context c) {
+        return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls();
+    }
+
+    private static void download(Activity a, UpdateInfo f, Runnable end) {
+        if (!allowed(a)) {
+            box(a)
                     .setTitle("설치 허용이 한 번 필요해요")
                     .setMessage("업데이트를 설치하려면 이 앱에 '출처를 알 수 없는 앱 설치'(이 출처 허용)를 한 번 켜 주세요. "
-                            + "켠 뒤 돌아와서 다시 '업데이트'를 누르면 돼요.")
+                            + (end == null ? "켠 뒤 돌아와서 다시 '업데이트'를 누르면 돼요." : "켜고 돌아오시면 이어서 업데이트해요."))
                     .setPositiveButton("설정 열기", (d, w) -> {
                         try {
                             a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -150,12 +176,17 @@ final class AppUpdater {
                             toast(a, "설정을 열지 못했어요. 설정 → 앱 → 이 앱 → 출처를 알 수 없는 앱 설치에서 켜 주세요.");
                         }
                     })
-                    .setNegativeButton("나중에", null)
+                    .setNegativeButton("나중에", (d, w) -> {
+                        if (end != null) end.run();
+                    })
+                    .setOnCancelListener(d -> {
+                        if (end != null) end.run();
+                    })
                     .show();
             return;
         }
-        final AlertDialog progress = new AlertDialog.Builder(a)
-                .setTitle("업데이트 받는 중")
+        final AlertDialog progress = box(a)
+                .setTitle(end == null ? "업데이트 받는 중" : installedName(a) + " → " + f.versionName + " 업데이트 받는 중")
                 .setMessage("0%")
                 .setCancelable(false)
                 .show();
@@ -186,7 +217,17 @@ final class AppUpdater {
                     out.write(data);
                 }
                 install(a, apk);
-                a.runOnUiThread(progress::dismiss);
+                a.runOnUiThread(() -> {
+                    if (end == null) {
+                        progress.dismiss();
+                        return;
+                    }
+                    progress.setMessage("설치하는 중… 끝나면 알려 드릴게요");
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> { // 보통은 그 전에 안드로이드가 앱을 새것으로 바꾼다
+                        if (progress.isShowing()) progress.dismiss();
+                        end.run();
+                    }, 20_000);
+                });
             } catch (Exception e) {
                 //noinspection ResultOfMethodCallIgnored
                 apk.delete();
@@ -194,8 +235,10 @@ final class AppUpdater {
                 a.runOnUiThread(() -> {
                     progress.dismiss();
                     if (!a.isFinishing()) {
-                        new AlertDialog.Builder(a).setTitle("업데이트를 받지 못했어요").setMessage(why + "\n\n인터넷 연결을 확인하고 다시 해 주세요.")
-                                .setPositiveButton("확인", null).show();
+                        box(a).setTitle("업데이트를 받지 못했어요").setMessage(why + "\n\n인터넷 연결을 확인하고 다시 해 주세요.")
+                                .setPositiveButton("확인", null).setOnDismissListener(d -> {
+                                    if (end != null) end.run();
+                                }).show();
                     }
                 });
             }

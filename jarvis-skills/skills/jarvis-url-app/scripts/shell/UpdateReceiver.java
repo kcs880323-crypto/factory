@@ -30,6 +30,7 @@ public class UpdateReceiver extends BroadcastReceiver {
             }
             return;
         }
+        UpdateActivity.done();
         if (st == PackageInstaller.STATUS_SUCCESS) {
             Toast.makeText(c, "업데이트했어요", Toast.LENGTH_SHORT).show();
             return;

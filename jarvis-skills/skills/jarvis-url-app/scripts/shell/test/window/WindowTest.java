@@ -69,7 +69,7 @@ public class WindowTest {
     @Implements(WebView.class)
     public static class Web extends ShadowWebView {
         @RealObject WebView real;
-        final List<String> loads = new ArrayList<>(), heard = new ArrayList<>(), asked = new ArrayList<>();
+        final List<String> loads = new ArrayList<>(), heard = new ArrayList<>(), asked = new ArrayList<>(), scripts = new ArrayList<>();
         final Map<String, Object> bridge = new HashMap<>();
         String ready = "0"; // coachHear·coachAsk 가 있으면 1
         int paused, resumed;
@@ -88,6 +88,7 @@ public class WindowTest {
 
         @Implementation
         protected void evaluateJavascript(String s, ValueCallback<String> cb) {
+            scripts.add(s);
             String r = s.contains("coachHear") || s.contains("coachAsk") ? ready : "null";
             if (r.equals("1") && s.contains("window.coachHear(")) heard.add(s.substring(s.indexOf("window.coachHear("), s.indexOf(");}catch")));
             if (r.equals("1") && s.contains("window.coachAsk(")) asked.add(s.substring(s.indexOf("window.coachAsk("), s.indexOf(");if(p")));

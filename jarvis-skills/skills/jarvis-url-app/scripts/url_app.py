@@ -898,10 +898,21 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
     # 앱 안 업데이트 (--update-url): 설치 요청 권한(사용자가 '이 출처 허용'을 한 번 켠다)과 설치 결과 받는 곳 (이 앱 안에서만)
     if update:
         card_perm += '\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
+        # 1.58 자기 자신을 새 버전으로 바꿀 때 확인 창을 생략해 달라고 하는 권한 (묻지 않는 일반 권한, 안드로이드 12+. 안드로이드가 필요하다고 보면 그래도 묻는다)
+        card_perm += '\n    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />'
         card_parts += """
         <receiver
             android:name="app.jarvis.urlapp.UpdateReceiver"
-            android:exported="false" />"""
+            android:exported="false" />""" + f"""
+        <activity
+            android:name="app.jarvis.urlapp.UpdateActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:taskAffinity="{app_id}.update"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+            android:label="@string/sc_update" />"""
     # --notify: 알림 권한(안드로이드 13+ 은 처음 열 때 묻는다), 폰을 다시 켜도 15분 확인을 잇는 권한, 확인 작업
     if notify or alarms:
         if "POST_NOTIFICATIONS" not in card_perm:
@@ -1131,6 +1142,15 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
             android:label="@string/app_name" />
         <activity
+            android:name="app.jarvis.urlapp.CoachFloatActivity"
+            android:exported="false"
+            android:theme="@style/VoiceTheme"
+            android:taskAffinity="{app_id}.float"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+            android:label="@string/app_name" />
+        <activity
             android:name="app.jarvis.urlapp.PhotoCleanActivity"
             android:exported="false"
             android:theme="@style/VoiceTheme"
@@ -1268,7 +1288,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_cards">카드 자동 등록</string>
     <string name="sc_pause">사용 중지</string>
     <string name="sc_pause_long">카드 알림 읽기 사용 중지 (은행 앱용)</string>
-    <string name="sc_update">업데이트 확인</string>
+    <string name="sc_update">업데이트</string>
+    <string name="sc_update_long">새 버전으로 바로 업데이트</string>
     <string name="sc_mic">마이크 모드</string>
     <string name="sc_hotword">{android_string(hotword or "호출어")}</string>
     <string name="sc_car">{bt_ko[0]}</string>
@@ -1284,7 +1305,8 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
     <string name="sc_cards">Card auto-entry</string>
     <string name="sc_pause">Pause</string>
     <string name="sc_pause_long">Pause card reading (for bank apps)</string>
-    <string name="sc_update">Check for update</string>
+    <string name="sc_update">Update</string>
+    <string name="sc_update_long">Update to the latest version now</string>
     <string name="sc_mic">Voice mode</string>
     <string name="sc_hotword">Wake word</string>
     <string name="sc_car">{bt_en[0]}</string>
@@ -1374,6 +1396,13 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
             android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.CoachSettingsActivity" />
     </shortcut>
 """
+    # '업데이트' (--update-url, 1.58): 앱 화면을 열지 않고 작은 창으로 확인·받기·설치까지 이어서
+    update_shortcut = """    <shortcut android:shortcutId="update" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_update" android:shortcutLongLabel="@string/sc_update_long">
+        <intent android:action="app.jarvis.urlapp.action.UPDATE"
+            android:targetPackage="{pkg}" android:targetClass="app.jarvis.urlapp.UpdateActivity" />
+    </shortcut>
+"""
     # 런처는 바로가기를 4개까지 보여 준다 → 필요한 것부터 (호출어가 있으면 '브라우저에서 열기'가 빠진다)
     picks = [("coach", "sc_coach", "COACH", coach), ("mic", "sc_mic", "MIC", mic), ("call", "sc_call", "CALL", call_mode), ("hotword", "sc_hotword", "HOTWORD", bool(hotword)),
              ("pause", "sc_pause", "PAUSE", cards == "listener"), ("car", "sc_car", "CAR", car or bt_mic),
@@ -1387,6 +1416,7 @@ def write_resources(res, app_id, name, theme, bg, icon_bg, cards=False, update=F
       + "".join(pause_shortcut.format(pkg=app_id) if sid == "pause" else car_shortcut.format(pkg=app_id) if sid == "car"
                 else call_shortcut.format(pkg=app_id) if sid == "call"
                 else coach_shortcut.format(pkg=app_id) if sid == "coach"
+                else update_shortcut.format(pkg=app_id) if sid == "update"
                 else shortcut.format(sid=sid, label=label, action=action, pkg=app_id, cls=SHELL_CLASS)
                 for sid, label, action, _ in picks)
       + "</shortcuts>\n")
@@ -4524,7 +4554,11 @@ def cmd_selftest(args):
                                                                                    "CoachAskActivity", "CoachSettingsActivity",
                                                                                    "PhotoCleanActivity", "CoachLog", "CoachMemo", "CoachIdea", "CoachCancel",
                                                                                    "CoachEye", "CoachCam", "CoachPrivate", "CoachTurn", "CoachHand", "CoachBox", "CoachFind", "CoachRead",
-                                                                                   "CoachJarvis", "CoachJarvisWeb", "CoachJarvisActivity"))
+                                                                                   "CoachJarvis", "CoachJarvisWeb", "CoachJarvisActivity", "CoachJarvisGo",
+                                                                                   "CoachFloat", "CoachFloatActivity", "CoachEar"))
+                  and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachFloatActivity")) is not None
+                  and ".float\"" in block(mfco, "app.jarvis.urlapp.CoachFloatActivity")
+                  and b"jarvis_bubble_float" in dexco and b"coachFloat" in dexco
                   and b"urlappMobileControl" in dexco and b"/api/mobile_coach/plan" in dexco and b"/api/mobile_coach/analyze" in dexco
                   and b"long_click" in dexco and b"learn_recipes" in dexco and b"need_actions" in dexco and "넘어가지 않아".encode() in dexco and b"coach_log.txt" in dexco and "훑기 한도".encode() in dexco and b"faceAside" in dexco and "손가락 길게 1.2초".encode() in dexco and b"folder_learned" in dexco and b"folder_cache" in dexco and b"kakao_alert" in dexco and "막힘 카드에서".encode() in dexco and b"nmap://search" in dexco and b"tap_apps" in dexco and b"/api/agent/answer" in dexco and "찰스님이 한 말 그대로".encode() in dexco and "어느 지점으로 예약할까요?".encode() in dexco and "파일 메뉴가 목록을 덮어".encode() in dexco and "폰이 직접 — ".encode() in dexco and "화면을 덮은 창 닫기".encode() in dexco and "취소하고 다시 고름".encode() in dexco and "이름이 비슷한 곳이 ".encode() in dexco and "이 파일들을 지울까요?".encode() in dexco and "왜 막혔는지 화면을 보고 생각하는 중".encode() in dexco and b"Lapp/jarvis/urlapp/CoachTalk;" in dexco and "고쳐 말하기".encode() in dexco and "하던 일에 더하는 말".encode() in dexco and "앞에 찾던 말이 남아 있음".encode() in dexco and "예약 창이 뜨는 중".encode() in dexco and "고르는 중: ".encode() in dexco and "열려 있는 예약 창에서 이어서".encode() in dexco and "고른 시간으로 다음 창이 뜨기를 기다림".encode() in dexco and "시간 단추가 켜지기를 기다림".encode() in dexco and "마지막 예약 단추 찾아 내려 보기".encode() in dexco and "고른 날의 시간표로 바뀌기를 기다림".encode() in dexco and "고를 수 있는 것이 하나".encode() in dexco and "덮은 메뉴 닫음".encode() in dexco and "누른 가게가 열리기를 기다림".encode() in dexco and "파일만 골랐어요. 다른 종류의".encode() in dexco and all(x.encode() in dexco for x in ("신청서 아래쪽 확인", "몇 시로 할까요?", "이 가게를 기억했어요", "전에 한 대로 바로 했어요", "지난번처럼 해 드릴까요?", "하던 일이 끝나면 바로 열어", "이미 그렇게 되어 있", "지울 만한 파일이 보여요", "카톡을 열고 닫으신 것으로", "검색 주소로 바로 — ", "가게 줄이 가려져 있어 화면 가운데로 옮김",
                                                                  # 1.36 예약 취소를 끝까지 · 안 먹는 단추 · PC 가 답을 못 함 · 웹 앱에서 보여 주기
@@ -4547,6 +4581,22 @@ def cmd_selftest(args):
                   and "android.permission.RECORD_AUDIO" in perms_co
                   and re.search(r"E: queries[\s\S]*android.speech.RecognitionService", mfco) is not None,
                   (perms_co, accx[-400:]))
+            # 1.58 떠 있는 답 창의 위치 물음(fc02): 정확·대략 위치만 늘고 백그라운드 위치·상시 추적은 없다. 업데이트는 꾹 눌러 한 번에
+            build(base + "/coachloc", "--no-fetch", "--coach", "--location",
+                  "--update-url", "https://raw.githubusercontent.com/o/r/app-releases/c.json")
+            reccl = next(v for v in load_registry(tmp_home)["apps"].values() if v["url"].endswith("/coachloc"))
+            mfcl = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", reccl["apk"]], tmp_home, "xmltree")
+            with zipfile.ZipFile(reccl["apk"]) as z:
+                namescl = set(z.namelist())
+                cfgcl = json.loads(z.read("assets/urlapp.json"))
+            perms_cl = re.findall(r'E: uses-permission[^\n]*\n\s+A: [^\n]*name\(0x01010003\)="(android\.permission\.[A-Z_]+)"', mfcl)
+            check("코치 + 위치 + 업데이트: 늘어난 권한은 정확·대략 위치와 업데이트 두 가지뿐 (백그라운드 위치·위치 서비스 없음), 위치 함수 파일",
+                  set(perms_cl) - set(perms_co) == {"android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION",
+                                                    "android.permission.REQUEST_INSTALL_PACKAGES",
+                                                    "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"}
+                  and "FOREGROUND_SERVICE_LOCATION" not in mfcl and "assets/urlapp-location.js" in namescl
+                  and cfgcl.get("location") is True and re.search(no_exp_co, block(mfcl, "app.jarvis.urlapp.UpdateActivity")) is not None,
+                  sorted(set(perms_cl) ^ set(perms_co)))
             check("코치: 접근성 설명에 막는 앱·비밀번호·승인 안내 (설정 화면에서 찰스님이 읽는 글)",
                   all(w in strco for w in ("은행", "비밀번호", "카카오톡", "승인")), "")
             check("코치가 없는 앱(자비스 버스·통화·위치 앱)엔 접근성 서비스·코치 없음",
@@ -4592,11 +4642,15 @@ def cmd_selftest(args):
             with zipfile.ZipFile(recu["apk"]) as z:
                 cfgu = json.loads(z.read("assets/urlapp.json"))
                 scu = run([tp["aapt2"], "dump", "xmltree", "--file", "res/xml/shortcuts.xml", recu["apk"]], tmp_home, "xmltree")
-            check("업데이트: 설치 요청 권한·결과 receiver·'업데이트 확인' 바로가기·주소", "REQUEST_INSTALL_PACKAGES" in mfu
+            check("업데이트: 설치 요청 권한·결과 receiver·꾹 눌러 '업데이트' 바로가기(받기·설치까지 하는 창, 내보내지 않음)·주소",
+                  "REQUEST_INSTALL_PACKAGES" in mfu and "UPDATE_PACKAGES_WITHOUT_USER_ACTION" in mfu
+                  and "app.jarvis.urlapp.UpdateActivity" in scu
+                  and re.search(no_exp_co, block(mfu, "app.jarvis.urlapp.UpdateActivity")) is not None
                   and "app.jarvis.urlapp.UpdateReceiver" in mfu and "action.UPDATE" in scu and cfgu.get("update_url") == uurl,
                   cfgu.get("update_url"))
             mf0 = run([tp["aapt2"], "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk)], tmp_home, "xmltree")
-            check("업데이트 주소가 없는 앱에는 설치 권한 없음", "REQUEST_INSTALL_PACKAGES" not in mf0 and "UpdateReceiver" not in mf0)
+            check("업데이트 주소가 없는 앱에는 설치 권한 없음", "REQUEST_INSTALL_PACKAGES" not in mf0 and "UpdateReceiver" not in mf0
+                  and "UPDATE_PACKAGES_WITHOUT_USER_ACTION" not in mf0 and "UpdateActivity" not in mf0)
             rel = tmp_home / "rel"
             (rel).mkdir()
             (rel / (idu + "-v1.apk")).write_bytes(b"old")

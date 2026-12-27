@@ -45,6 +45,8 @@ final class CoachJarvisWeb {
 
         void link(String url);
 
+        void locate(String id, long ms);  // 1.58 위치 한 번 → place(id, …)
+
         boolean files(ValueCallback<Uri[]> cb, WebChromeClient.FileChooserParams p);
     }
 
@@ -58,10 +60,12 @@ final class CoachJarvisWeb {
 
     final WebView web;
     private final MutableContextWrapper ctx;
-    private final String origin, path, url, token = UUID.randomUUID().toString();
+    private final String origin, path, key, script, token = UUID.randomUUID().toString();
+    private final boolean over; // 1.58 액티비티 없이 떠 있는 창 (확인 창도 코치의 창 종류로)
+    CoachJarvis.Msg size;       // 1.58 화면이 마지막으로 알려 준 카드 크기
     private String startNote; // null = 문서 시작 때 CoachHost 가 들어감, 아니면 까닭 (그때는 열리는 동안 넣는다)
     private Page page;
-    private Activity act;
+    private Context act;
     private AlertDialog box;
     private JsResult asking;
     String failed = ""; // 화면이 안 열린 까닭
@@ -69,10 +73,15 @@ final class CoachJarvisWeb {
 
     /** 살아 있는 화면이 있으면 그것을, 없거나 주소(밝기·흐림)가 바뀌었거나 못 열린 것이면 새로. */
     static CoachJarvisWeb open(Activity a, Page p, String origin, String path, String url) {
+        return open(a, p, origin, path, url, url);
+    }
+
+    /** key 가 같으면 살아 있는 화면을 그대로 (1.58 떠 있는 창은 처음 높이만 다른 같은 화면). */
+    static CoachJarvisWeb open(Context a, Page p, String origin, String path, String url, String key) {
         MAIN.removeCallbacks(EXPIRE);
-        if (live != null && (!live.url.equals(url) || !live.failed.isEmpty())) drop();
+        if (live != null && (!live.key.equals(key) || !live.failed.isEmpty())) drop();
         boolean fresh = live == null;
-        if (fresh) live = new CoachJarvisWeb(a, origin, path, url);
+        if (fresh) live = new CoachJarvisWeb(a, origin, path, key);
         CoachJarvisWeb w = live;
         w.page = p;
         w.act = a;
@@ -136,10 +145,13 @@ final class CoachJarvisWeb {
     }
 
     @SuppressWarnings("SetJavaScriptEnabled")
-    private CoachJarvisWeb(Context c, String origin, String path, String url) {
+    private CoachJarvisWeb(Context c, String origin, String path, String key) {
         this.origin = origin;
         this.path = path;
-        this.url = url;
+        this.key = key;
+        over = !(c instanceof Activity);
+        String place = LocationOnce.built(c) ? asset(c, "urlapp-location.js") : null; // --location 으로 만든 앱만
+        script = CoachJarvis.hostJs(origin, token) + (place == null ? "" : "\n" + CoachJarvis.placeJs(origin, token, place));
         ctx = new MutableContextWrapper(c);
         web = new WebView(ctx);
         web.setBackgroundColor(Color.TRANSPARENT);
@@ -155,7 +167,8 @@ final class CoachJarvisWeb {
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptCookie(true);
         web.addJavascriptInterface(new Host(), CoachJarvis.RAW);
-        startNote = DocStart.add(web, CoachJarvis.hostJs(origin, token), new String[]{CoachJarvis.bare(origin)});
+        if (place != null) web.addJavascriptInterface(new Place(), "UrlAppLocation");
+        startNote = DocStart.add(web, script, new String[]{CoachJarvis.bare(origin)});
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener((u, ua, disposition, mime, length) -> {
@@ -170,13 +183,54 @@ final class CoachJarvisWeb {
             if (!token.equals(key)) return;
             CoachJarvis.Msg m = CoachJarvis.read(json);
             if (m != null) MAIN.post(() -> {
-                if (live == CoachJarvisWeb.this && page != null) page.said(m);
+                if (live != CoachJarvisWeb.this) return;
+                if (m.type.equals("size")) size = m;
+                if (page != null) page.said(m);
             });
         }
     }
 
+    /** 1.58 위치 (urlapp-location.js 가 부른다). 화면이 물을 때 한 번만 잰다. */
+    private final class Place {
+        @JavascriptInterface
+        public String state(String key) {
+            if (!token.equals(key)) return "{}";
+            org.json.JSONObject o = new org.json.JSONObject();
+            try {
+                o.put("permission", LocationOnce.granted(ctx) ? "granted" : "prompt");
+                o.put("enabled", LocationOnce.enabled(ctx));
+            } catch (org.json.JSONException ignored) {
+                // 글 둘
+            }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public void get(String key, String id, int ms) {
+            if (!token.equals(key) || id == null || !id.matches("l[0-9]{1,9}")) return;
+            MAIN.post(() -> {
+                if (live != CoachJarvisWeb.this) return;
+                if (page == null) place(id, LocationOnce.err("background"));
+                else page.locate(id, LocationOnce.clampTimeout(ms));
+            });
+        }
+    }
+
+    /** 잰 위치(또는 까닭)를 물어본 화면에. */
+    void place(String id, org.json.JSONObject r) {
+        js("(function(){try{if(window.__urlappLocationDone)window.__urlappLocationDone(" + CoachJarvis.quote(id) + "," + r + ");}catch(e){}})()", null);
+    }
+
+    private static String asset(Context c, String name) {
+        try (java.io.InputStream in = c.getAssets().open(name)) {
+            return new String(NotifyJob.readAll(in, 200_000), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void host(String u) {
-        if (startNote != null && CoachJarvis.page(origin, path, u)) js(CoachJarvis.hostJs(origin, token), null);
+        if (startNote != null && CoachJarvis.page(origin, path, u)) js(script, null);
     }
 
     private final class Client extends WebViewClient {
@@ -266,8 +320,8 @@ final class CoachJarvisWeb {
 
     private boolean ask(String msg, JsResult r, boolean two, EditText in) {
         cancelBox();
-        Activity a = act;
-        if (a == null || a.isFinishing()) {
+        Context a = act;
+        if (a == null || a instanceof Activity && ((Activity) a).isFinishing()) {
             r.cancel();
             return true;
         }
@@ -278,7 +332,9 @@ final class CoachJarvisWeb {
         if (two) b.setNegativeButton("취소", (d, w) -> answer(r, false, in));
         b.setOnCancelListener(d -> answer(r, false, in));
         try {
-            box = b.show();
+            box = b.create();
+            if (over && box.getWindow() != null) box.getWindow().setType(android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
+            box.show();
         } catch (RuntimeException e) {
             answer(r, false, in);
         }
@@ -307,7 +363,7 @@ final class CoachJarvisWeb {
 
         @Override
         public boolean onJsPrompt(WebView v, String u, String m, String was, JsPromptResult r) {
-            Activity a = act;
+            Context a = act;
             if (a == null) {
                 r.cancel();
                 return true;

@@ -40,7 +40,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 
 public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page {
-    private static final int REQ_VOICE = 71, REQ_MIC = 72, REQ_FILES = 73;
+    private static final int REQ_VOICE = 71, REQ_MIC = 72, REQ_FILES = 73, REQ_LOC = 74;
     private static final int INK = Color.rgb(15, 23, 42), GRAY = Color.rgb(100, 116, 139), VIOLET = Color.rgb(124, 58, 237);
     private static final long SLOW_MS = 15_000, RESEND_MS = 300_000;
 
@@ -256,7 +256,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
                 if (shown) openJarvis(m.value);
                 break;
             case "url":
-                if (shown) link(m.value);
+                if (shown) out().url(m);
                 break;
             case "close":
                 close();
@@ -278,46 +278,54 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
         }
     }
 
+    private CoachJarvisGo out() {
+        return new CoachJarvisGo(this, origin, this::go);
+    }
+
     /** 자비스 앱에서 이어 보기. 자비스 앱이 없으면 코치 안의 자비스 화면에서. */
     private void openJarvis(String p) {
-        Uri u = Uri.parse(origin + (CoachJarvis.inside(p) ? p.trim() : "/"));
-        String main = CoachJarvis.mainApp(getPackageName());
-        if (!main.isEmpty() && go(new Intent(Intent.ACTION_VIEW, u).setPackage(main).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return;
-        if (!go(new Intent(Intent.ACTION_VIEW, u).setClass(this, MainActivity.class))) toast("자비스 앱을 열지 못했어요");
+        out().jarvis(p);
     }
 
     @Override
     public void link(String url) {
-        if (!shown) return;
-        switch (CoachJarvis.link(origin, url)) {
-            case "jarvis":
-                openJarvis(CoachJarvis.inner(origin, url));
-                break;
-            case "web":
-            case "app":
-                if (!go(new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
-                    toast(url.startsWith("kakaomap") ? "카카오맵 앱이 없어요 — Play 스토어에서 '카카오맵'을 설치해 주세요." : "이 링크를 열 앱이 없어요.");
-                break;
-            case "intent":
-                try {
-                    Intent i = Intent.parseUri(url.trim(), Intent.URI_INTENT_SCHEME);
-                    i.addCategory(Intent.CATEGORY_BROWSABLE);
-                    i.setComponent(null); // 웹 화면이 앱의 안쪽 창을 바로 부르지 못하게 (자비스 앱과 같다)
-                    i.setSelector(null);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    i.setFlags(i.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
-                    if (go(i)) break;
-                    String back = i.getStringExtra("browser_fallback_url");
-                    if (back == null || !CoachJarvis.link(origin, back).equals("web") || !go(new Intent(Intent.ACTION_VIEW, Uri.parse(back)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
-                        toast("이 링크를 열 앱이 없어요.");
-                } catch (java.net.URISyntaxException e) {
-                    toast("이 링크를 열 수 없어요.");
-                }
-                break;
-            default:
-                toast("이 링크를 열 수 없어요.");
+        if (shown) out().link(url);
+    }
+
+    // ---------- 1.58 위치 (화면이 물을 때 한 번만) ----------
+
+    private final java.util.Map<String, Long> places = new java.util.LinkedHashMap<>(); // 허락을 기다리는 물음
+    private boolean locAsked;
+
+    @Override
+    public void locate(String id, long ms) {
+        if (page == null) return;
+        if (!shown) {
+            page.place(id, LocationOnce.err("background"));
+            return;
         }
+        if (LocationOnce.granted(this)) {
+            measure(id, ms);
+            return;
+        }
+        if (locAsked && places.isEmpty() || Build.VERSION.SDK_INT < 23) {
+            page.place(id, LocationOnce.err("permission"));
+            return;
+        }
+        places.put(id, ms);
+        if (locAsked) return; // 허락 창이 떠 있다
+        locAsked = away = true;
+        requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+    }
+
+    private void measure(String id, long ms) {
+        LocationOnce.get(this, ms, LocationOnce.FRESH_MS, r -> {
+            if (page != null) page.place(id, r);
+            if ("off".equals(r.optString("error")) && shown) {
+                away = true;
+                CoachFloatActivity.off(this);
+            }
+        });
     }
 
     private void toast(String s) {
@@ -633,6 +641,16 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
+        if (req == REQ_LOC) {
+            away = false;
+            java.util.Map<String, Long> was = new java.util.LinkedHashMap<>(places);
+            places.clear();
+            for (java.util.Map.Entry<String, Long> x : was.entrySet()) {
+                if (LocationOnce.granted(this)) measure(x.getKey(), x.getValue());
+                else if (page != null) page.place(x.getKey(), LocationOnce.err("permission"));
+            }
+            return;
+        }
         if (req != REQ_MIC || pill == null) return;
         away = false;
         if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) listen();
