@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 64,
- "version_name": "1.64",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v64.bin",
- "sha256": "7b87d175042616f2fa3b5307ded262657eb122034a27d3dd7addc551ac9549c9",
+ "version_code": 66,
+ "version_name": "1.66",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v66.bin",
+ "sha256": "7c18641a60b8415b19aaa46fa22c29001238d1e0b730b52c809f05f071311f0f",
  "size": 976536,
- "notes": "손동작: 붙인 채 옆으로 밀면 옆 화면, 가리키며 말하기, 오래 켜도 덜 끊기게, 스위치가 켜져 있는지 알아보기",
- "published_at": "2026-12-29 00:17",
+ "notes": "되돌릴 수 있는 일은 취소 안내 뒤 자동 실행, 안정성 개선",
+ "published_at": "2026-12-29 03:31",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "769cb78d9ed184305b011e37c4466022650381a4d655161e2071a3efe3defeee"
+ "apk_sha256": "7a392850fd4fdfbe07d5bacc89c0366085ed3cb735f15026d599f1509b2f6110"
 }
