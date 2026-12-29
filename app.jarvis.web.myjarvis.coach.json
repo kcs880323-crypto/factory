@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 68,
- "version_name": "1.68",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v68.bin",
- "sha256": "76f558cde5d85730f0a7c860a9cbe579526b66113990eafe9c22309a52b48662",
- "size": 988824,
- "notes": "내리는 동안 말풍선 숨기기, 부드러운 자동 스크롤",
- "published_at": "2026-12-29 06:43",
+ "version_code": 69,
+ "version_name": "1.69",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v69.bin",
+ "sha256": "3d06e6435f5d2e3d4b9fa4476cf5bf8e4b5ac7c84b3c5398694545477e0b5c0b",
+ "size": 992920,
+ "notes": "말로 해 달라고 하시면 답을 소리로, 손가락 튕기기, 옛 일에 붙지 않기",
+ "published_at": "2026-12-29 08:20",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "ad8076f7d11d43534128c2962af9dc6b99924a471a7a3825d44976e9a9f25cc5"
+ "apk_sha256": "7e85f995b6f59a313a9ff87626965e60645ee570e7ea31ba02e83b3abd2a731c"
 }
