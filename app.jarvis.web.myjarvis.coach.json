@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 69,
- "version_name": "1.69",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v69.bin",
- "sha256": "3d06e6435f5d2e3d4b9fa4476cf5bf8e4b5ac7c84b3c5398694545477e0b5c0b",
- "size": 992920,
- "notes": "말로 해 달라고 하시면 답을 소리로, 손가락 튕기기, 옛 일에 붙지 않기",
- "published_at": "2026-12-29 08:20",
+ "version_code": 70,
+ "version_name": "1.70",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v70.bin",
+ "sha256": "c3e7a0e298764ee18f3be23c5cbc477f9b735109a5b7832e91f178207918f5dd",
+ "size": 1001112,
+ "notes": "읽어 주는 소리가 처음부터 끝까지 같은 크기로 나와요. 읽는 중에 '알겠어 고마워', '응 그만'이라고 하시면 멈춰요 (설정에서 끌 수 있어요).",
+ "published_at": "2026-12-29 10:00",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "7e85f995b6f59a313a9ff87626965e60645ee570e7ea31ba02e83b3abd2a731c"
+ "apk_sha256": "c6b8af1ad65eef2aa21f461b9ed80feabbeaf0159f4dd284d1ec4f7d1a077263"
 }
