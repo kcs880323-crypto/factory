@@ -489,7 +489,7 @@ public class CoachService extends AccessibilityService {
 
     /** 받을 이벤트: 창·내용 바뀜 + (중요 카톡 미리보기를 켰으면) 알림. */
     int events() {
-        return EVENTS | (kakaoAlert(this) ? AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED : 0);
+        return EVENTS | (kakaoAlert(this) ? AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED : 0) | (roll != null && roll.isOn() ? AccessibilityEvent.TYPE_VIEW_SCROLLED : 0);
     }
 
     /** 이어서 대화를 끝낸다 (✕·'그만'·말 없음·설정에서 끔). */
@@ -796,6 +796,10 @@ public class CoachService extends AccessibilityService {
             onNotice(e, pkg);
             return;
         }
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) { // 1.68 자동 스크롤 중에만 받는다
+            if (roll != null) roll.onScrolled(e);
+            return;
+        }
         if (pcCard != null) showPcCard(); // 1.25 PC 자비스의 물음·결과 (바빠서 미룬 것)
         if (notesWaiting) showNotes(); // 화면이 꺼져 있거나 바빠서 미룬 중요 카톡
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
@@ -807,6 +811,7 @@ public class CoachService extends AccessibilityService {
             main.postDelayed(teachLook, 300);
         }
         long now = System.currentTimeMillis();
+        if (roll != null && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isIme(pkg)) roll.changed(pkg);
         if (pointer != null) pointer.changed(type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !isIme(pkg) ? pkg : null); // 손동작: 막을 화면이면 카메라부터 멈춘다
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !pkg.equals(fgPkg) && !isIme(pkg)) {
             fgPkg = pkg;
@@ -853,6 +858,7 @@ public class CoachService extends AccessibilityService {
     /** 지금은 스스로 말을 꺼내지 않을 때인지. */
     private boolean hush() {
         if (!on(this) || planRunning || confirmQ != null || teaching) return true;
+        if (roll != null && roll.shown()) return true; // 1.68 보시는 중에 팁이 뜨지 않게 (PC 에도 묻지 않는다)
         if (pcCard != null || pcVisible()) return true; // 1.25 PC 자비스의 물음·확인 카드를 자동 팁이 덮지 않게
         if (System.currentTimeMillis() - taskEndAt < RESULT_HOLD_MS) return true; // 1.15 시킨 일의 결과를 자동 팁이 덮지 않게
         if (snoozed() || !auto(this)) return true;
@@ -1684,6 +1690,7 @@ public class CoachService extends AccessibilityService {
         String how = heardNote;
         heardNote = "";
         if (!fromTip && !how.isEmpty()) log("듣기", how);
+        if (!fromTip && !teaching && rollSaid(text)) return; // 1.68
         final boolean bare = !fromTip && !teaching && !waitingAnswer() && (task == null || !CoachTalk.asked(task)) && CoachBook.onlyWhen(text, java.time.LocalDate.now()); // 1.40 '내일 1시에 네 명' — 무엇을 할지가 없다
         if (bare || !fromTip && !teaching && text.equals(heard) && CoachPolicy.unfinished(text)) { // 1.30 말이 덜 끝났으면 실행하지 않고 이어서 듣는다
             headText = text;
@@ -3435,8 +3442,12 @@ public class CoachService extends AccessibilityService {
         planRunning = true;
         planStop = false;
         ui(this::syncFloat); // 1.59 떠 있는 답 창이 바로 비키게
+        ui(() -> {
+            if (roll != null) roll.pause(false, "");
+        });
         String result;
         localNote = null;
+        rollWant = null;
         quick(true);
         final long t0 = System.currentTimeMillis();
         trailFrom = currentPkg();
@@ -3486,10 +3497,16 @@ public class CoachService extends AccessibilityService {
         final String end = result;
         final String note = localNote;
         localNote = null;
+        final CoachPolicy.Action rolls = result.startsWith("✅") ? rollWant : null;
+        rollWant = null;
+        if (rolls != null) endTalk(); // 이어서 듣는 창이 보시는 화면 위에 다시 뜨지 않게
         final String shown = note == null || note.isEmpty() ? end : end + "\n" + note;
         ui(() -> {
             refreshRing();
-            if (cmd.nav != null && !cmd.nav.asked.isEmpty()) {
+            if (rolls != null) {
+                hideBalloon();
+                startRoll(rolls.times, rolls.seconds);
+            } else if (cmd.nav != null && !cmd.nav.asked.isEmpty()) {
                 pcCard = new String[]{"route", "🗺 어디로 갈까요?", shown};
                 showPcCard();
             } else if (cmd.nav != null) showMessage("🗺 길안내", shown, false);
@@ -3787,6 +3804,7 @@ public class CoachService extends AccessibilityService {
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
                 if (step == 1 && cmd.aim != null && cmd.aim.pkg.equals(s.pkg)) body.put("pointed", cmd.aim.json()); // 1.64 '이거'가 무엇인지 (첫 걸음에만, 가리키신 그 앱일 때만)
                 if (nudge) body.put("need_actions", true);
+                if (cmd.book == null && android.os.Build.VERSION.SDK_INT >= 26) body.put("can", new JSONArray().put("auto_scroll")); // 1.68
                 body.put(CoachPrivate.MARK, chatJob);
                 if (eye != null) body.put("screenshot_b64", eye.b64).put("screen_w", eye.W).put("screen_h", eye.H);
             } catch (Exception ignored) {
@@ -4270,6 +4288,8 @@ public class CoachService extends AccessibilityService {
                 if (tr == null) cmd.typed = a.text.trim();
                 if (tr == null) typed(typedPkg, a.text, cmd.book == null && a.last && !CoachPolicy.messenger(typedPkg, label(typedPkg)) && CoachMemo.entersAfter(typedMarks, cmd.said.isEmpty() ? cmd.goal : cmd.said));
                 return tr == null && planStop ? "■ 멈췄어요." : tr;
+            case "auto_scroll":
+                return rollAsked(a, cmd);
             case "scroll":
                 String w1 = lookNowText();
                 scroll(a.direction);
@@ -7061,6 +7081,100 @@ public class CoachService extends AccessibilityService {
         if (q != null) q.offer(yes);
     }
 
+    // ---------- 1.68 부드러운 자동 스크롤 (CoachScroll) ----------
+
+    volatile CoachScroll roll;
+    private volatile CoachPolicy.Action rollWant; // 이 일이 끝나면 시작할 자동 스크롤
+    static final String ROLL_HOME = "홈 화면";
+
+    /** 자동 스크롤을 하지 않을 까닭. 해도 되면 "", 화면이 바뀌는 중이라 모르면 null. */
+    String rollNo() {
+        String b = pointSee(); // 잠금·금융·결제·인증·비밀번호
+        if (b == null || !b.isEmpty()) return b;
+        if (onCall()) return "전화 중";
+        String p = currentPkg(), l = label(p);
+        if (p.isEmpty()) return null;
+        if (p.equals(getPackageName()) || CoachPoint.system(p)) return "이 화면";
+        if (CoachPolicy.blockedForControl(p, l, "") && !CoachPolicy.messenger(p, l)) return "보호하는 앱";
+        if (CoachPolicy.talkApp(p, l)) return "대화·메일·전화 앱";
+        return !p.equals("com.android.settings") && p.equals(homePkg()) || CoachPoint.launcher(p) ? ROLL_HOME : "";
+    }
+
+    String front() {
+        return currentPkg();
+    }
+
+    boolean rollBusy() {
+        return planRunning || confirmQ != null || teaching;
+    }
+
+    /** 그 위로는 끌지 않을 제 창들. */
+    List<Rect> rollAvoid() {
+        List<Rect> l = new ArrayList<>();
+        for (int i = 0; i < 4; i++) l.add(mineRect(i));
+        if (pointer != null) l.add(pointer.at());
+        if (roll != null) l.add(roll.at());
+        return l;
+    }
+
+    void rollEvents() {
+        setEvents(teaching ? events() | TEACH_CLICKS : events());
+    }
+
+    /** PC 가 부탁한 자동 스크롤: 이 일을 끝낸 뒤 시작한다. */
+    private String rollAsked(CoachPolicy.Action a, CoachPolicy.Command cmd) {
+        if (cmd.book != null || android.os.Build.VERSION.SDK_INT < 26) return "이 폰에서는 자동 스크롤을 할 수 없어요.";
+        String no = rollNo();
+        if (ROLL_HOME.equals(no)) return "내려 볼 앱을 먼저 열어 주세요.";
+        if (no != null && !no.isEmpty()) return "🔒 " + no + "에서는 자동 스크롤을 하지 않아요.";
+        trail = null; // 넘기는 일은 길로 기억하지 않는다
+        rollWant = a;
+        return "✅ 부드럽게 내려 드릴게요. 화면을 만지시면 멈춰요.";
+    }
+
+    private void startRoll(double times, int seconds) {
+        if (rollBusy() || !on(this)) return;
+        if (roll == null) roll = new CoachScroll(this);
+        if (!roll.start(times, seconds)) showMessage("⬇ 자동 스크롤", "지금은 자동 스크롤을 켤 수 없어요.", true);
+    }
+
+    /** 자동 스크롤을 켜는 말, 켜져 있을 때의 '더 빠르게·천천히·멈춰·계속·그만'은 PC 에 묻지 않고 바로 (plan 스레드에서). */
+    private boolean rollSaid(String text) {
+        if (android.os.Build.VERSION.SDK_INT < 26) return false;
+        final int k = CoachScroll.said(text);
+        final CoachScroll r = roll;
+        boolean up = r != null && r.shown();
+        if (k == CoachScroll.START && "".equals(rollNo())) {
+            log("길", "자동 스크롤 켜기 — 폰이 바로");
+            endTalk();
+            afterTask(text, "✅ 자동 스크롤을 켰어요.");
+            ui(() -> {
+                hideBalloon();
+                refreshRing();
+                startRoll(CoachScroll.timesSaid(text), 1800);
+            });
+            return true;
+        }
+        if (!up) return false;
+        if (k <= CoachScroll.START) {
+            ui(() -> r.close("다른 일을 시키심"));
+            return false;
+        }
+        log("길", "자동 스크롤 — " + (k == CoachScroll.FASTER ? "더 빠르게" : k == CoachScroll.SLOWER ? "더 천천히" : k == CoachScroll.PAUSE ? "잠깐 멈춤" : k == CoachScroll.RESUME ? "이어서" : "끄기"));
+        endTalk();
+        ui(() -> {
+            hideBalloon();
+            refreshRing();
+            if (k == CoachScroll.OFF) r.close("끄라고 하심");
+            else if (k == CoachScroll.PAUSE) r.pause(false, "");
+            else {
+                if (k != CoachScroll.RESUME) r.faster(k == CoachScroll.FASTER ? 1 : -1);
+                r.resume();
+            }
+        });
+        return true;
+    }
+
     /** 화면이 잠잠해질 때까지 (0.7초 동안 바뀜 없음, 최대 3초). */
     private void waitSettle() {
         settle(500, 700, 3000);
@@ -7780,7 +7894,8 @@ public class CoachService extends AccessibilityService {
 
     /** 코치가 대신 누르는 중인지 (찰스님의 손가락과 가르기 위해). */
     boolean pressing(long when) {
-        return System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - when) <= handTill;
+        long ago = android.os.SystemClock.elapsedRealtime() - when;
+        return System.currentTimeMillis() - ago <= handTill || roll != null && roll.own(android.os.SystemClock.uptimeMillis() - ago);
     }
 
     private volatile boolean handAsking; // 손동작이 띄운 확인 카드
@@ -10847,6 +10962,7 @@ public class CoachService extends AccessibilityService {
     private void removeOverlay() {
         if (floating != null) floating.close();
         if (pointer != null) pointer.close("");
+        if (roll != null) roll.close("코치가 꺼짐");
         main.removeCallbacks(autoHide);
         main.removeCallbacks(settle);
         main.removeCallbacks(noteHide);

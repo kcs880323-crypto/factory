@@ -3740,6 +3740,35 @@ public class CoachTests {
         return CoachPolicy.autoNo(CoachPolicy.action(new JSONObject().put("type", "click").put("target_text", words.length == 0 ? "" : words[0]).put("confirm_required", true).put("auto_after", 3)), pkg, app, java.util.Arrays.asList(words), ids, title, screen);
     }
 
+    static void v168() throws Exception {
+        System.out.println("1.68 부드러운 자동 스크롤");
+        CoachPolicy.Action a = CoachPolicy.action(new JSONObject().put("type", "auto_scroll").put("times", 1.5).put("seconds", 99999));
+        check("서버가 부탁한 자동 스크롤", a != null && a.times == 1.5 && a.seconds == 1800, a);
+        a = CoachPolicy.action(new JSONObject().put("type", "auto_scroll"));
+        check("값이 없으면 기억한 빠르기로 30분", a.times == 1 && a.seconds == 1800, a);
+        a = CoachPolicy.action(new JSONObject().put("type", "auto_scroll").put("times", 900).put("seconds", -4));
+        check("엉뚱한 값은 범위 안으로", a.times == 5 && a.seconds == 30, a.times + " " + a.seconds);
+        check("막아야 할 단추로 보지 않음", !CoachPolicy.needsConfirm(a, "", ""), "");
+        for (int l = 1; l <= 10; l++) {
+            check("더 빠르게 " + l, CoachScroll.levelFor(l, 1.3) == Math.min(10, Math.max(l + 1, CoachScroll.levelFor(l, 1.3))), l);
+            check("더 천천히 " + l, CoachScroll.levelFor(l, 0.7) < l || l == 1, l);
+            check("그대로 " + l, CoachScroll.levelFor(l, 1) == l, l);
+        }
+        List<android.graphics.Rect> none = new ArrayList<>();
+        check("가리는 창이 없으면 가운데", CoachScroll.column(1000, 200, 800, none) == 500, "");
+        for (String t : new String[]{"자동 스크롤", "자동 스크롤 켜 줘", "자동 스크롤 해 줘", "자동으로 스크롤해 줘", "자동 스크롤 시작", "천천히 자동 스크롤 해 줘", "자비스야 자동스크롤 켜줘"}) check("켜기: " + t, CoachScroll.said(t) == CoachScroll.START, CoachScroll.said(t));
+        for (String t : new String[]{"더 빠르게", "빨리", "조금 더 빨리", "더 빨리 내려 줘"}) check("빠르게: " + t, CoachScroll.said(t) == CoachScroll.FASTER, CoachScroll.said(t));
+        for (String t : new String[]{"천천히", "좀 더 천천히", "더 느리게 해 줘"}) check("천천히: " + t, CoachScroll.said(t) == CoachScroll.SLOWER, CoachScroll.said(t));
+        for (String t : new String[]{"멈춰", "잠깐 멈춰 줘", "잠깐만", "정지"}) check("멈춤: " + t, CoachScroll.said(t) == CoachScroll.PAUSE, CoachScroll.said(t));
+        for (String t : new String[]{"계속", "계속 내려 줘", "다시 시작", "이어서 해 줘"}) check("이어서: " + t, CoachScroll.said(t) == CoachScroll.RESUME, CoachScroll.said(t));
+        for (String t : new String[]{"그만", "자동 스크롤 꺼 줘", "스크롤 그만", "이제 그만해"}) check("끄기: " + t, CoachScroll.said(t) == CoachScroll.OFF, CoachScroll.said(t));
+        for (String t : new String[]{"", "아래로 내려 줘", "맨 아래까지 내려 줘", "다음 화 눌러 줘", "빨리 예약해 줘", "네이버 웹툰 열어서 자동 스크롤 해 줘", "택시 빨리 불러 줘", "알람 꺼 줘", "자동 스크롤이 뭐야?"}) check("다른 말: " + t, CoachScroll.said(t) == 0, CoachScroll.said(t));
+        check("켜면서 빠르기", CoachScroll.timesSaid("천천히 자동 스크롤") < 1 && CoachScroll.timesSaid("자동 스크롤") == 1, "");
+        check("옆으로 넘어가는 광고", CoachScroll.sideways(300, 0) && !CoachScroll.sideways(0, 40) && !CoachScroll.sideways(-1, -1) && !CoachScroll.sideways(0, 0), "");
+        for (String p : new String[]{"com.kakao.talk", "com.samsung.android.messaging", "com.samsung.android.dialer", "com.google.android.gm"}) check("대화·메일·전화: " + p, CoachPolicy.talkApp(p, ""), p);
+        for (String p : new String[]{"com.nhn.android.webtoon", "com.android.chrome", "com.nhn.android.search"}) check("보는 앱: " + p, !CoachPolicy.talkApp(p, ""), p);
+    }
+
     static void v166() throws Exception {
         System.out.println("1.66 되돌릴 수 있는 일은 자동으로");
         for (Object v : new Object[]{0, 2, 11, -3, 100, "3", 3.5, true, JSONObject.NULL}) {
@@ -4890,6 +4919,7 @@ public class CoachTests {
         v159();
         hand();
         v166();
+        v168();
         v128();
         v129();
         v132();

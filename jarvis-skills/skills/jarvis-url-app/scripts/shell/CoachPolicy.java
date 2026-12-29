@@ -253,6 +253,12 @@ final class CoachPolicy {
         return true;
     }
 
+    /** 1.68 대화·문자·메일·전화 앱인지 (자동 스크롤을 하지 않는다). */
+    static boolean talkApp(String pkg, String label) {
+        String p = lower(pkg), l = label == null ? "" : label.trim();
+        return messenger(pkg, label) || MAIL_PKG.matcher(p).find() || PHONE_PKG.matcher(p).find() || MAIL_PHONE_LABEL.matcher(l).find();
+    }
+
     /** 1.55 PC 가 긴 글로 짚은 칸은 폰이 아는 짧은 글(80자)로 되돌린다. sent = 보낸 칸들, nodes = 폰의 칸들. */
     static void shortTarget(Action a, JSONArray nodes, JSONArray sent) {
         if (a == null || sent == nodes || a.targetText.length() < TEXT_MAX) return;
@@ -472,7 +478,7 @@ final class CoachPolicy {
     // ---------- 서버 답 읽기 ----------
 
     // 1.14: long_click — 목록에서 여러 개를 고르거나 지우는 메뉴는 대개 항목을 길게 눌러야 나온다 (찰스님 "내 파일에서 삭제 기능을 못 찾아")
-    static final String[] TYPES = {"click", "long_click", "scroll", "type_text", "back", "home", "open_app", "wait", "ask_user", "done"};
+    static final String[] TYPES = {"click", "long_click", "scroll", "type_text", "back", "home", "open_app", "wait", "ask_user", "done", "auto_scroll"};
 
     static final class Action {
         String type = "", targetId = "", targetText = "", text = "", direction = "down", pkg = "", appName = "", reason = "";
@@ -483,6 +489,8 @@ final class CoachPolicy {
         boolean confirmRequired;
         int autoAfter; // 1.66 확인 카드 대신 이만큼(3~10초) [취소] 안내 뒤 자동으로. 0 = 표시 없음
         String autoText = "";
+        double times = 1; // 1.68 auto_scroll: 기억해 둔 빠르기의 몇 배
+        int seconds = 1800;
         boolean vision; // 1.38 화면 사진에서 찾은 자리 (via: vision) — x·y 는 화면 자리, rx·ry 는 천분율, 없으면 -1
         int x = -1, y = -1, rx = -1, ry = -1;
 
@@ -526,6 +534,11 @@ final class CoachPolicy {
         if (b != null && b.length() == 4) {
             int l = b.optInt(0, -1), t = b.optInt(1, -1), r = b.optInt(2, -1), bt = b.optInt(3, -1);
             if (l >= 0 && t >= 0 && r > l && bt > t && r <= 20000 && bt <= 20000) a.bounds = new int[]{l, t, r, bt};
+        }
+        if (type.equals("auto_scroll")) {
+            double t = o.optDouble("times", 1);
+            a.times = Double.isNaN(t) ? 1 : Math.max(0.2, Math.min(5, t));
+            a.seconds = Math.max(30, Math.min(1800, o.optInt("seconds", 1800)));
         }
         a.vision = type.endsWith("click") && "vision".equals(o.optString("via", ""));
         if (a.vision) {
