@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 66,
- "version_name": "1.66",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v66.bin",
- "sha256": "7c18641a60b8415b19aaa46fa22c29001238d1e0b730b52c809f05f071311f0f",
- "size": 976536,
- "notes": "되돌릴 수 있는 일은 취소 안내 뒤 자동 실행, 안정성 개선",
- "published_at": "2026-12-29 03:31",
+ "version_code": 68,
+ "version_name": "1.68",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v68.bin",
+ "sha256": "76f558cde5d85730f0a7c860a9cbe579526b66113990eafe9c22309a52b48662",
+ "size": 988824,
+ "notes": "내리는 동안 말풍선 숨기기, 부드러운 자동 스크롤",
+ "published_at": "2026-12-29 06:43",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "7a392850fd4fdfbe07d5bacc89c0366085ed3cb735f15026d599f1509b2f6110"
+ "apk_sha256": "ad8076f7d11d43534128c2962af9dc6b99924a471a7a3825d44976e9a9f25cc5"
 }
