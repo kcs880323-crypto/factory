@@ -51,6 +51,7 @@ public class PointerTest {
     @Before
     public void before() throws Exception {
         app = RuntimeEnvironment.getApplication();
+        CoachPointer.paintOn = android.os.Looper.getMainLooper();
         WindowTest.webs.clear();
         WindowTest.Web.hand = "function";
         config(true);
@@ -69,6 +70,7 @@ public class PointerTest {
     public void after() {
         if (s.pointer != null) s.pointer.close("");
         CoachService.instance = null;
+        CoachService.askMic = false;
     }
 
     void config(boolean hand) throws Exception {
@@ -153,7 +155,7 @@ public class PointerTest {
         WindowTest.idle(0);
         assertTrue(s.pointer.up);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue("카메라 켜기", until(() -> sent("window.handStart({keys:true})")));
+        assertTrue("카메라 켜기", until(() -> sent("window.handStart({keys:true,side:true})")));
         post("{\"type\":\"hand\",\"on\":true}");
     }
 
@@ -255,7 +257,7 @@ public class PointerTest {
         assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, lp.type);
         assertTrue(lp.width == 520 && lp.height == 152 && lp.alpha == 1f);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart({keys:true})")));
+        assertTrue(until(() -> sent("window.handStart({keys:true,side:true})")));
     }
 
     @Test
@@ -294,7 +296,7 @@ public class PointerTest {
 
     void on2() throws Exception {
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart({keys:true})")));
+        assertTrue(until(() -> sent("window.handStart({keys:true,side:true})")));
         post("{\"type\":\"hand\",\"on\":true}");
     }
 
@@ -304,18 +306,18 @@ public class PointerTest {
     public void 점은_말한_자리에_뜨고_손가락을_막지_않으며_손이_없으면_사라진다() throws Exception {
         on();
         post("{\"type\":\"move\",\"x\":0.5,\"y\":0.25,\"s\":\"point\"}");
-        assertNotNull(s.pointer.dot);
-        WindowManager.LayoutParams d = (WindowManager.LayoutParams) f("dotLp");
+        assertNotNull(s.pointer.dot().v);
+        WindowManager.LayoutParams d = s.pointer.dot().at;
         assertEquals(W / 2, d.x + d.width / 2);
         assertEquals(H / 4, d.y + d.height / 2);
         assertTrue((d.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0 && (d.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0);
         post("{\"type\":\"move\",\"x\":0.5,\"y\":0.25,\"s\":\"pause\"}");
-        assertTrue(s.pointer.dot.getAlpha() < 0.5f);
+        assertTrue(s.pointer.dot().v.getAlpha() < 0.5f);
         post("{\"type\":\"move\",\"s\":\"none\"}");
-        assertNull(s.pointer.dot);
+        assertNull(s.pointer.dot().v);
         post("{\"type\":\"move\",\"x\":0.5,\"y\":0.25,\"s\":\"pinch\"}");
         post("{\"type\":\"hand\",\"on\":false,\"why\":\"끄기\"}");
-        assertNull("카메라가 꺼지면 점도", s.pointer.dot);
+        assertNull("카메라가 꺼지면 점도", s.pointer.dot().v);
         WindowTest.idle(3000);
         assertFalse("[끄기]를 누르시면 창도 닫힌다", s.pointer.up);
         assertTrue(web().dead);
@@ -326,11 +328,11 @@ public class PointerTest {
         on();
         for (String st : new String[]{"point", "pinch", "scroll", "pause", "pinch", "point"}) {
             post("{\"type\":\"move\",\"x\":0.3,\"y\":0.6,\"s\":\"" + st + "\"}");
-            WindowManager.LayoutParams d = (WindowManager.LayoutParams) f("dotLp");
+            WindowManager.LayoutParams d = s.pointer.dot().at;
             assertEquals(st, Math.round(W * 0.3), d.x + d.width / 2, 1);
             assertEquals(st, Math.round(H * 0.6), d.y + d.height / 2, 1);
-            assertEquals(1f, s.pointer.dot.getScaleX(), 0);
-            assertEquals(1f, s.pointer.dot.getScaleY(), 0);
+            assertEquals(1f, s.pointer.dot().v.getScaleX(), 0);
+            assertEquals(1f, s.pointer.dot().v.getScaleY(), 0);
         }
     }
 
@@ -362,7 +364,7 @@ public class PointerTest {
         s.pointer(true);
         WindowTest.idle(0);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart({keys:true})")));
+        assertTrue(until(() -> sent("window.handStart({keys:true,side:true})")));
         for (int i = 0; i < 200; i++) WindowTest.idle(1000);
         assertTrue(s.pointer.up);
         post("{\"type\":\"hand\",\"on\":true}");
@@ -439,7 +441,7 @@ public class PointerTest {
             WindowManager.LayoutParams p = (WindowManager.LayoutParams) s.pointer.tag.getLayoutParams();
             assertTrue("손가락을 막지 않는다", (p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0);
             assertTrue("점 오른쪽 옆", p.x > W * 0.4 && p.x < W * 0.4 + 80 && p.y < H * 0.6 && p.y + p.height > H * 0.6);
-            assertTrue("손동작은 계속 켜져 있다", s.pointer.up && s.pointer.dot != null);
+            assertTrue("손동작은 계속 켜져 있다", s.pointer.up && s.pointer.dot().v != null);
         }
         assertEquals(Arrays.asList(HOME, BACK, RECENTS), did());
         WindowTest.idle(1500);
@@ -546,6 +548,377 @@ public class PointerTest {
         assertNull("끄면 글자도", s.pointer.tag);
         assertFalse("꺼진 뒤에 온 것", keyNow("home").isEmpty());
         assertEquals(1, did().size());
+    }
+
+    // ---------- 옆 화면 (1.64) ----------
+
+    void side(int id, int dx, double x, double y) throws Exception {
+        post("{\"type\":\"side\",\"id\":" + id + ",\"dx\":" + dx + ",\"x\":" + x + ",\"y\":" + y + "}");
+    }
+
+    final List<Integer> acts = new ArrayList<>();
+
+    /** 옆이나 위아래로 움직이는 칸. */
+    AccessibilityNodeInfo box(String cls, AccessibilityNodeInfo.AccessibilityAction... can) {
+        AccessibilityNodeInfo n = node("", 0, 300, W, 1200, false);
+        n.setClickable(false);
+        n.setScrollable(true);
+        n.setClassName(cls);
+        for (AccessibilityNodeInfo.AccessibilityAction a : can) n.addAction(a);
+        shadowOf(n).setOnPerformActionListener((a, b) -> {
+            acts.add(a);
+            return true;
+        });
+        return n;
+    }
+
+    static final AccessibilityNodeInfo.AccessibilityAction NEXT = AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT, PREV = AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT,
+            FWD = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD, BWD = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD;
+
+    String sideNow(int dx) {
+        return s.pointSide(0.5, 0.45, dx, android.os.SystemClock.elapsedRealtime());
+    }
+
+    @Test
+    public void 옆으로_넘어가는_칸은_그_칸의_동작으로_한_장_넘긴다() throws Exception {
+        screen("com.example.shop", box("android.view.View", NEXT, PREV, FWD, BWD));
+        on();
+        post("{\"type\":\"move\",\"x\":0.5,\"y\":0.45,\"s\":\"scroll\"}");
+        side(1, -1, 0.5, 0.45);
+        assertTrue(until(() -> answered(1, true, "\"label\":\"다음 화면\"")));
+        assertEquals("다음 화면", s.pointer.tag.getText().toString());
+        side(1, -1, 0.5, 0.45); // 같은 번호
+        side(2, 1, 0.5, 0.45);
+        assertTrue(until(() -> answered(2, true, "\"label\":\"앞 화면\"")));
+        assertEquals(Arrays.asList(NEXT.getId(), PREV.getId()), acts);
+        assertEquals("손가락 흉내는 없다", 0, gestures());
+        acts.clear();
+        screen("com.example.shop", box("android.widget.HorizontalScrollView", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT, FWD));
+        assertEquals("", sideNow(-1));
+        assertFalse("앞으로는 더 없다", sideNow(1).isEmpty());
+        screen("com.example.shop", box("androidx.viewpager.widget.ViewPager", FWD, BWD)); // 옛 방식의 쪽
+        assertEquals("", sideNow(1));
+        assertEquals(Arrays.asList(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId(), BWD.getId()), acts);
+    }
+
+    @Test
+    public void 목록에서는_옆으로_밀지_않는다() throws Exception { // 전화·문자·삭제가 되는 곳
+        on();
+        AccessibilityNodeInfo list = box("androidx.recyclerview.widget.RecyclerView", FWD, BWD);
+        list.setCollectionInfo(AccessibilityNodeInfo.CollectionInfo.obtain(40, 1, false));
+        screen("com.example.mail", list);
+        side(1, -1, 0.5, 0.45);
+        assertTrue(until(() -> answered(1, false, "여기는 옆으로 넘길 화면이 없어요")));
+        screen("com.example.shorts", box("androidx.viewpager.widget.ViewPager", FWD, BWD, AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_DOWN)); // 위아래로 넘기는 영상
+        assertFalse(sideNow(-1).isEmpty());
+        AccessibilityNodeInfo bar = box("android.widget.SeekBar", NEXT, PREV);
+        bar.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(0, 0, 100, 50));
+        screen("com.example.sound", bar); // 소리 막대
+        assertFalse(sideNow(-1).isEmpty());
+        screen("com.samsung.android.dialer", box("android.view.View", NEXT)); // 보호하는 앱은 누르기와 같이
+        boolean kept = CoachPolicy.blockedForControl("com.samsung.android.dialer", "", "");
+        assertEquals(kept, !sideNow(-1).isEmpty());
+        assertTrue((acts.isEmpty() || !kept) && gestures() == 0);
+        assertNull(s.pointer.tag);
+    }
+
+    @Test
+    public void 홈_화면에서는_가장자리를_피해_한_번_민다() throws Exception {
+        WindowTest.field(CoachService.class, "homeCache").set(s, "com.example.home");
+        screen("com.example.home", node("전화", 0, 1300, 180, 1500, false));
+        on();
+        side(1, -1, 0.95, 0.5);
+        RectF r = pressed(1);
+        assertTrue(until(() -> answered(1, true, "다음 화면")));
+        float[] a = ends(0);
+        assertTrue("왼쪽으로 " + a[0] + "→" + a[2], a[0] > a[2] && a[0] <= W * 0.8f && a[2] >= W * 0.2f && a[0] - a[2] > W * 0.4f);
+        assertEquals("곧게", 0, r.height(), 0.5);
+        assertEquals(H * 0.5f, a[1], 3);
+        Rect box = s.pointer.at();
+        side(2, 1, box.left > W / 3 ? 0.02 : 0.98, box.centerY() / (double) H); // 카메라 표시 창과 같은 높이 → 비켜서
+        pressed(2);
+        a = ends(1);
+        Rect own = s.pointer.at();
+        assertTrue("오른쪽으로 " + a[1] + " " + own, a[0] < a[2] && (a[1] > own.bottom || a[1] < own.top) && a[1] >= H * 0.14f);
+        assertTrue(until(() -> answered(2, true, "앞 화면")));
+        screen("com.example.shop", node("다음", 0, 800, W, 1000, false));
+        assertFalse("다른 앱에서는 밀지 않는다", sideNow(-1).isEmpty());
+        assertEquals(2, gestures());
+        WindowTest.field(CoachService.class, "homeCache").set(s, "com.android.settings"); // 앱 목록이 가려져 설정 앱을 홈이라고 답하는 폰 (에뮬레이터에서 확인)
+        screen("com.android.settings", node("연결", 0, 800, W, 1000, false));
+        assertEquals("여기는 옆으로 넘길 화면이 없어요", sideNow(-1));
+        assertEquals("설정 목록에서는 밀지 않는다", 2, gestures());
+        screen("com.sec.android.app.launcher", node("전화", 0, 1300, 180, 1500, false));
+        side(3, -1, 0.5, 0.5);
+        pressed(3);
+        assertTrue(until(() -> answered(3, true, "다음 화면")));
+    }
+
+    float[] ends(int i) {
+        Path p = shadowOf(s).getGesturesDispatched().get(i).description().getStroke(0).getPath();
+        List<org.robolectric.shadows.ShadowPath.Point> l = shadowOf(p).getPoints();
+        org.robolectric.shadows.ShadowPath.Point u = l.get(0), v = l.get(l.size() - 1);
+        return new float[]{u.getX(), u.getY(), v.getX(), v.getY()};
+    }
+
+    @Test
+    public void 옆_화면도_홈과_뒤로처럼_쉴_때는_쉰다() throws Exception {
+        screen("com.example.shop", box("android.view.View", NEXT, PREV));
+        on();
+        long now = android.os.SystemClock.elapsedRealtime();
+        WindowTest.idle(4500);
+        assertTrue("밀린 것", s.pointSide(0.5, 0.45, -1, now).contains("늦어서"));
+        ((View) f("root")).dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, 0, 0, 0));
+        assertTrue(sideNow(-1).contains("손가락"));
+        WindowTest.idle(1100);
+        java.lang.reflect.Field run = WindowTest.field(CoachService.class, "planRunning"), q = WindowTest.field(CoachService.class, "confirmQ");
+        run.set(s, true);
+        assertTrue(sideNow(-1).contains("하는 중"));
+        run.set(s, false);
+        q.set(s, new java.util.concurrent.ArrayBlockingQueue<Boolean>(1));
+        assertTrue(sideNow(-1).contains("확인 카드"));
+        q.set(s, null);
+        screen("com.kbstar.kbbank", box("android.view.View", NEXT, PREV));
+        assertTrue(sideNow(-1).contains("금융"));
+        assertTrue(acts.isEmpty() && gestures() == 0);
+        screen("com.example.shop", box("android.view.View", NEXT, PREV));
+        assertEquals("", sideNow(-1));
+    }
+
+    // ---------- 가리키며 말하기 (1.64) ----------
+
+    void move(double x, double y, String st) throws Exception {
+        post("{\"type\":\"move\",\"x\":" + x + ",\"y\":" + y + ",\"s\":\"" + st + "\"}");
+    }
+
+    CoachPoint.Aim take() throws Exception {
+        Method m = CoachService.class.getDeclaredMethod("takeAim");
+        m.setAccessible(true);
+        return (CoachPoint.Aim) m.invoke(s);
+    }
+
+    void finger() throws Exception {
+        long up = android.os.SystemClock.uptimeMillis();
+        ((View) f("root")).dispatchTouchEvent(MotionEvent.obtain(up, up, MotionEvent.ACTION_OUTSIDE, 0, 0, 0));
+    }
+
+    @Test
+    public void 말씀을_시작하신_순간의_자리를_기억하고_고리를_잠깐_보인다() throws Exception {
+        on();
+        CoachService.askMic(true);
+        move(0.25, 0.4, "point");
+        CoachService.speechBegan();
+        assertTrue("고리", s.pointer.ring != null && (((WindowManager.LayoutParams) s.pointer.ring.getLayoutParams()).flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0);
+        move(0.8, 0.8, "point"); // 말씀하시는 동안 흔들림
+        CoachService.speechBegan();
+        tap(1, 0.5, yy(900));
+        assertTrue("가리키다 집어도 누르지 않는다", until(() -> answered(1, false, "말씀하시는 동안")));
+        side(2, -1, 0.5, 0.5);
+        post("{\"type\":\"scroll\",\"x\":0.5,\"y\":0.5,\"dy\":-0.3}");
+        assertTrue(until(() -> answered(2, false, "말씀하시는 동안")));
+        assertEquals(0, gestures());
+        CoachPoint.Aim a = take();
+        CoachService.askMic(false);
+        assertEquals("{\"x\":" + CoachPoint.px(0.25, W) + ",\"y\":" + CoachPoint.px(0.4, H) + "}", a.json().toString());
+        assertEquals("com.example.shop", a.pkg);
+        assertNull("한 번만 쓴다", take());
+        WindowTest.idle(2100);
+        assertNull("고리는 잠깐만", s.pointer.ring);
+        tap(3, 0.5, yy(900));
+        pressed(1);
+        assertTrue("말씀이 끝나면 다시 누른다", until(() -> answered(3, true, "다음")));
+        assertFalse("기록에 자리는 없다", String.join("\n", CoachLog.all(app)).contains("" + CoachPoint.px(0.4, H)));
+    }
+
+    @Test
+    public void 점이_안_보였으면_가리킨_자리도_없다() throws Exception {
+        CoachService.askMic(true);
+        CoachService.speechBegan(); // 손동작을 안 켬
+        assertNull(take());
+        CoachService.askMic(false);
+        on();
+        move(0.25, 0.4, "point");
+        post("{\"type\":\"move\",\"s\":\"none\"}");
+        CoachService.askMic(true);
+        CoachService.speechBegan();
+        move(0.25, 0.4, "point"); // 말씀 도중에야 보임
+        CoachService.speechBegan();
+        assertNull(take());
+        assertNull(s.pointer.ring);
+        CoachService.askMic(false);
+        CoachService.askMic(true);
+        CoachService.speechBegan();
+        CoachService.askMic(false);
+        WindowTest.idle(6000);
+        assertNull("오래된 자리는 쓰지 않는다", take());
+    }
+
+    @Test
+    public void 손가락으로_단추를_누르셔서_점이_물러난_때는_누르시기_직전_자리() throws Exception {
+        on();
+        for (int i = 0; i < 4; i++) {
+            move(0.25, 0.4 + i * 0.001, "point");
+            WindowTest.idle(80);
+        }
+        finger();
+        move(0, 0, "block"); // 화면이 1.2초 물러난다
+        WindowTest.idle(300);
+        CoachPoint.Aim a = s.pointer.aim(true);
+        assertNotNull(a);
+        assertEquals(H * 0.403, a.y, 3);
+        assertEquals(CoachPoint.px(0.25, W), a.x);
+        assertNotNull("✨ 도", s.pointer.aim(false));
+        WindowTest.idle(1500);
+        assertNull("한참 전 것은 아니다", s.pointer.aim(true));
+        for (int i = 0; i < 4; i++) { // 화면을 만지러 오는 손이 카메라 앞을 지나감
+            move(0.2 + i * 0.15, 0.4, "point");
+            WindowTest.idle(60);
+        }
+        finger();
+        move(0, 0, "block");
+        assertNull(s.pointer.aim(true));
+    }
+
+    // ---------- 뒤로 갈수록 끊기던 것 (1.64) ----------
+
+    int times(String js) {
+        int n = 0;
+        for (String x : new ArrayList<>(web().scripts)) if (x.contains(js)) n++;
+        return n;
+    }
+
+    @Test
+    public void 막지_않은_화면이_여러_번_바뀌어도_카메라를_다시_켜라고_하지_않는다() throws Exception {
+        on();
+        for (int i = 0; i < 6; i++) {
+            screen("com.example.app" + i, node("다음", 0, 800, W, 1000, false));
+            s.pointer.changed("com.example.app" + i);
+            Thread.sleep(30);
+            WindowTest.idle(500);
+        }
+        assertEquals(0, times("handBlock"));
+        screen("com.kbstar.kbbank", node("이체", 0, 800, W, 1000, false));
+        s.pointer.changed("com.kbstar.kbbank");
+        shadowOf(s).setWindows(new ArrayList<>()); // 화면이 넘어가는 순간: 아무것도 안 읽힘
+        s.pointer.changed(null);
+        for (int i = 0; i < 2; i++) {
+            s.pointer.changed("com.example.next");
+            Thread.sleep(40);
+            WindowTest.idle(0);
+        }
+        assertEquals("못 읽은 것을 '이제 괜찮다'로 알지 않는다", 0, times("handBlock(false)"));
+        screen("com.example.shop", node("다음", 0, 800, W, 1000, false));
+        s.pointer.changed("com.example.shop");
+        assertTrue(until(() -> times("handBlock(false)") == 1));
+        assertEquals(1, times("handBlock(true"));
+        assertEquals("handStart 는 한 번", 1, times("window.handStart("));
+    }
+
+    @Test
+    public void 앱이_누른_소식이_늦게_와도_찰스님_손가락으로_알지_않는다() throws Exception {
+        on();
+        tap(1, 0.5, yy(900));
+        assertTrue(until(() -> gestures() == 1));
+        long up = android.os.SystemClock.uptimeMillis();
+        MotionEvent own = MotionEvent.obtain(up, up, MotionEvent.ACTION_OUTSIDE, 0, 0, 0);
+        pressed(1);
+        assertTrue(until(() -> answered(1, true, "다음")));
+        WindowTest.idle(900); // 폰이 바빠 이제야 온다
+        ((View) f("root")).dispatchTouchEvent(own);
+        assertFalse(sent("handTouched"));
+        assertFalse(s.pointer.justTouched());
+        finger();
+        assertTrue("찰스님 손가락은 바로", sent("handTouched"));
+        assertTrue(s.pointer.justTouched());
+    }
+
+    @Test
+    public void 점_소식이_몰려도_마지막_것만_그린다() throws Exception {
+        on();
+        Object host = web().bridge.get(CoachJarvis.RAW);
+        Method m = host.getClass().getDeclaredMethod("post", String.class, String.class);
+        m.setAccessible(true);
+        for (int i = 0; i <= 200; i++) m.invoke(host, f("token"), "{\"type\":\"move\",\"x\":" + i / 250.0 + ",\"y\":0.5,\"s\":\"point\"}");
+        WindowTest.idle(0);
+        assertEquals("한 번만", 1, f("moves"));
+        WindowManager.LayoutParams d = s.pointer.dot().at;
+        assertEquals(CoachPoint.px(0.8, W), d.x + d.width / 2);
+    }
+
+    @Test
+    public void 점은_따로_도는_스레드에서_그리고_끄면_지운다() throws Exception {
+        CoachPointer.paintOn = null;
+        on();
+        move(0.5, 0.5, "point");
+        CoachPointer.Dot d = s.pointer.dot();
+        assertTrue(d.h.getLooper() != android.os.Looper.getMainLooper());
+        assertTrue("화면 스레드가 바빠도 그려진다", until(() -> d.v != null));
+        s.pointer.close("");
+        assertTrue(until(() -> d.v == null && !d.h.getLooper().getThread().isAlive()));
+    }
+
+    @Test
+    public void 껐다_켤_때마다_앞의_화면은_버린다() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            on();
+            s.pointer(false);
+            assertTrue(sent("handStop") && web().dead);
+        }
+        on();
+        int live = 0;
+        for (WindowTest.Web w : WindowTest.webs) if (!w.dead) live++;
+        assertEquals(1, live);
+    }
+
+    @Test
+    public void 폰이_뜨거우면_한_번만_알리고_기능은_그대로() throws Exception {
+        android.os.PowerManager p = (android.os.PowerManager) app.getSystemService(android.content.Context.POWER_SERVICE);
+        on();
+        for (int i = 0; i < 12; i++) {
+            move(0.5, 0.5 + i * 0.001, "point");
+            WindowTest.idle(1000);
+        }
+        assertNull(s.pointer.tag);
+        shadowOf(p).setCurrentThermalStatus(android.os.PowerManager.THERMAL_STATUS_MODERATE);
+        int told = 0;
+        boolean was = false;
+        for (int i = 0; i < 40; i++) {
+            move(0.5, 0.5 + i * 0.001, "point");
+            WindowTest.idle(1000);
+            boolean is = s.pointer.tag != null;
+            if (is && !was) {
+                told++;
+                assertTrue(s.pointer.tag.getText().toString().contains("뜨거워"));
+            }
+            was = is;
+        }
+        assertEquals(1, told);
+        assertTrue(s.pointer.up);
+        tap(1, 0.5, yy(900));
+        pressed(1);
+    }
+
+    // ---------- 스위치 상태 (1.64) ----------
+
+    @Test
+    public void 켜고_끄는_칸에만_상태를_붙인다() throws Exception {
+        AccessibilityNodeInfo sw = node("", 600, 800, W, 900, false), row = node("절전 모드", 0, 800, 600, 900, false);
+        sw.setClickable(false);
+        sw.setCheckable(true);
+        sw.setClassName("android.widget.Switch");
+        screen("com.android.settings", row, sw);
+        CoachService.Screen a = s.capture(null, false);
+        assertEquals("이름 없는 스위치도 남긴다", 2, a.nodes.length());
+        assertFalse("다른 칸에는 붙이지 않는다", a.nodes.getJSONObject(0).has("checked"));
+        assertEquals(Boolean.FALSE, a.nodes.getJSONObject(1).get("checked"));
+        assertEquals("[600,800," + W + ",900]", a.nodes.getJSONObject(1).getJSONArray("bounds").toString());
+        sw.setChecked(true);
+        screen("com.android.settings", row, sw);
+        CoachService.Screen b = s.capture(null, false);
+        assertEquals(Boolean.TRUE, b.nodes.getJSONObject(1).get("checked"));
+        assertFalse("글이 같아도 바뀐 화면으로 안다", a.sig.equals(b.sig));
+        screen("com.kbstar.kbbank", row, sw);
+        assertTrue("금융 앱은 하나도 안 읽는다", s.capture(null, false).blocked && s.capture(null, true).nodes.length() == 0);
     }
 
     // ---------- 누르기 ----------
@@ -706,8 +1079,9 @@ public class PointerTest {
         post("{\"type\":\"move\",\"x\":0.5,\"y\":0.25,\"s\":\"point\"}");
         screen("com.kbstar.kbbank", node("이체", 0, 800, W, 1000, false));
         s.pointer.changed("com.kbstar.kbbank");
+        WindowTest.idle(0);
         assertTrue("훑어보기를 기다리지 않고 바로", sent("handBlock(true,\"금융·인증 앱\")"));
-        assertNull(s.pointer.dot);
+        assertNull(s.pointer.dot().v);
         tap(1, 0.5, yy(900));
         assertTrue(until(() -> answered(1, false, "금융")));
         assertFalse("직접 불러도 안 누른다", s.pointPress(0.5, yy(900), new String[1]).isEmpty());
@@ -780,9 +1154,9 @@ public class PointerTest {
         tap(1, 0.5, yy(900));
         pressed(1);
         assertTrue(until(() -> answered(1, true, "다음")));
-        String log = String.join("\n", CoachLog.all(app));
+        String log = String.join("\n", CoachLog.all(app)).replace("다음 화면", ""); // 다른 시험의 옆 화면
         assertTrue(log.contains("손동작") && log.contains("누름"));
-        assertFalse(log.contains("다음") || log.contains("0.5"));
+        assertFalse(log, log.contains("다음") || log.contains("0.5"));
     }
 
     @Test

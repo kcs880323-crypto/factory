@@ -28,6 +28,59 @@ final class CoachPoint {
         Object id; // 글 또는 정수 그대로 돌려준다
         boolean on;
         double x, y, dy;
+        int dx; // side: 손가락으로 민 쪽 (-1 왼쪽 = 다음 화면, 1 오른쪽 = 앞 화면)
+    }
+
+    /** 1.64 말씀을 시작하신(✨ 를 누르신) 순간의 점 자리 (화면 픽셀). 이것 하나만 자비스에 보낸다 (연락 창구 7a36). */
+    static final class Aim {
+        int x, y;
+        String pkg = "";
+
+        JSONObject json() throws JSONException {
+            return new JSONObject().put("x", x).put("y", y);
+        }
+    }
+
+    /** 알려진 홈 화면 앱. 앱 목록이 가려져(안드로이드 11+) 폰에 물으면 설정 앱(예비 홈 화면이 들어 있음)이라고 답할 때가 있어 이름으로 본다. */
+    static boolean launcher(String pkg) {
+        return pkg != null && pkg.matches("com\\.sec\\.android\\.app\\.launcher|com\\.android\\.launcher3?|com\\.google\\.android\\.apps\\.nexuslauncher|com\\.teslacoilsw\\.launcher|com\\.microsoft\\.launcher");
+    }
+
+    /** 가리키는 말이 있는지 ("이거 얼마야?"). PC 의 phone_point.py 와 같은 말들. */
+    static boolean points(String said) {
+        return POINTS.matcher(said == null ? "" : said).find();
+    }
+
+    private static final java.util.regex.Pattern POINTS = java.util.regex.Pattern.compile("(?:^|[\\s,])(?:이거|이것|이걸|이건|이게|요거|요건|요게|저거|저것|저걸|저건|저게|그거|얘|이\\s*(?:상품|제품|물건|사진|그림|가게|식당|단추|버튼|책|사람|글자|말|단어|집|곳|숫자|금액|메뉴|노래))");
+
+    /** 1.64 점이 지나온 자리 (폰 안에서 4초만). 손가락으로 단추를 누르시면 점이 잠깐 물러나므로, 누르시기 직전 자리를 알려면 있어야 한다. */
+    static final class Trail {
+        private static final long KEEP = 4_000, STILL = 250;
+        private final java.util.ArrayDeque<double[]> q = new java.util.ArrayDeque<>(); // {때, x, y, 보임}
+
+        synchronized void add(long t, double x, double y, boolean seen) {
+            q.addLast(new double[]{t, x, y, seen ? 1 : 0});
+            while (q.size() > 1 && t - q.peekFirst()[0] > KEEP) q.removeFirst();
+        }
+
+        synchronized void clear() {
+            q.clear();
+        }
+
+        /** 지금 보이는 점, 없으면 null. */
+        synchronized double[] now(long t) {
+            double[] e = q.peekLast();
+            return e == null || e[3] == 0 || t - e[0] > KEEP ? null : new double[]{e[1], e[2]};
+        }
+
+        /** 그때 한곳에 멈춰 보이던 점. 지나가던 손(화면을 만지러 오는 손)이면 null. */
+        synchronized double[] still(long t) {
+            double[] at = null;
+            for (double[] e : q) if (e[0] < t || e[0] == t && e[3] != 0) at = e; // 누르신 바로 그때 물러난 것은 빼고
+            if (at == null || at[3] == 0 || t - at[0] > KEEP) return null;
+            for (double[] e : q) if (e[0] < t && e[0] >= t - STILL && (e[3] == 0 || Math.abs(e[1] - at[1]) > 0.05 || Math.abs(e[2] - at[2]) > 0.04)) return null;
+            return new double[]{at[1], at[2]};
+        }
     }
 
     /** 모르는 말·이상한 값은 null. 점은 화면 안으로 당기고, 누르기·넘기기는 화면 밖이면 버린다. */
@@ -62,6 +115,9 @@ final class CoachPoint {
             case "key": // 1.62 손바닥을 펴고 쓱: 홈·뒤로·최근 앱
                 m.name = o.optString("name", "");
                 return id(m, o) && !key(m.name).isEmpty() ? m : null;
+            case "side": // 1.64 집은 채 옆으로: 옆 화면
+                m.dx = o.opt("dx") instanceof Number ? o.optInt("dx", 0) : 0;
+                return id(m, o) && at(m, o) && in(m.x) && in(m.y) && Math.abs(m.dx) == 1 ? m : null;
             case "scroll":
                 m.dy = o.optDouble("dy", Double.NaN);
                 return at(m, o) && in(m.x) && in(m.y) && !Double.isNaN(m.dy) && !Double.isInfinite(m.dy) && m.dy != 0 ? m : null;
@@ -113,6 +169,36 @@ final class CoachPoint {
             to = bottom;
         }
         return new int[]{px, Math.max(top, Math.min(bottom, from)), to};
+    }
+
+    static String side(int dx) {
+        return dx < 0 ? "다음 화면" : "앞 화면";
+    }
+
+    /**
+     * 홈 화면을 옆으로 미는 길 {처음 x, 끝 x, y}. 뒤로 가기 손짓이 되지 않게 양 끝에서, 알림줄·홈 손짓이 되지 않게 위아래 끝에서 띄운다.
+     * mine = 비켜 갈 제 창들 (왼쪽·위·오른쪽·아래). 비킬 자리가 없으면 null.
+     */
+    static int[] flick(double y, int dx, int w, int h, java.util.List<int[]> mine) {
+        int a = Math.round(w * 0.22f), b = w - a, top = Math.round(h * 0.15f), bottom = Math.round(h * 0.80f), gap = Math.round(h * 0.02f);
+        int at = Math.max(top, Math.min(bottom, px(y, h))), best = -1;
+        java.util.List<Integer> tries = new java.util.ArrayList<>();
+        tries.add(at);
+        for (int[] r : mine) {
+            tries.add(r[1] - gap);
+            tries.add(r[3] + gap);
+        }
+        for (int t : tries) {
+            boolean ok = t >= top && t <= bottom;
+            for (int[] r : mine) ok &= t < r[1] - gap / 2 || t > r[3] + gap / 2 || b < r[0] || a > r[2];
+            if (ok && (best < 0 || Math.abs(t - at) < Math.abs(best - at))) best = t;
+        }
+        return best < 0 ? null : dx < 0 ? new int[]{b, a, best} : new int[]{a, b, best};
+    }
+
+    /** 이만큼 띄워서 화면을 훑는다: 훑는 일이 폰을 붙잡는 시간이 열에 하나쯤을 넘지 않게 (연락 창구 655a). took = 앞에 훑은 시간. */
+    static long rest(long took) {
+        return Math.max(400, Math.min(3_000, took * 8));
     }
 
     /** 그 자리에서 네모(왼쪽·위·오른쪽·아래) 안의 가장 가까운 자리 {x, y}. 가장자리에서는 inset 만큼 안쪽 (작은 네모면 한가운데까지만). */

@@ -559,6 +559,7 @@ final class CoachPolicy {
         CoachRoute.Nav nav; // 1.48 카카오맵 길안내
         String navShown = ""; // 길은 띄웠고 '안내 시작'을 PC 와 찾는 중이면 그때까지 된 일
         CoachMemo.Hit hit; // 1.35 전에 한 길 — 먼저 그대로 해 보고, 모르는 곳부터 PC 와
+        CoachPoint.Aim aim; // 1.64 말씀을 시작하신 순간 손으로 가리키신 자리
         CoachBook.Req book; // 1.25 폰에서 식당 예약·취소 (있으면 마지막 누르기는 늘 확인 카드, 결제 화면이면 멈춤)
     }
 
@@ -1237,6 +1238,10 @@ final class CoachPolicy {
         if (nodes != null) for (int i = 0; i < nodes.length(); i++) {
             JSONObject n = nodes.optJSONObject(i);
             if (n != null) b.append('|').append(n.optString("text")).append('/').append(n.optString("desc"));
+        }
+        if (nodes != null) for (int i = 0; i < nodes.length(); i++) { // 1.64 글은 그대로여도 스위치가 바뀌었으면 다른 화면
+            JSONObject n = nodes.optJSONObject(i);
+            if (n != null && n.has("checked")) b.append('|').append(i).append(n.optBoolean("checked"));
         }
         return Integer.toHexString(b.toString().hashCode()) + ":" + (nodes == null ? 0 : nodes.length());
     }

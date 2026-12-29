@@ -85,6 +85,16 @@ public class GoalMain {
             else if (goal.contains("배터리")) {
                 if (t.contains("73%")) o.put("done", true).put("say", "배터리는 73% 남았어요.");
                 else a.put(act("click", "배터리", ""));
+            } else if (mode0.startsWith("sw") && t.contains("다크 모드")) { // 1.64 스위치 상태를 보고 판단하는 PC
+                Object on = null;
+                int marked = 0;
+                for (int i = 0; i < n.length(); i++) if (n.getJSONObject(i).has("checked")) {
+                    marked++;
+                    on = n.getJSONObject(i).get("checked");
+                }
+                phone.ev.add("PC: 상태 " + on + (marked == 1 ? "" : " ⚠ " + marked + "칸") + (b.has("pointed") ? " 가리킨 자리 " + b.get("pointed") : "") + (goal.contains("(코치:") ? " ⚠ 코치 덧말" : ""));
+                if (Boolean.TRUE.equals(on)) o.put("done", true).put("say", "다크 모드를 켰어요.");
+                else a.put(act("click", "다크 모드", ""));
             } else if (t.contains("다크 모드")) {
                 if (b.optInt("step") > 1 && done) o.put("done", true).put("say", "다크 모드를 바꿨어요.");
                 else {
@@ -326,7 +336,11 @@ public class GoalMain {
             if (mode.contains("full")) f.at.put(AppsApp.SHOP, "main");
             if (mode.contains("goods")) f.at.put(AppsApp.SHOP, "goods1");
         }
-        if (mode.contains("other")) f.at.put(AppsApp.TALK, "room:이순신");
+        if (mode.contains("aim")) {
+            f.app = AppsApp.SET;
+            f.at.put(AppsApp.SET, "display");
+        }
+        if (mode.contains("other") && !mode.contains("aim")) f.at.put(AppsApp.TALK, "room:이순신");
         if (mode.contains("kt")) ap.put(AppsApp.CB, "재난문자");
         if (mode.contains("deafmap")) f.deaf = true;
         if (mode.contains("igway")) ap.put("com.instagram.android", "Instagram");
@@ -535,6 +549,16 @@ public class GoalMain {
             heard.clear();
             readSig = "";
             readScrolls = 0;
+            if (mode.contains("aim")) { // 1.64 손으로 가리키며 말씀하심 (aimother = 다른 앱을 가리키신 뒤 화면이 바뀜)
+                Class<?> ac = Class.forName("app.jarvis.urlapp.CoachPoint$Aim");
+                java.lang.reflect.Constructor<?> mk = ac.getDeclaredConstructor();
+                mk.setAccessible(true);
+                Object aim = mk.newInstance();
+                set(aim, "x", 760);
+                set(aim, "y", 250);
+                set(aim, "pkg", mode.contains("aimother") ? "com.example.other" : AppsApp.SET);
+                set(svc, "goalAim", aim);
+            }
             long t0 = System.currentTimeMillis();
             try {
                 if (s.startsWith("*")) { // 1.59 말풍선이 부탁한 일 (mission): *<앱>*<앱 이름>*<할 일>

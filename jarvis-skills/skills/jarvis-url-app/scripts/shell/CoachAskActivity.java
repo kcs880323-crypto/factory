@@ -302,6 +302,7 @@ public class CoachAskActivity extends Activity {
 
         @Override
         public void onBeginningOfSpeech() {
+            CoachService.speechBegan(); // 1.64 그때 손으로 가리키신 자리
             if (glow != null) glow.setStroke(dp(2), VIOLET);
         }
 
@@ -343,6 +344,7 @@ public class CoachAskActivity extends Activity {
 
         @Override
         public void onPartialResults(Bundle partial) {
+            CoachService.speechBegan(); // 시작을 알리지 않는 폰
             if (s() != null) s().partial(first(partial), SystemClock.elapsedRealtime());
         }
 
@@ -421,6 +423,8 @@ public class CoachAskActivity extends Activity {
 
     private void googleDialog() {
         stopListening();
+        CoachService.askMic(true); // 1.64 폰의 음성 창은 말씀의 시작을 알려 주지 않으니 여는 순간의 자리로
+        CoachService.speechBegan();
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
@@ -428,6 +432,7 @@ public class CoachAskActivity extends Activity {
         try {
             startActivityForResult(i, REQ_VOICE);
         } catch (ActivityNotFoundException e) {
+            CoachService.askMic(false);
             Toast.makeText(this, "이 폰에서 음성 입력을 쓸 수 없어요 — 글로 써 주세요", Toast.LENGTH_LONG).show();
             showText();
         }
@@ -437,6 +442,7 @@ public class CoachAskActivity extends Activity {
     protected void onActivityResult(int req, int code, Intent data) {
         super.onActivityResult(req, code, data);
         if (req != REQ_VOICE) return;
+        CoachService.askMic(false);
         ArrayList<String> r = data == null || code != RESULT_OK ? null : data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
         if (r == null || r.isEmpty() || r.get(0) == null || r.get(0).trim().isEmpty()) {
             if (input == null) close(); // 막대에서 연 것이면 닫는다

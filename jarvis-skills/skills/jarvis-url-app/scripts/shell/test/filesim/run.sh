@@ -22,6 +22,7 @@
 #   1.57: read-epic 900자 리뷰의 맨 뒤에 불만 · read-goods 리뷰 수(35)를 누르고 '$' 로 다음 상품(35 = 찜 수) · read-lack 못 찾았다는 답 (-mark·-markyes 서버가 found 로 알려 줌)
 #   1.58: 떠 있는 답 창·위치·꾹 눌러 업데이트는 창 시험(../window)에서 본다
 #   1.59: kia-yes · kia-no "*com.kia.oneapp.kr*Kia App*기아 앱에서 '가상공원' … 내 차로 전송해 줘" 말풍선이 부탁한 일 (kia-no 는 확인 카드에서 취소)
+#   1.64: sw 스위치 상태(checked)를 보고 판단하는 PC "다크 모드 켜 줘" (-aim 손으로 가리키며 말씀하심 · -aimother 가리키신 앱이 아닌 화면)
 #   길안내(1.48, GoalMain): nofrom 출발지가 비어 있음 · nostart 단추가 없음 · oddstart 단추 이름이 다름 · deafmap 접근성 누르기가 안 먹음 · perm 위치 권한 창 · nomap 카카오맵 없음 · many PC 가 후보를 줌 · off PC 꺼짐
 #     BookMain 에서 '=말' 은 앱에서처럼 말의 갈래부터 (예약 뒤 '=거기로 길안내해줘')
 #   wing 펼친 폰처럼 가운데 좁은 창(1.45, 창 밖 단추도 읽히지만 안 눌림): 붙여 쓰기 flat 줄이 미는 칸이라고 안 나옴 · memo 시간표가 새로 읽어야 나옴 · unlisted 사진으로만 보임

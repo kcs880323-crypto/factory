@@ -532,7 +532,11 @@ public class CoachService extends AccessibilityService {
         if (t.length() > CoachPolicy.GOAL_MAX) t = t.substring(0, CoachPolicy.GOAL_MAX);
         final String goal = t;
         if (talk && s.planRunning) s.cutIn("하는 중에 새로 말씀하심"); // 1.31 하는 중에 한 말: 멈추고, 그 말을 더해 이어서
-        s.plan.postDelayed(() -> s.runGoal(goal), 900); // 시키기 창이 닫히고 원래 앱이 앞에 오기를 기다린다
+        CoachPoint.Aim a = talk ? s.takeAim() : null;
+        s.plan.postDelayed(() -> {
+            s.goalAim = a;
+            s.runGoal(goal);
+        }, 900); // 시키기 창이 닫히고 원래 앱이 앞에 오기를 기다린다
         return true;
     }
 
@@ -1013,9 +1017,11 @@ public class CoachService extends AccessibilityService {
             for (int k = 2; s.index.containsKey(key); k++) key = id + "#" + k;
             n.getBoundsInScreen(r);
             try {
-                s.nodes.put(CoachPolicy.node(key, str(n.getText()), str(n.getContentDescription()),
+                JSONObject o = CoachPolicy.node(key, str(n.getText()), str(n.getContentDescription()),
                         n.getClassName() == null ? "" : n.getClassName().toString(), n.isClickable(), n.isEditable(),
-                        n.isPassword(), r.left, r.top, r.right, r.bottom));
+                        n.isPassword(), r.left, r.top, r.right, r.bottom);
+                if (n.isCheckable()) o.put("checked", n.isChecked()); // 1.64 켜고 끄는 칸에만 (찰스님 허락, 연락 창구 7a36)
+                s.nodes.put(o);
             } catch (Exception ignored) {
                 continue;
             }
@@ -1055,7 +1061,7 @@ public class CoachService extends AccessibilityService {
                 n.getBoundsInScreen(r);
                 ok = r.width() >= 8 && r.height() >= 8 && r.left >= 0 && r.top >= 0;
             }
-            boolean act = n.isClickable() || n.isEditable();
+            boolean act = n.isClickable() || n.isEditable() || n.isCheckable(); // 1.64 이름 없는 스위치도 (같은 줄의 이름은 PC 가 자리로 붙인다)
             boolean hasText = (n.getText() != null && n.getText().length() > 0)
                     || (n.getContentDescription() != null && n.getContentDescription().length() > 0);
             if (ok && (act || hasText) && in[1] != Integer.MAX_VALUE) { // 줄 밖으로 넘쳐 안 보이는 칸은 PC 에도 보내지 않는다
@@ -1417,6 +1423,11 @@ public class CoachService extends AccessibilityService {
     // ---------- 자동·수동 코칭 ----------
 
     private void analyze(Screen s, boolean manual) {
+        analyze(s, manual, null);
+    }
+
+    /** aim = 1.64 ✨ 를 누르실 때 손으로 가리키고 계신 자리 (없으면 null). */
+    private void analyze(Screen s, boolean manual, CoachPoint.Aim aim) {
         analyzing = true;
         lastAnalyzeAt = System.currentTimeMillis();
         lastSig = s.sig;
@@ -1434,6 +1445,10 @@ public class CoachService extends AccessibilityService {
         try {
             body.put("package", s.pkg).put("app_name", s.label).put("screen_title", s.title).put("nodes", nodes)
                     .put("manual", manual).put("question", CoachIdea.brief(manual, toldTips)).put("cooldown_sec", 60);
+            if (aim != null) {
+                body.put("pointed", aim.json());
+                pointer.ring(aim);
+            }
             if (CoachPolicy.chatRead && CoachPolicy.isKakao(s.pkg)) body.put("user_allowed", "kakao_read"); // 1.23 폰에서 찰스님이 허용
         } catch (Exception ignored) {
             // 넣을 수 없는 값 없음
@@ -1642,7 +1657,7 @@ public class CoachService extends AccessibilityService {
             bAction.setText("PC 자비스도 더 보고 있어요…");
             bAction.setVisibility(View.VISIBLE);
         }
-        analyze(s, true);
+        analyze(s, true, pointer == null ? null : pointer.aim(false));
     }
 
     // ---------- 시키기 (plan 루프 — plan 스레드에서) ----------
@@ -1653,10 +1668,13 @@ public class CoachService extends AccessibilityService {
 
     private String headText = ""; // 1.30 말이 중간에 끊긴 앞부분 ('갤러리 열어 가지고')
     private long headAt;
+    private volatile CoachPoint.Aim goalAim, headAim; // 1.64 방금 말씀·끊긴 앞부분을 시작하신 순간 가리키신 자리
 
     private void runGoal(String heard, boolean fromTip) {
         final String text = !fromTip && !headText.isEmpty() && System.currentTimeMillis() - headAt < 45_000 && CoachBook.joins(headText, heard, java.time.LocalDate.now()) ? headText + " " + heard : heard;
         headText = "";
+        final CoachPoint.Aim aim = fromTip ? null : goalAim != null ? goalAim : text.equals(heard) ? null : headAim;
+        goalAim = headAim = null;
         if (planRunning) {
             ui(() -> showRunning("이미 하는 중이에요 — ■ 멈추기를 누른 뒤 다시 시켜 주세요."));
             return;
@@ -1670,6 +1688,7 @@ public class CoachService extends AccessibilityService {
         if (bare || !fromTip && !teaching && text.equals(heard) && CoachPolicy.unfinished(text)) { // 1.30 말이 덜 끝났으면 실행하지 않고 이어서 듣는다
             headText = text;
             headAt = System.currentTimeMillis();
+            headAim = aim;
             log("길", bare ? "날짜·시간·인원만 들음 → 무엇을 할지 이어서 듣기" : "말이 덜 끝남 → 이어서 듣기");
             ui(() -> showMessage("👂 이어서 말씀해 주세요", "“" + CoachPolicy.cut(text, 60) + " …”" + (bare ? "\n무엇을 할까요? (예: 식당 이름)" : ""), false));
             CoachTalk.Task keep = task; // 하던 일은 그대로 둔다
@@ -1889,6 +1908,7 @@ public class CoachService extends AccessibilityService {
         }
         cmd.heard = kt;
         cmd.said = fromTip ? "" : said;
+        cmd.aim = aim;
         cmd.askedBefore = !fromTip && System.currentTimeMillis() - taskEndAt < 180_000;
         if (fc != null) {
             cmd.fileWanted = true;
@@ -3605,7 +3625,8 @@ public class CoachService extends AccessibilityService {
             lastPkg = s.pkg;
             lastLabel = s.label;
             if (CoachPolicy.messenger(s.pkg, s.label) || cmd.kind.startsWith("kakao")) chatJob = true; // 1.39
-            if (step == 1 && cmd.book == null && !cmd.fileWanted && !reading && CoachRead.here(cmd.said) && !CoachRead.through(cmd.said)) { // 1.44 지금 보이는 화면에 대한 물음은 누르지 않고 읽어서 답한다
+            if (step == 1 && cmd.book == null && !cmd.fileWanted && !reading && CoachRead.here(cmd.said) && !CoachRead.through(cmd.said) && !(cmd.aim != null && cmd.aim.pkg.equals(s.pkg) && CoachPoint.points(cmd.said))) { // 1.64 손으로 가리키며 물으신 것은 PC 가 그 자리를 본다
+                // 1.44 지금 보이는 화면에 대한 물음은 누르지 않고 읽어서 답한다
                 String a = readOut(cmd, s);
                 if (a != null) return a;
             }
@@ -3764,6 +3785,7 @@ public class CoachService extends AccessibilityService {
                         .put("learned", learned);
                 if (CoachPolicy.chatRead && CoachPolicy.isKakao(s.pkg)) body.put("user_allowed", "kakao_read");
                 if (!cmd.kind.isEmpty()) body.put("kind", cmd.kind);
+                if (step == 1 && cmd.aim != null && cmd.aim.pkg.equals(s.pkg)) body.put("pointed", cmd.aim.json()); // 1.64 '이거'가 무엇인지 (첫 걸음에만, 가리키신 그 앱일 때만)
                 if (nudge) body.put("need_actions", true);
                 body.put(CoachPrivate.MARK, chatJob);
                 if (eye != null) body.put("screenshot_b64", eye.b64).put("screen_w", eye.W).put("screen_h", eye.H);
@@ -4601,6 +4623,7 @@ public class CoachService extends AccessibilityService {
             own.text = str(n.getText()).trim();
             own.desc = str(n.getContentDescription()).trim();
             deafNode = n;
+            deafOn = onOff(n);
             deafLabel = own.s();
             deafName = !deafLabel.isEmpty() ? deafLabel : !a.targetText.isEmpty() ? a.targetText : "그림 단추";
             deafCells = seen(new ArrayList<>());
@@ -6389,6 +6412,7 @@ public class CoachService extends AccessibilityService {
     // ---------- 1.36 눌러도 그대로인 단추를 포기하지 않는다 (찰스님 "한번도 해본적없던걸 요청해도 할수있는 능력이 있는거야?") ----------
 
     private AccessibilityNodeInfo deafNode; // 방금 누른 칸 (위험하거나 켜고 끄는 단추가 아닌 것만)
+    private int deafOn; // 1.64 그 칸(이나 안쪽 스위치)이 누르기 전에 켜져 있었는지: 1·-1, 0 = 스위치가 아님
     private String deafLabel = "", deafName = ""; // 그 칸의 글 · 찰스님께 보일 이름
     private List<CoachStep.Cell> deafCells; // 누르기 전 화면
 
@@ -6427,6 +6451,7 @@ public class CoachService extends AccessibilityService {
         }
         if (at < 0) return;
         deafNode = refs.get(at);
+        deafOn = 0;
         deafLabel = deafName = label;
         deafCells = c;
         log("길", "앞에서 안 눌리던 '" + CoachPolicy.cut(label, 24) + "'부터 다시");
@@ -6453,6 +6478,8 @@ public class CoachService extends AccessibilityService {
         int at = deafAt(c);
         int[] z = screenSize();
         if (at < 0 || CoachThink.effect(deafCells, c, CoachThink.band(c, at, z[1])) > 0) return false;
+        int on = deafOn == 0 ? 0 : onOff(refs.get(at));
+        if (on != 0 && on != deafOn) return false; // 1.64 이름 없는 스위치가 이미 바뀜 → 또 누르면 되돌아간다
         Screen s = capture(cmd.kind, true, cmd);
         if (s == null || s.own || s.blocked || cmd.think.ways >= 8 || !cmd.think.tried.add("방법|" + s.sig + "|" + deafLabel)) return false; // 같은 화면의 같은 단추에는 한 차례만
         cmd.think.ways++;
@@ -7363,8 +7390,45 @@ public class CoachService extends AccessibilityService {
     static void askMic(boolean on) {
         if (askMic == on) return;
         askMic = on;
+        askAt = android.os.SystemClock.elapsedRealtime();
         CoachService s = instance;
+        if (s != null && on) {
+            s.aim = null;
+            s.aimed = false;
+        }
         if (s != null) s.main.post(s::syncFloat);
+    }
+
+    // 1.64 가리키며 말하기 (연락 창구 7a36): 말씀을 시작하신 순간의 점 자리 하나만 기억한다
+    private static volatile long askAt; // 듣기를 켜거나 끈 때
+    private volatile CoachPoint.Aim aim;
+    private volatile boolean aimed; // 이번 듣기에서 이미 정했음 (말씀하시는 동안 점이 흔들려도 그대로)
+
+    /** 🎙 시키기에 말씀하시는 중인지 (창이 갑자기 닫혀도 2분 뒤에는 아닌 것으로). */
+    static boolean talking() {
+        return askMic && android.os.SystemClock.elapsedRealtime() - askAt < 120_000;
+    }
+
+    /** 말씀이 시작됨 (한 번 듣는 동안 처음 것만). */
+    static void speechBegan() {
+        CoachService s = instance;
+        if (s == null || !askMic || s.aimed) return;
+        s.aimed = true;
+        CoachPointer c = s.pointer;
+        CoachPoint.Aim a = c == null ? null : c.aim(true);
+        if (a == null) return;
+        AccessibilityNodeInfo r = s.appRoot();
+        a.pkg = r == null ? "" : str(r.getPackageName());
+        s.aim = a;
+        c.ring(a);
+        s.log("듣기", "손으로 가리키며 말씀하심"); // 자리는 적지 않는다
+    }
+
+    /** 방금 말씀과 함께 가리키신 자리 (한 번만). */
+    private CoachPoint.Aim takeAim() {
+        CoachPoint.Aim a = aim;
+        aim = null;
+        return askMic || android.os.SystemClock.elapsedRealtime() - askAt < 5_000 ? a : null;
     }
 
     /**
@@ -7544,8 +7608,8 @@ public class CoachService extends AccessibilityService {
     }
 
     /** 코치가 대신 누르는 중인지 (찰스님의 손가락과 가르기 위해). */
-    boolean pressing() {
-        return System.currentTimeMillis() <= handTill;
+    boolean pressing(long when) {
+        return System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - when) <= handTill;
     }
 
     private volatile boolean handAsking; // 손동작이 띄운 확인 카드
@@ -7570,6 +7634,12 @@ public class CoachService extends AccessibilityService {
 
     /** 보이는 앱 중에 카메라를 멈춰야 할 것이 있으면 그 이름, 없으면 "". */
     String pointBlock() {
+        String b = pointSee();
+        return b == null ? "" : b;
+    }
+
+    /** pointBlock 과 같되, 화면이 바뀌는 순간이라 못 읽었으면 null. */
+    String pointSee() {
         if (away()) return "잠금 화면";
         try {
             List<AccessibilityNodeInfo> roots = new ArrayList<>();
@@ -7579,13 +7649,14 @@ public class CoachService extends AccessibilityService {
                 if (r != null) roots.add(r);
             }
             if (roots.isEmpty() && appRoot() != null) roots.add(appRoot());
+            if (roots.isEmpty()) return null;
             for (AccessibilityNodeInfo r : roots) {
                 String pkg = str(r.getPackageName()), b = CoachPoint.block(pkg, label(pkg), false);
                 if (!b.isEmpty()) return b;
             }
             for (AccessibilityNodeInfo r : roots) if (password(r)) return CoachPoint.block("", "", true);
         } catch (RuntimeException ignored) {
-            // 화면이 바뀌는 중 — 다음에 다시 본다
+            return null; // 화면이 바뀌는 중 — 다음에 다시 본다
         }
         return "";
     }
@@ -7745,6 +7816,61 @@ public class CoachService extends AccessibilityService {
         int act = "home".equals(name) ? GLOBAL_ACTION_HOME : "back".equals(name) ? GLOBAL_ACTION_BACK : "recents".equals(name) ? GLOBAL_ACTION_RECENTS : 0;
         if (android.os.SystemClock.elapsedRealtime() - cameAt > CoachPoint.LATE_MS) return "너무 늦어서 하지 않았어요. 다시 해 주세요";
         return act != 0 && performGlobalAction(act) ? "" : "폰이 받지 않았어요";
+    }
+
+    /**
+     * 손동작의 옆 화면 하나 (연락 창구 3aa2). dx -1 = 다음 화면, 1 = 앞 화면. 했으면 "", 아니면 까닭.
+     * 옆으로 미는 것이 전화·문자·삭제가 되는 목록이 있어, 옆으로 넘어가는 칸이 있을 때 그 칸의 동작으로만 한다. 손가락 흉내는 홈 화면에서만.
+     */
+    String pointSide(double px, double py, int dx, long cameAt) {
+        CoachPointer c = pointer;
+        if (c != null && c.justTouched()) return "방금 손가락으로 만지셔서 쉬어요";
+        int[] z = screenSize();
+        int x = CoachPoint.px(px, z[0]), y = CoachPoint.px(py, z[1]);
+        AccessibilityNodeInfo[] root = {null};
+        String no = pointGate(x, y, root);
+        if (!no.isEmpty()) return no;
+        String late = "너무 늦어서 하지 않았어요. 다시 해 주세요";
+        AccessibilityNodeInfo n = nodeAt(root[0], x, y);
+        for (int i = 0; n != null && i < 40; i++, n = n.getParent()) {
+            int act = sideAction(n, dx < 0);
+            if (act == 0) continue;
+            if (android.os.SystemClock.elapsedRealtime() - cameAt > CoachPoint.LATE_MS) return late;
+            if (n.performAction(act)) return "";
+        }
+        String app = str(root[0].getPackageName());
+        if (!CoachPoint.launcher(app) && (!app.equals(homePkg()) || app.equals("com.android.settings"))) return "여기는 옆으로 넘길 화면이 없어요";
+        List<int[]> mine = new ArrayList<>();
+        for (int i = -1; i < 4; i++) {
+            Rect r = i >= 0 ? mineRect(i) : c == null ? null : c.at();
+            if (r != null) mine.add(new int[]{r.left, r.top, r.right, r.bottom});
+        }
+        int[] w = CoachPoint.flick(py, dx, z[0], z[1], mine);
+        if (w == null) return "자비스 창이 가려서 넘기지 못했어요";
+        if (android.os.SystemClock.elapsedRealtime() - cameAt > CoachPoint.LATE_MS) return late;
+        Path p = new Path();
+        p.moveTo(w[0], w[2]);
+        p.lineTo(w[1], w[2]);
+        return pointGesture(p, 220, "넘기지 못했어요", "넘겼는데 확인이 늦어요");
+    }
+
+    /** 그 칸을 옆으로 한 장 넘기는 동작 (없으면 0). 위아래로 움직이는 칸과 소리·밝기 막대는 아니다. */
+    private static int sideAction(AccessibilityNodeInfo n, boolean next) {
+        if (n.getRangeInfo() != null || CoachPoint.canvas(str(n.getClassName()))) return 0;
+        List<AccessibilityNodeInfo.AccessibilityAction> l = n.getActionList();
+        AccessibilityNodeInfo.AccessibilityAction step = next ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT : AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT;
+        boolean tall = l.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP) || l.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            AccessibilityNodeInfo.AccessibilityAction page = next ? AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT : AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT;
+            if (l.contains(page)) return page.getId();
+            tall |= l.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_UP) || l.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_DOWN);
+        }
+        if (l.contains(step)) return step.getId();
+        AccessibilityNodeInfo.CollectionInfo c = n.getCollectionInfo();
+        boolean flat = c != null ? c.getRowCount() == 1 && c.getColumnCount() > 1 : str(n.getClassName()).matches(".*(ViewPager|HorizontalScrollView)");
+        if (tall || !flat) return 0;
+        step = next ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD;
+        return l.contains(step) ? step.getId() : 0;
     }
 
     /** 됐으면 "", 폰이 거절했으면 fail, 보냈는데 답이 없으면 late (못 눌렀다고 하면 두 번 누르시게 된다). */

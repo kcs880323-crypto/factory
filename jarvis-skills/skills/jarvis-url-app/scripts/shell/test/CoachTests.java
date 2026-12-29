@@ -397,6 +397,32 @@ public class CoachTests {
         for (String bad : new String[]{"{\"type\":\"key\",\"id\":1,\"name\":\"power\"}", "{\"type\":\"key\",\"id\":1}", "{\"type\":\"key\",\"name\":\"home\"}", "{\"type\":\"key\",\"id\":1.5,\"name\":\"home\"}",
                 "{\"type\":\"key\",\"id\":1,\"name\":\"HOME\"}", "{\"type\":\"key\",\"id\":\"a b\",\"name\":\"home\"}"}) ok47("손동작: 모르는 key 는 버림 " + bad, CoachPoint.read(bad) == null);
         ok47("손동작: key 이름", CoachPoint.key("home").equals("홈") && CoachPoint.key("back").equals("뒤로") && CoachPoint.key("recents").equals("최근 앱") && CoachPoint.key("x").isEmpty() && CoachPoint.key(null).isEmpty());
+        for (String bad : new String[]{"{\"type\":\"side\",\"id\":1,\"x\":0.5,\"y\":0.5}", "{\"type\":\"side\",\"id\":1,\"dx\":0,\"x\":0.5,\"y\":0.5}", "{\"type\":\"side\",\"id\":1,\"dx\":2,\"x\":0.5,\"y\":0.5}",
+                "{\"type\":\"side\",\"id\":1,\"dx\":\"-1\",\"x\":0.5,\"y\":0.5}", "{\"type\":\"side\",\"id\":1,\"dx\":-1}", "{\"type\":\"side\",\"dx\":-1,\"x\":0.5,\"y\":0.5}", "{\"type\":\"side\",\"id\":1,\"dx\":-1,\"x\":1.5,\"y\":0.5}"})
+            ok47("손동작: 버리는 side " + bad, CoachPoint.read(bad) == null);
+        ok47("손동작: side", CoachPoint.read("{\"type\":\"side\",\"id\":12,\"dx\":-1,\"x\":0.51,\"y\":0.47}").dx == -1 && CoachPoint.side(-1).equals("다음 화면") && CoachPoint.side(1).equals("앞 화면"));
+        java.util.List<int[]> none = new java.util.ArrayList<>(), some = java.util.Arrays.asList(new int[]{700, 900, 1000, 1100}, new int[]{0, 100, 60, 1900});
+        ok47("손동작: 홈 화면 미는 길은 왼쪽·오른쪽", java.util.Arrays.equals(CoachPoint.flick(0.5, -1, 1000, 2000, none), new int[]{780, 220, 1000}) && java.util.Arrays.equals(CoachPoint.flick(0.5, 1, 1000, 2000, none), new int[]{220, 780, 1000}));
+        ok47("손동작: 위아래 끝에서 띄움", CoachPoint.flick(0.01, -1, 1000, 2000, none)[2] == 300 && CoachPoint.flick(0.99, -1, 1000, 2000, none)[2] == 1600);
+        ok47("손동작: 제 창은 비켜서", CoachPoint.flick(0.47, -1, 1000, 2000, some)[2] == 860 && CoachPoint.flick(0.53, -1, 1000, 2000, some)[2] == 1140);
+        ok47("손동작: 비킬 자리가 없으면 안 밂", CoachPoint.flick(0.5, -1, 1000, 2000, java.util.Arrays.asList(new int[]{0, 0, 1000, 2000})) == null);
+        ok47("손동작: 화면 훑기 띄우기", CoachPoint.rest(0) == 400 && CoachPoint.rest(100) == 800 && CoachPoint.rest(5000) == 3000);
+        ok47("손동작: 홈 화면 앱", CoachPoint.launcher("com.sec.android.app.launcher") && CoachPoint.launcher("com.android.launcher3") && !CoachPoint.launcher("com.example.launcher") && !CoachPoint.launcher("") && !CoachPoint.launcher(null));
+        ok47("손동작: 가리키는 말", CoachPoint.points("이거 얼마야?") && CoachPoint.points("그럼 이 상품 어때") && !CoachPoint.points("이 화면 요약해 줘") && !CoachPoint.points(null));
+        CoachPoint.Trail tr = new CoachPoint.Trail();
+        ok47("손동작: 점이 없었음", tr.now(100) == null && tr.still(100) == null);
+        for (int i = 0; i < 100; i++) tr.add(1000 + i * 50, 0.3, 0.4, true);
+        ok47("손동작: 지금 점·멈춘 점", tr.now(5960)[0] == 0.3 && tr.still(5960)[1] == 0.4 && tr.now(20_000) == null && tr.still(20_000) == null);
+        tr.add(6000, 0, 0, false);
+        ok47("손동작: 물러난 점은 지금 점이 아님", tr.now(6010) == null && tr.still(6010) == null && tr.still(6000) != null);
+        tr.clear();
+        ok47("손동작: 끄면 잊음", tr.still(6000) == null);
+        try {
+            org.json.JSONArray sa = new org.json.JSONArray("[{\"text\":\"절전\"},{\"text\":\"\",\"checked\":false}]"), sb = new org.json.JSONArray("[{\"text\":\"절전\"},{\"text\":\"\",\"checked\":true}]"), sc = new org.json.JSONArray("[{\"text\":\"절전\"},{\"text\":\"\"}]");
+            ok47("스위치가 바뀌면 다른 화면", !CoachPolicy.signature("a", sa).equals(CoachPolicy.signature("a", sb)) && CoachPolicy.signature("a", sa).equals(CoachPolicy.signature("a", new org.json.JSONArray(sa.toString()))) && sc.length() == 2);
+        } catch (org.json.JSONException e) {
+            ok47("스위치 화면 " + e, false);
+        }
         ok47("손동작: 네모까지 거리", CoachPoint.far(5, 5, 0, 0, 10, 10) == 0 && CoachPoint.far(13, 14, 0, 0, 11, 11) == 5 && CoachPoint.far(-3, 5, 0, 0, 10, 10) == 3);
         ok47("손동작: 단추 안쪽 자리", java.util.Arrays.equals(CoachPoint.inside(50, 130, 0, 0, 100, 100, 12), new int[]{50, 87})
                 && java.util.Arrays.equals(CoachPoint.inside(0, 0, 10, 10, 15, 15, 12), new int[]{12, 12}));
