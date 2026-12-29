@@ -219,6 +219,15 @@ public class CoachSettingsActivity extends Activity {
             panel.addView(flo);
         }
 
+        CheckBox soon = new CheckBox(this); // 1.66
+        soon.setText("⏳ 되돌릴 수 있는 일은 몇 초 뒤 자동 실행 — 3~5초 동안 [취소]가 떠 있고, 가만히 계시면 그대로 해요. "
+                + "결제·보내기·삭제·예약·전화·설치·동의·권한은 지금처럼 직접 누르셔야 해요");
+        soon.setTextSize(13.5f);
+        soon.setTextColor(INK);
+        soon.setChecked(CoachService.autoGo(this));
+        soon.setOnCheckedChangeListener((v, checked) -> CoachService.setAutoGo(this, checked));
+        panel.addView(soon);
+
         CheckBox eyes = new CheckBox(this); // 1.38
         eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자랄 때(지도·그림, 이름 없는 그림 단추, '빨간 버튼'처럼 눈으로 봐야 아는 말, 예약하다 막힌 화면) 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
                 + "PC가 바깥 AI(제미나이)에게 보여 줄 수 있어요 (대화 앱 사진은 빼고). 금융·결제·비밀번호·사진·파일·메일·연락처 앱은 찍지 않고(대화 앱은 아래 💬 를 켰을 때만), 사진은 폰에 저장하지 않아요" + (android.os.Build.VERSION.SDK_INT < 30 ? " (안드로이드 11부터 돼요)" : ""));

@@ -1,6 +1,9 @@
 package android.accessibilityservice;
 import android.view.accessibility.*; import java.util.*;
 public abstract class AccessibilityService extends android.app.Service {
+    /** 1.66 시험이 따로 정하지 않으면 화면은 켜져 있고 잠기지 않았다 (CoachService.away). */
+    @Override public Object getSystemService(String n) { try { return super.getSystemService(n); } catch (RuntimeException e) { if ("power".equals(n) || "keyguard".equals(n)) return null; throw e; } }
+
 public static abstract class GestureResultCallback { public void onCompleted(GestureDescription g){} public void onCancelled(GestureDescription g){} }
 /** 1.38 화면 찍기: 0.333초 안에 또 찍으면 '너무 이름'(3), 캡처가 막힌 화면은 창만 찍을 때 6. */
 public static final class ScreenshotResult { final android.hardware.HardwareBuffer b; ScreenshotResult(java.awt.image.BufferedImage i){ b=new android.hardware.HardwareBuffer(i); } public android.hardware.HardwareBuffer getHardwareBuffer(){ return b; } public android.graphics.ColorSpace getColorSpace(){ return null; } }

@@ -385,6 +385,60 @@ final class CoachPolicy {
         return false;
     }
 
+    // ---------- 1.66 되돌릴 수 있는 일은 [취소] 안내 뒤 자동으로 (찰스님 승인 2026-12-29, 연락 창구 5afc) ----------
+
+    private static final Pattern HAND_ONLY = Pattern.compile("결제|결재|구매|주문|송금|이체|충전|출금|전송|보내|발송|삭제|폐기|비우기|초기화|탈퇴|해지|발행|게시|등록|올리|승인|확정|예약|신청|취소|전화|통화|로그아웃|설치|업데이트|공유|동의|댓글|답글|초대|신고|나가기"
+            + "|pay|purchase|buy|order|checkout|transfer|send|delete|remove|publish|submit|post\\b|share|install|call\\b", Pattern.CASE_INSENSITIVE),
+            LOOK_NAME = Pattern.compile("(?:주문|구매|결제|전송|발송|이체|충전|예약|신청|승인|삭제)\\s*(?:한|하신|된)?\\s*(?:상품|파일)?\\s*(?:내역|목록|기록|이력|현황)(?:\\s*(?:보기|조회))?|주문\\s*[·/]?\\s*배송(?:\\s*(?:내역|목록|조회))?|구매\\s*(?:후기|평)(?:\\s*보기)?|게시판"),
+            GUARDED = Pattern.compile("권한|허용|접근성|보안|잠금|비밀번호|생체|지문|계정|개발자|관리자|permission|\\ballow|accessib|securit|password|biometric|account|developer|admin", Pattern.CASE_INSENSITIVE),
+            PLAIN_YES = Pattern.compile("(확인|예|네|계속|다음|완료|적용|진행|ok|okay|yes|continue|next|done|apply)[.!]?", Pattern.CASE_INSENSITIVE),
+            LOOK_ID = Pattern.compile("history|list|detail|inquiry|review|record", Pattern.CASE_INSENSITIVE);
+    static final String KIA_SEND = "내 차로 전송";
+
+    /** 손으로만 하실 일의 글자가 남는지 ('주문내역'처럼 보기만 하는 이름은 지우고 본다). */
+    static boolean handOnly(String t) {
+        return t != null && HAND_ONLY.matcher(LOOK_NAME.matcher(t).replaceAll(" ")).find();
+    }
+
+    /**
+     * 서버가 자동으로 해도 된다고 했어도 확인 카드로 여쭐 까닭 (빈 글 = 몇 초 안내 뒤 자동으로).
+     * words = 누를 단추와 그 안쪽의 글, ids = 그 칸들의 이름(id), title·screen = 화면 제목과 글 전체.
+     */
+    static String autoNo(Action a, String pkg, String app, List<String> words, String ids, String title, String screen) {
+        if (a == null || a.autoAfter <= 0) return "표시 없음";
+        if (!"click".equals(a.type)) return "누르기가 아님";
+        if (a.vision) return "사진으로 찾은 자리";
+        String p = lower(pkg), l = app == null ? "" : app.trim();
+        if (p.isEmpty() || sensitive(pkg, app) || messenger(pkg, app) || MAIL_PKG.matcher(p).find() || PHONE_PKG.matcher(p).find() || MAIL_PHONE_LABEL.matcher(l).find()) return "대화·메일·전화·금융 앱";
+        if (p.contains("permissioncontroller") || p.contains("packageinstaller")) return "허락·설치 창";
+        List<String> t = new ArrayList<>();
+        for (String w : words) if (w != null && !w.trim().isEmpty()) t.add(w.replaceAll("[\\s\\u00a0]+", " ").trim());
+        if (t.isEmpty()) return "이름이 안 읽히는 단추";
+        boolean kia = p.startsWith("com.kia");
+        for (String w : t) kia &= w.equals(KIA_SEND);
+        if (kia) return "";
+        for (String w : t) if (handOnly(w)) return "손으로만 하실 일";
+        if (handOnly(String.join(" ", t))) return "손으로만 하실 일";
+        String i = ids == null ? "" : ids.replaceAll("[^A-Za-z가-힣]+", " ");
+        if (!LOOK_ID.matcher(i).find() && handOnly(i)) return "손으로만 하실 일";
+        for (String w : t) if (GUARDED.matcher(w).find()) return "권한·보안 설정";
+        if (p.contains("settings") && title != null && GUARDED.matcher(title).find()) return "권한·보안 설정";
+        for (String w : t) if (PLAIN_YES.matcher(w).matches() && (handOnly(screen) || GUARDED.matcher(screen == null ? "" : screen).find())) return "무엇을 확인하는지 봐야 하는 단추";
+        return "";
+    }
+
+    /** [취소] 안내에 보일 말: 서버의 말 + 정말 누를 단추 이름. */
+    static String autoText(Action a, String button) {
+        String b = cut(button, 40);
+        if (a.autoText.isEmpty()) return "'" + b + "'을(를) 누를게요.";
+        return a.autoText.contains(b) ? a.autoText : a.autoText + "\n누를 단추: '" + b + "'";
+    }
+
+    /** 1초마다 줄어드는 글. */
+    static String autoLeft(int secs) {
+        return "⏳ " + Math.max(1, secs) + "초 뒤 자동으로 해요 — 싫으시면 [취소]";
+    }
+
     // ---------- 앱 찾기 (open_app) ----------
 
     /** 이름 비교용: 소문자, 띄어쓰기·점·밑줄·가운뎃점·하이픈 빼기. */
@@ -427,6 +481,8 @@ final class CoachPolicy {
         int at; // 1.36 한 답의 몇 번째 동작인지 (0부터)
         boolean last; // 1.36 그 답의 마지막 동작인지
         boolean confirmRequired;
+        int autoAfter; // 1.66 확인 카드 대신 이만큼(3~10초) [취소] 안내 뒤 자동으로. 0 = 표시 없음
+        String autoText = "";
         boolean vision; // 1.38 화면 사진에서 찾은 자리 (via: vision) — x·y 는 화면 자리, rx·ry 는 천분율, 없으면 -1
         int x = -1, y = -1, rx = -1, ry = -1;
 
@@ -461,6 +517,11 @@ final class CoachPolicy {
         a.ms = Math.max(0, Math.min(5000, o.optInt("ms", o.optInt("wait_ms", 1000))));
         a.confirmRequired = o.optBoolean("confirm_required", false);
         a.reason = cut(o.optString("confirm_reason", ""), 200);
+        Object auto = o.opt("auto_after");
+        if (auto instanceof Integer && (Integer) auto >= 3 && (Integer) auto <= 10) {
+            a.autoAfter = (Integer) auto;
+            a.autoText = cut(o.optString("auto_text", ""), 120);
+        }
         JSONArray b = o.optJSONArray("bounds");
         if (b != null && b.length() == 4) {
             int l = b.optInt(0, -1), t = b.optInt(1, -1), r = b.optInt(2, -1), bt = b.optInt(3, -1);

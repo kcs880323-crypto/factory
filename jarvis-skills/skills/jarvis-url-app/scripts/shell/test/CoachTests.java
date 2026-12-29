@@ -3734,6 +3734,46 @@ public class CoachTests {
         }
     }
 
+    // ---------- 1.66 되돌릴 수 있는 일은 [취소] 안내 뒤 자동으로 ----------
+
+    static String autoNo(String pkg, String app, String ids, String title, String screen, String... words) throws Exception {
+        return CoachPolicy.autoNo(CoachPolicy.action(new JSONObject().put("type", "click").put("target_text", words.length == 0 ? "" : words[0]).put("confirm_required", true).put("auto_after", 3)), pkg, app, java.util.Arrays.asList(words), ids, title, screen);
+    }
+
+    static void v166() throws Exception {
+        System.out.println("1.66 되돌릴 수 있는 일은 자동으로");
+        for (Object v : new Object[]{0, 2, 11, -3, 100, "3", 3.5, true, JSONObject.NULL}) {
+            CoachPolicy.Action a = CoachPolicy.action(new JSONObject().put("type", "click").put("target_text", "주문내역").put("auto_after", v).put("auto_text", "x"));
+            check("auto_after " + v + " 은 무시 (동작은 버리지 않음)", a != null && a.autoAfter == 0 && a.autoText.isEmpty(), a);
+        }
+        for (int v : new int[]{3, 5, 10}) check("auto_after " + v, CoachPolicy.action(new JSONObject().put("type", "click").put("auto_after", v)).autoAfter == v, v);
+        CoachPolicy.Action m = CoachPolicy.action(new JSONObject().put("type", "click").put("target_text", "주문내역").put("confirm_required", true).put("auto_after", 3).put("auto_text", "'주문내역' 화면을 열게요."));
+        check("confirm_required 는 그대로", CoachPolicy.needsConfirm(m, "", ""), "");
+        check("서버 말에 단추 이름이 있으면 그대로", CoachPolicy.autoText(m, "주문내역").equals("'주문내역' 화면을 열게요."), CoachPolicy.autoText(m, "주문내역"));
+        check("없으면 정말 누를 단추 이름을 붙임", CoachPolicy.autoText(m, "구매후기").endsWith("누를 단추: '구매후기'"), "");
+        String shop = "com.example.shop", kia = "com.kia.oneapp.kr";
+        for (String w : new String[]{"주문내역", "주문 내역 보기", "구매후기", "구매 후기 보기", "주문·배송 조회", "주문배송", "결제한 상품 목록", "예약 내역", "삭제된 파일 목록", "게시판", "전송 기록", "알림 소리"})
+            check("자동으로 해도 됨: " + w, autoNo(shop, "가게", "btn_order_history", "", "", w).isEmpty(), autoNo(shop, "가게", "btn_order_history", "", "", w));
+        for (String w : new String[]{"결제하기", "구매하기", "주문하기", "주문내역 삭제", "예약 내역 취소", "보내기", "전송", "내 차로 전송", "삭제", "예약하기", "신청", "취소", "전화 걸기", "로그아웃", "설치", "업데이트", "공유", "동의", "댓글", "신고", "나가기",
+                "Buy now", "Send", "DELETE", "Post", "Call", "Checkout", "허용", "접근성", "보안 및 개인정보 보호", "계정", "Allow"})
+            check("손으로만: " + w, !autoNo(shop, "가게", "", "", "", w).isEmpty(), "");
+        check("안쪽 글에 위험한 말", !autoNo(shop, "가게", "", "", "", "주문내역", "모두 삭제").isEmpty(), "");
+        check("이름(id)이 위험한 단추", !autoNo(shop, "가게", "btn_delete", "", "", "정리").isEmpty() && !autoNo(shop, "가게", "call_button", "", "", "가게").isEmpty(), "");
+        check("기아 '내 차로 전송'만", autoNo(kia, "Kia App", "btn_send", "", "결제", "내 차로 전송", "내 차로  전송").isEmpty(), "");
+        for (String w : new String[]{"내 차로 전송하기", "전송", "친구에게 전송", "내 차로 전송 취소"}) check("기아라도: " + w, !autoNo(kia, "Kia App", "", "", "", w).isEmpty(), "");
+        check("기아라도 다른 글이 섞이면", !autoNo(kia, "Kia App", "", "", "", "내 차로 전송", "삭제").isEmpty(), "");
+        check("기아인 척하는 앱", !autoNo("org.example.kia", "기아", "", "", "", "내 차로 전송").isEmpty(), "");
+        for (String[] p : new String[][]{{"com.kakao.talk", "카카오톡"}, {"com.samsung.android.messaging", "메시지"}, {"com.google.android.gm", "Gmail"}, {"com.samsung.android.dialer", "전화"}, {"com.kbstar.kbbank", "KB스타뱅킹"},
+                {"viva.republica.toss", "토스"}, {"com.google.android.permissioncontroller", "권한"}, {"com.google.android.packageinstaller", "설치"}, {"", ""}})
+            check("앱: " + p[1], !autoNo(p[0], p[1], "", "", "", "주문내역").isEmpty(), "");
+        check("이름 없는 단추", !autoNo(shop, "가게", "", "", "").isEmpty() && !autoNo(shop, "가게", "", "", "", " ", "").isEmpty(), "");
+        check("설정: 소리는 됨", autoNo("com.android.settings", "설정", "", "소리 및 진동", "접근성 보안", "무음").isEmpty(), "");
+        check("설정: 접근성 화면", !autoNo("com.android.settings", "설정", "", "접근성", "", "코치 사용").isEmpty(), "");
+        check("'확인'은 무엇을 확인하는지 본다", !autoNo(shop, "가게", "", "", "모두 삭제할까요? 확인", "확인").isEmpty() && autoNo(shop, "가게", "", "", "알림 소리를 켰어요 확인", "확인").isEmpty(), "");
+        CoachPolicy.Action v = CoachPolicy.action(new JSONObject().put("type", "click").put("target_text", "주문내역").put("via", "vision").put("x", 1).put("y", 1).put("auto_after", 3)), l = CoachPolicy.action(new JSONObject().put("type", "long_click").put("auto_after", 3));
+        check("사진으로 찾은 자리·길게 누르기", !CoachPolicy.autoNo(v, shop, "", java.util.Arrays.asList("주문내역"), "", "", "").isEmpty() && !CoachPolicy.autoNo(l, shop, "", java.util.Arrays.asList("주문내역"), "", "", "").isEmpty(), "");
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("민감 앱 (금융·은행·증권·간편결제·인증서·비밀번호): 폰에서 먼저 막기");
         String[][] banks = {
@@ -4849,6 +4889,7 @@ public class CoachTests {
         v158();
         v159();
         hand();
+        v166();
         v128();
         v129();
         v132();

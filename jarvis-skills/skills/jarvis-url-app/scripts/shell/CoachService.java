@@ -4589,7 +4589,25 @@ public class CoachService extends AccessibilityService {
         } else if (CoachPolicy.needsConfirm(a, nodeText, "") || s != null && CoachPolicy.messenger(s.pkg, s.label) && CoachPolicy.leave(a.targetText, nodeText) || !longPress && CoachBook.bookingPress(
                 n == null || (str(n.getText()) + str(n.getContentDescription())).trim().isEmpty() ? a.targetText : (str(n.getText()) + " " + str(n.getContentDescription())).trim(),
                 s == null ? "" : CoachBook.screenText(s.nodes))) { // 1.26 어떤 예약이든(미용실·병원·숙소) 확정·취소는 확인받고
-            if (!confirm(CoachPolicy.confirmText(cmd, a), CoachPolicy.KIND_KAKAO.equals(cmd.kind))) return "취소했어요 — 누르지 않았어요.";
+            String auto = longPress || n == null ? null : autoLabel(a, s, cmd, n, clickable);
+            if (auto != null) { // 1.66 되돌릴 수 있는 일: [취소] 안내 뒤 자동으로
+                java.util.Set<String> look = CoachPc.words(s.nodes);
+                String p = String.valueOf(n.getPackageName());
+                Boolean go = countdown(CoachPolicy.autoText(a, auto), a.autoAfter, p);
+                if (go == null) go = confirm(CoachPolicy.confirmText(cmd, a), false);
+                if (!go) return "취소했어요 — 누르지 않았어요.";
+                n = autoSame(n, p, auto, look, cmd);
+                if (planStop) return "■ 멈췄어요.";
+                if (n == null) {
+                    log("동작", "기다리는 사이 화면이 바뀜 → 누르지 않고 다시 봄");
+                    return "누를 버튼('" + CoachPolicy.cut(auto, 40) + "')을 찾지 못했어요.";
+                }
+                Rect r = new Rect();
+                n.getBoundsInScreen(r);
+                x = r.centerX();
+                y = r.centerY();
+                log("동작", "되돌릴 수 있는 일 → 누름");
+            } else if (!confirm(CoachPolicy.confirmText(cmd, a), CoachPolicy.KIND_KAKAO.equals(cmd.kind))) return "취소했어요 — 누르지 않았어요.";
         } else {
             clickPlain = !longPress && !(n != null && n.isCheckable()) && !(clickable != null && clickable.isCheckable());
         }
@@ -6883,6 +6901,159 @@ public class CoachService extends AccessibilityService {
         final boolean yes = Boolean.TRUE.equals(r) && !planStop;
         ui(() -> showRunning(yes ? "▶ 승인받아 누르는 중…" : "취소했어요."));
         return yes;
+    }
+
+    // ---------- 1.66 되돌릴 수 있는 일은 몇 초 [취소] 안내 뒤 자동으로 ----------
+
+    /** 설정 (기본 켬). */
+    static boolean autoGo(Context c) {
+        return prefs(c).getBoolean("auto_go", true);
+    }
+
+    static void setAutoGo(Context c, boolean v) {
+        prefs(c).edit().putBoolean("auto_go", v).apply();
+    }
+
+    /** 칸과 그 안쪽의 글 (words) 과 이름 (ids, 띄어서). */
+    private void wordsIn(AccessibilityNodeInfo n, List<String> words, StringBuilder ids) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(n);
+        for (int k = 0; !q.isEmpty() && k < 40; k++) {
+            AccessibilityNodeInfo x = q.poll();
+            if (x == null) continue;
+            if (x.getText() != null) words.add(x.getText().toString());
+            if (x.getContentDescription() != null) words.add(x.getContentDescription().toString());
+            if (x.getViewIdResourceName() != null) ids.append(' ').append(CoachPolicy.shortId(x.getViewIdResourceName()));
+            kids(q, x);
+        }
+    }
+
+    /** 자동으로 해도 되면 그 단추의 글, 아니면 null (= 지금 확인 카드). */
+    private String autoLabel(CoachPolicy.Action a, Screen s, CoachPolicy.Command cmd, AccessibilityNodeInfo n, AccessibilityNodeInfo clickable) {
+        if (a.autoAfter <= 0 || s == null || cmd.book != null || CoachPolicy.KIND_KAKAO.equals(cmd.kind)) return null;
+        String no;
+        List<String> words = new ArrayList<>();
+        if (!autoGo(this)) no = "설정에서 끔";
+        else {
+            StringBuilder ids = new StringBuilder();
+            wordsIn(n, words, ids);
+            if (clickable != null && clickable != n) wordsIn(clickable, words, ids);
+            String p = n.getPackageName() == null ? "" : n.getPackageName().toString(), screen = CoachBook.screenText(s.nodes);
+            no = !p.equals(s.pkg) ? "화면의 앱이 다름" : CoachPolicy.autoNo(a, p, label(p), words, ids.toString(), s.title, screen);
+            if (no.isEmpty()) for (String w : words) if (CoachBook.pay(w) || CoachBook.bookingPress(w.trim(), screen)) no = "예약·결제 단추";
+        }
+        if (no.isEmpty()) for (String w : words) if (!w.trim().isEmpty()) return w.trim();
+        log("동작", "자동으로 하지 않고 여쭘 — " + (no.isEmpty() ? "이름이 안 읽히는 단추" : no));
+        return null;
+    }
+
+    /** 누르기 직전에 다시 본다: 같은 앱, 거의 같은 화면, 같은 글의 단추 하나일 때만 그 단추 (아니면 null). */
+    private AccessibilityNodeInfo autoSame(AccessibilityNodeInfo n, String pkg, String label, java.util.Set<String> look, CoachPolicy.Command cmd) {
+        stillAt = 0;
+        if (away() || !pkg.equals(currentPkg())) return null;
+        Screen now = capture(cmd.kind, true, cmd);
+        if (now == null || now.own || now.blocked || !pkg.equals(now.pkg) || !CoachPc.sameScreen(look, CoachPc.words(now.nodes))) return null;
+        try {
+            if (n.refresh() && shown(n) && named(n, label)) return n;
+        } catch (RuntimeException ignored) {
+            // 사라짐 → 같은 글의 단추를 찾는다
+        }
+        AccessibilityNodeInfo one = null;
+        for (AccessibilityNodeInfo x : now.refs) {
+            if (!shown(x) || !named(x, label)) continue;
+            if (one != null) {
+                Rect a = new Rect(), b = new Rect();
+                one.getBoundsInScreen(a);
+                x.getBoundsInScreen(b);
+                if (a.contains(b)) one = x; // 같은 단추의 바깥 칸과 안쪽 글
+                else if (!b.contains(a)) return null; // 둘이면 어느 것인지 모른다
+            } else one = x;
+        }
+        return one;
+    }
+
+    private static boolean named(AccessibilityNodeInfo n, String label) {
+        if (label.equals(str(n.getText()).trim()) || label.equals(str(n.getContentDescription()).trim())) return true;
+        if (!str(n.getText()).trim().isEmpty() || !str(n.getContentDescription()).trim().isEmpty()) return false;
+        for (int i = 0; i < n.getChildCount(); i++) { // 글이 안쪽 칸에 있는 단추
+            AccessibilityNodeInfo k = n.getChild(i);
+            if (k != null && (label.equals(str(k.getText()).trim()) || label.equals(str(k.getContentDescription()).trim()))) return true;
+        }
+        return false;
+    }
+
+    /** 통화 중이거나 벨이 울리는지 (권한이 필요 없는 소리 상태로 본다). */
+    private boolean onCall() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        return am != null && CallAudio.phoneCall(am.getMode());
+    }
+
+    /**
+     * [취소] 안내를 띄우고 secs 초를 센다. true = 해도 됨, false = 취소하심, null = 자동으로 하지 않고 확인 카드로
+     * (안내가 화면에 안 떴거나, 화면이 꺼짐·잠김·다른 앱·전화).
+     */
+    private Boolean countdown(String text, int secs, String pkg) {
+        trail = null;
+        ArrayBlockingQueue<Boolean> q = new ArrayBlockingQueue<>(1);
+        ArrayBlockingQueue<Boolean> up = new ArrayBlockingQueue<>(1);
+        confirmQ = q;
+        ui(() -> up.offer(confirmQ == q && showAuto(text, secs)));
+        String hold = "";
+        Boolean r = null;
+        try {
+            if (!Boolean.TRUE.equals(up.poll(3, TimeUnit.SECONDS))) hold = "안내를 못 띄움";
+            long end = System.nanoTime() + secs * 1_000_000_000L;
+            int told = secs;
+            while (hold.isEmpty() && r == null && !planStop) {
+                long left = end - System.nanoTime();
+                hold = away() ? "화면이 꺼지거나 잠김" : onCall() ? "전화" : !pkg.equals(currentPkg()) ? "다른 앱으로 바뀜" : "";
+                if (!hold.isEmpty()) break;
+                if (left <= 0) {
+                    r = q.poll(); // 끝나는 순간 누르신 [취소]가 먼저
+                    if (r == null) r = true;
+                    break;
+                }
+                int now = (int) Math.ceil(left / 1e9);
+                if (now != told) {
+                    told = now;
+                    ui(() -> {
+                        if (confirmQ == q && bAction != null) bAction.setText(CoachPolicy.autoLeft(now));
+                    });
+                }
+                r = q.poll(Math.min(100, left / 1_000_000L + 1), TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            r = false;
+        }
+        if (!hold.isEmpty() && !planStop) {
+            Boolean late = q.poll();
+            if (late == null) {
+                log("동작", "자동으로 하지 않고 여쭘 — " + hold);
+                return null; // confirmQ 는 이어지는 확인 카드가 바꿔 놓는다
+            }
+            r = late;
+        }
+        confirmQ = null;
+        final boolean yes = Boolean.TRUE.equals(r) && !planStop;
+        ui(() -> showRunning(yes ? "▶ 누르는 중…" : "취소했어요."));
+        return yes;
+    }
+
+    /** 화면에 정말 떴는지 돌려준다. */
+    private boolean showAuto(String text, int secs) {
+        if (face == null) return false;
+        buildBalloon();
+        bTitle.setText("⏳ 곧 자동으로 해요");
+        bText.setText(text);
+        bText.scrollTo(0, 0);
+        bAction.setText(CoachPolicy.autoLeft(secs));
+        bAction.setVisibility(View.VISIBLE);
+        bAllow.setText("바로 실행");
+        setRing("tip");
+        confirmAt = System.currentTimeMillis();
+        showBalloon("confirm");
+        return balloon.getParent() != null;
     }
 
     private void answerConfirm(boolean yes) {

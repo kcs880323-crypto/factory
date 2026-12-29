@@ -16,4 +16,4 @@ printf 'android_merged_manifest=%s\nandroid_resource_apk=%s\n' "$HERE/AndroidMan
 cd "$HERE"
 java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Drobolectric.offline=true -Drobolectric.dependency.dir="$SDK_DIR" \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED \
-  -cp "$OUT:$CLASSES:$CP$ANDROID_JAR" org.junit.runner.JUnitCore ${TESTS:-app.jarvis.urlapp.WindowTest app.jarvis.urlapp.FloatTest app.jarvis.urlapp.UpdateTest app.jarvis.urlapp.PointerTest}
+  -cp "$OUT:$CLASSES:$CP$ANDROID_JAR" org.junit.runner.JUnitCore ${TESTS:-app.jarvis.urlapp.WindowTest app.jarvis.urlapp.FloatTest app.jarvis.urlapp.UpdateTest app.jarvis.urlapp.PointerTest app.jarvis.urlapp.AutoGoTest}

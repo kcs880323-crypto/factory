@@ -18,6 +18,7 @@ import java.util.concurrent.*;
  *   blindpc 사진을 안 보냈는데 자리를 보냄, noeyes 설정에서 끔. 가짜 PC 는 받은 사진에서 색으로 단추를 찾아 자리를 보내고, 알림이 찍혀 있으면 ⚠ 를 남긴다. 옛 폰은 -Dsdk=33 (SDK=33), 그 앱이 대화 앱(텔레그램)이면 -Dpixchat=true
  * alone xhand 인데 부탁해도 아무도 안 눌러 줌 → 나중에 '#'(찰스님이 그 줄을 누름) "이어서 해 줘"
  * 1.59 kia 기아 앱이 있음 (kiako 이름이 '기아') · 말이 '*앱*앱 이름*할 일'이면 말풍선이 부탁한 일로
+ * 1.66 auto 기아 '내 차로 전송'에 auto_after 가 붙어 옴 (가짜 폰에는 얼굴이 없어 안내를 못 띄우면 확인 카드로 돌아가는지)
  * 말이 '!'로 시작하면 그 앞에 홈 화면으로 간다. '@초'는 그만큼 쉰다.
  */
 public class GoalMain {
@@ -44,7 +45,7 @@ public class GoalMain {
         if (goal.contains("내 차로")) { // 1.59 기아 앱 계획: 보내기는 confirm_required:false (자리를 확인했다고)
             if (!pkg.equals(AppsApp.KIA)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.KIA).put("app_name", "기아")));
             if (t.contains("목적지를 차량으로 전송했습니다.")) return o.put("done", true).put("say", "가상공원을 차로 보냈어요.");
-            if (t.contains("내 차로 전송")) return o.put("actions", a.put(act("click", "내 차로 전송", "").put("confirm_required", false)));
+            if (t.contains("내 차로 전송")) return o.put("actions", a.put(act("click", "내 차로 전송", "").put("confirm_required", mode0.contains("auto")).put("auto_after", mode0.contains("auto") ? 3 : 0).put("auto_text", "가상공원 — 내 차로 보낼게요.")));
             if (t.contains("가상공원 주차장")) return o.put("actions", a.put(act("click", "가상공원", "")));
             if (t.contains("지도")) return o.put("actions", a.put(act("click", "지도", "")));
             boolean edit = false;
