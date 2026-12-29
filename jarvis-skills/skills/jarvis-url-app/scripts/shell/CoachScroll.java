@@ -94,7 +94,7 @@ final class CoachScroll {
     // ---------- 내리기 ----------
 
     static Looper workOn; // 시험에서만
-    private static final int TICK_MS = 700, PAUSE_LIFE_MS = 5 * 60_000, END_LIFE_MS = 60_000;
+    private static final int TICK_MS = 700, PAUSE_LIFE_MS = 5 * 60_000, END_LIFE_MS = 4_000, SHOW_MS = 3_000, SHOW_PAUSED_MS = 8_000;
 
     private final CoachService s;
     private final WindowManager wm;
@@ -103,6 +103,7 @@ final class CoachScroll {
 
     private int level;
     private boolean on, paused, byTouch; // byTouch = 손가락이 닿아 멈춤
+    private boolean hidden; // 막대를 거둠 (보시는 데 거슬리지 않게, 연락 창구 0c20). 손가락이 닿으면 다시 나온다
     private long pausedAt, endedAt, until, downAt = -10_000;
     private int seconds;
     private int run; // 옛 획의 뒤늦은 소식을 버리는 번호
@@ -115,6 +116,7 @@ final class CoachScroll {
     private int strokes;
     private long liftedAt, gapSum, gapMost;
 
+    static final String HOLD = "\u23F8\uFE0E"; // 색 있는 그림 글자로 바뀌지 않게
     private LinearLayout bar;
     private WindowManager.LayoutParams lp;
     private TextView words, number, toggle;
@@ -180,6 +182,7 @@ final class CoachScroll {
         final int id = ++run;
         s.rollEvents();
         tell("");
+        reveal();
         check();
         s.main.removeCallbacks(tick);
         s.main.postDelayed(tick, TICK_MS);
@@ -190,6 +193,7 @@ final class CoachScroll {
         level = clamp(level + by);
         CoachService.prefs(s).edit().putInt("roll_level", level).apply();
         tell("");
+        reveal();
     }
 
     private int saved() {
@@ -204,6 +208,7 @@ final class CoachScroll {
         run++; // 끌던 획이 끝나면 keep 이 손가락을 뗀다
         liftedAt = 0;
         tell(why);
+        reveal();
     }
 
     void resume() {
@@ -220,6 +225,7 @@ final class CoachScroll {
         note(why);
         s.rollEvents();
         tell(why);
+        reveal();
     }
 
     void close(String why) {
@@ -227,6 +233,7 @@ final class CoachScroll {
         on = paused = false;
         run++;
         s.main.removeCallbacks(tick);
+        s.main.removeCallbacks(tuck);
         if (bar != null) {
             try {
                 wm.removeView(bar);
@@ -259,6 +266,30 @@ final class CoachScroll {
             s.main.postDelayed(this, TICK_MS);
         }
     };
+
+    private final Runnable tuck = () -> {
+        if (bar == null || !on) return;
+        hidden = true;
+        look();
+    };
+
+    /** 막대를 보이고, 잠깐 뒤 다시 거둔다 (끝난 뒤의 말은 tick 이 닫는다). */
+    private void reveal() {
+        s.main.removeCallbacks(tuck);
+        if (bar == null) return;
+        hidden = false;
+        if (on) s.main.postDelayed(tuck, paused ? SHOW_PAUSED_MS : SHOW_MS);
+        look();
+    }
+
+    /** 얼굴을 누르심. 내리는 중이었으면 멈춘 것으로 끝 (true), 아니면 평소처럼 (false). */
+    boolean faceTap() {
+        if (!on) return false;
+        boolean mine = running() || SystemClock.uptimeMillis() - pausedAt < 900; // 닿는 순간 이미 멈췄다
+        pause(true, "");
+        reveal();
+        return mine;
+    }
 
     /** 앞 화면을 다른 스레드에서 본다 (읽느라 획 사이가 늘어나지 않게). */
     private void check() {
@@ -323,6 +354,7 @@ final class CoachScroll {
         if (x < 0) {
             liftedAt = 0;
             tell("코치 창이 가려서 기다려요");
+            if (hidden) reveal();
             s.main.postDelayed(() -> next(id), 700);
             return;
         }
@@ -437,13 +469,13 @@ final class CoachScroll {
         number.setMinWidth(dp(20));
         b.addView(number);
         b.addView(button("+", "빠르게", v -> turn(1)));
-        toggle = button("⏸", "멈춤", v -> flip());
+        toggle = button(HOLD, "멈춤", v -> flip());
         b.addView(toggle);
         b.addView(button("✕", "자동 스크롤 끄기", v -> close("✕ 누르심")));
         lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 FLAGS, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        lp.y = dp(36);
+        lp.y = dp(58); // 아래 단추 줄(뒤로·홈) 위로
         lp.setTitle("자비스 코치 자동 스크롤");
         wm.addView(b, lp);
         bar = b;
@@ -472,15 +504,22 @@ final class CoachScroll {
 
     private void tell(String why) {
         if (bar == null) return;
-        String w = why.isEmpty() ? !on ? "멈췄어요" : paused ? "⏸ 잠깐 멈춤" : "⬇ 자동 스크롤" : why;
+        String w = why.isEmpty() ? !on ? "멈췄어요" : paused ? "잠깐 멈춤" : "⬇ 만지면 멈춰요" : why;
         if (!w.contentEquals(words.getText())) words.setText(w);
-        String n = String.valueOf(level), t = running() ? "⏸" : "▶";
+        String n = String.valueOf(level), t = running() ? HOLD : "▶";
         if (!n.contentEquals(number.getText())) number.setText(n);
         if (!t.contentEquals(toggle.getText())) {
             toggle.setText(t);
             toggle.setContentDescription(running() ? "멈춤" : "이어서 내리기");
         }
-        int f = running() ? FLAGS | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : FLAGS; // 내리는 동안만 화면을 켜 둔다
+        look();
+    }
+
+    private void look() {
+        if (bar == null) return;
+        bar.setAlpha(hidden ? 0f : 1f);
+        int f = (running() ? FLAGS | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : FLAGS) // 내리는 동안만 화면을 켜 둔다
+                | (hidden ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0); // 거둔 자리는 손가락이 지나가게
         if (lp.flags != f) {
             lp.flags = f;
             try {
@@ -495,6 +534,7 @@ final class CoachScroll {
     void touched(long when, boolean mine) {
         if (mine) downAt = when;
         else if (own(when)) return;
+        if (on && paused) reveal();
         pause(true, "");
     }
 

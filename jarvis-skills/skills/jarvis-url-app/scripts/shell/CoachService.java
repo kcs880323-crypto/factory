@@ -1306,7 +1306,7 @@ public class CoachService extends AccessibilityService {
                 if (on) faceAlpha = face.getAlpha(); // 쉬는 동안 흐리게 해 둔 것 그대로 되돌린다
                 face.setAlpha(on ? 0f : faceAlpha);
             }
-            for (View v : new View[]{balloon, noteBar}) if (v != null) v.setAlpha(on ? 0f : 1f);
+            for (View v : new View[]{balloon, noteBar, whisper}) if (v != null) v.setAlpha(on ? 0f : 1f);
             d.countDown();
         });
         if (!on) return;
@@ -3448,6 +3448,7 @@ public class CoachService extends AccessibilityService {
         String result;
         localNote = null;
         rollWant = null;
+        quiet = quietRun = quietEnd = false;
         quick(true);
         final long t0 = System.currentTimeMillis();
         trailFrom = currentPkg();
@@ -3499,10 +3500,17 @@ public class CoachService extends AccessibilityService {
         localNote = null;
         final CoachPolicy.Action rolls = result.startsWith("✅") ? rollWant : null;
         rollWant = null;
+        final boolean calm = quietRun, mute = quietEnd && !planStop && result.startsWith("✅") && note == null; // 1.68
+        quiet = quietRun = quietEnd = false;
         if (rolls != null) endTalk(); // 이어서 듣는 창이 보시는 화면 위에 다시 뜨지 않게
         final String shown = note == null || note.isEmpty() ? end : end + "\n" + note;
         ui(() -> {
             refreshRing();
+            if (calm) noWhisper();
+            if (mute && rolls == null) {
+                hideBalloon();
+                return;
+            }
             if (rolls != null) {
                 hideBalloon();
                 startRoll(rolls.times, rolls.seconds);
@@ -3512,6 +3520,9 @@ public class CoachService extends AccessibilityService {
             } else if (cmd.nav != null) showMessage("🗺 길안내", shown, false);
             else if (stuckNow) showStuck(shown);
             else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : end.startsWith(CoachRead.NOT_FOUND) ? "🔎 못 찾았어요" : "시키기", end.startsWith(CoachRead.NOT_FOUND) ? shown.substring(CoachRead.NOT_FOUND.length()) : shown, false);
+        });
+        if (calm && rolls == null) ui(() -> {
+            if (balloon != null && balloon.getParent() != null && confirmQ == null && !planRunning) main.postDelayed(autoHide, QUIET_END_MS); // 만지시면 그대로 둔다
         });
         afterTask(cmd.heard, end);
     }
@@ -3846,6 +3857,7 @@ public class CoachService extends AccessibilityService {
             log("PC", "계획 " + took + (from.isEmpty() ? "" : "·" + from) + (nudge ? "(동작으로 다시)" : "") + (repGoal != null ? "(다른 방법으로)" : "") + ": " + (la.length() == 0 ? "동작 없음" : la)
                     + (eye == null ? "" : o.optBoolean("used_vision", false) ? " · 사진 봄" : " · 사진은 안 씀")
                     + (o.optBoolean("done", false) ? " · done" : "") + (o.optString("say", "").isEmpty() ? "" : " · 말 '" + CoachPolicy.cut(o.optString("say", ""), 60) + "'"));
+            quietly(cmd.book == null && o.optBoolean("quiet", false), o.optBoolean("done", false)); // 1.68
             String noAnswer = CoachPolicy.noAnswer(o); // 1.36 모델이 답하지 못함 — 잠깐 그런 것이 많아, 오래 걸리는 스스로 판단 전에 바로 한 번만 다시 묻는다
             if (!noAnswer.isEmpty()) {
                 boolean stop = noAnswer.startsWith("no_model_warming") || noAnswer.startsWith("no_model_private") && blanks > 0; // 1.49 (기록 14:26~14:28 25초씩 네 번을 되풀이해 물음)
@@ -3872,6 +3884,9 @@ public class CoachService extends AccessibilityService {
                 rep = 1;
                 repSig = sigNow;
                 if (la.length() > 0) repGoal = null;
+            }
+            if (quiet && la.toString().startsWith("scroll")) { // 1.68 PC 가 이어서 내리는 중: 글 없는 그림 화면이라 똑같아 보여도 되풀이로 세지 않는다 (끝은 PC 가 정한다)
+                rep = soft = 1;
             }
             if (rep >= 4) {
                 String h = selfHelp(cmd, s, "같은 동작을 되풀이해도 화면이 안 바뀜");
@@ -7118,6 +7133,7 @@ public class CoachService extends AccessibilityService {
     }
 
     void rollEvents() {
+        refreshRing(); // 얼굴을 흐리게·또렷하게
         setEvents(teaching ? events() | TEACH_CLICKS : events());
     }
 
@@ -7506,11 +7522,99 @@ public class CoachService extends AccessibilityService {
                 color = CoachPolicy.WATCH;
         }
         ring.setStroke(dp(3), color);
-        face.setAlpha(alpha);
+        boolean dim = dimmed();
+        face.setAlpha(dim ? 0.4f : alpha);
+        sizeFace(dim);
         badge.setText(b);
         badge.setTextColor(color);
         badge.setVisibility(b.isEmpty() ? View.GONE : View.VISIBLE);
         face.setContentDescription("자비스 코치 · " + state);
+    }
+
+    // ---------- 1.68 내리는 동안 말풍선 숨기기 (찰스님 "말풍선때문에 거슬려 내릴때는 말풍선 넣어줘", 연락 창구 0c20) ----------
+
+    private volatile boolean quiet, quietRun, quietEnd; // 지금 숨김 · 이 일에서 숨긴 적이 있음 · 마지막 답도 숨기라고 함
+    private static final long WHISPER_MS = 1500, QUIET_END_MS = 4000;
+    private TextView whisper;
+    private boolean small; // 얼굴을 작게 해 둠
+
+    /** /plan 답에 "quiet":true 가 붙었는지 (plan 스레드에서). 승인·[취소] 안내는 이것과 상관없이 뜬다. */
+    private void quietly(boolean on, boolean done) {
+        boolean first = on && !quietRun, back = !on && quiet;
+        quiet = on;
+        quietEnd = on && done;
+        if (on) quietRun = true;
+        if (!first && !back) return;
+        log("말풍선", on ? "내리는 동안 숨김 — 얼굴을 누르시면 멈춤" : "다시 보임");
+        ui(() -> {
+            if (first && quiet) {
+                hideBalloon();
+                if (!done) whisper("내려 드릴게요 · 얼굴을 누르면 멈춰요");
+            }
+            refreshRing();
+        });
+    }
+
+    /** 얼굴 옆에 작게 잠깐. 손가락은 그대로 지나간다. */
+    private void whisper(String text) {
+        noWhisper();
+        if (face == null || wm == null) return;
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(11.5f);
+        t.setTextColor(Color.WHITE);
+        t.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(Color.argb(200, 15, 23, 42));
+        d.setCornerRadius(dp(12));
+        t.setBackground(d);
+        WindowManager.LayoutParams lp = overlayLp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        int w = getResources().getDisplayMetrics().widthPixels;
+        boolean right = faceLp.x + dp(28) > w / 2;
+        lp.gravity = Gravity.TOP | (right ? Gravity.RIGHT : Gravity.LEFT);
+        lp.x = right ? Math.max(0, w - faceLp.x + dp(4)) : faceLp.x + dp(60);
+        lp.y = faceLp.y + dp(14);
+        try {
+            wm.addView(t, lp);
+            whisper = t;
+            main.postDelayed(whisperOff, WHISPER_MS);
+        } catch (RuntimeException ignored) {
+            // 창을 띄울 수 없음
+        }
+    }
+
+    private final Runnable whisperOff = this::noWhisper;
+
+    private void noWhisper() {
+        main.removeCallbacks(whisperOff);
+        if (whisper != null) try {
+            wm.removeView(whisper);
+        } catch (RuntimeException ignored) {
+            // 이미 사라짐
+        }
+        whisper = null;
+    }
+
+    /** 얼굴을 작고 흐리게 둘 때인지. 확인 카드가 떠 있으면 또렷하게. */
+    private boolean dimmed() {
+        return confirmQ == null && (quiet && planRunning || roll != null && roll.shown());
+    }
+
+    /** 가운데는 그대로 두고 크기만 바꾼다. */
+    private void sizeFace(boolean dim) {
+        if (dim == small || face == null || faceLp == null) return;
+        small = dim;
+        int size = dp(dim ? 40 : 56), by = (faceLp.width - size) / 2;
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        faceLp.x = clamp(faceLp.x + by, 0, m.widthPixels - size);
+        faceLp.y = clamp(faceLp.y + by, 0, m.heightPixels - size);
+        faceLp.width = faceLp.height = size;
+        try {
+            wm.updateViewLayout(face, faceLp);
+        } catch (RuntimeException ignored) {
+            // 막 사라짐
+        }
     }
 
     private int passing; // 지금 손짓이 지나가게 해 둔 창 (1 얼굴 · 2 말풍선 · 4 카톡 카드)
@@ -8321,6 +8425,15 @@ public class CoachService extends AccessibilityService {
             else showTeach(false);
             return;
         }
+        if (quiet && planRunning) { // 1.68 숨어 있을 때는 한 번 누르면 바로 멈춘다
+            quiet = false;
+            noWhisper();
+            stopBy("얼굴을 누르심");
+            showRunning("■ 멈추는 중…");
+            refreshRing();
+            return;
+        }
+        if (roll != null && roll.faceTap()) return;
         if (balloon != null && balloon.getParent() != null) {
             if (planRunning) return;
             reacted(CoachIdea.CLOSED);
@@ -10942,6 +11055,7 @@ public class CoachService extends AccessibilityService {
         bTitle.setText("🎙 시키는 중");
         bText.setText(text);
         bAction.setVisibility(View.GONE);
+        if (quiet && planRunning) return; // 1.68 내리는 동안에는 얼굴만
         showBalloon(planRunning ? "run" : "main");
     }
 
@@ -10966,6 +11080,8 @@ public class CoachService extends AccessibilityService {
         main.removeCallbacks(autoHide);
         main.removeCallbacks(settle);
         main.removeCallbacks(noteHide);
+        noWhisper();
+        small = false;
         for (View v : new View[]{noteBar, balloon, face}) {
             if (v != null && v.getParent() != null) {
                 try {

@@ -60,6 +60,11 @@ public class GoalMain {
             if (t.isEmpty() || !t.contains("받은편지함")) return o.put("done", true).put("used_vision", pic).put("say", pic ? "사진으로 읽음: 보안 로그인 알림, 회의실 변경" : "편지함을 못 읽었어요.");
             return o.put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
         }
+        if (goal.contains("조용히 내려")) { // 1.68 quiet: 화면이 똑같아 보여도 되풀이로 멈추지 않는다 (mode 에 loud 가 있으면 표시 없이 — 예전처럼 멈추는지)
+            if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));
+            if (plans >= 9) return o.put("done", true).put("say", "여기까지 내렸어요.");
+            return o.put("quiet", !mode0.contains("loud")).put("say", "내려 드릴게요").put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
+        }
         if (goal.contains("부드럽게 내려")) { // 1.68 자동 스크롤: 할 수 있다고 알려 왔을 때만, 끝(done)과 함께 온다
             System.out.println("   PC 가 받은 can: " + b.opt("can"));
             if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));

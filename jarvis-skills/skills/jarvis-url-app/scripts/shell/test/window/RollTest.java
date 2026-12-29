@@ -225,7 +225,7 @@ public class RollTest {
         done(1);
         wait(2);
         WindowTest.idle(100);
-        TextView b = button("⏸");
+        TextView b = button(CoachScroll.HOLD);
         s.roll.touched(SystemClock.uptimeMillis(), true);
         b.performClick();
         assertFalse(s.roll.running());
@@ -251,7 +251,7 @@ public class RollTest {
             wait(++n);
             done(n);
         }
-        assertTrue(!s.roll.isOn() && says("끝까지 내려왔어요"));
+        assertTrue(!s.roll.isOn() && says("끝까지 내려왔어요") && bar().getAlpha() == 1f);
         button("▶").performClick();
         assertTrue("올려 놓고 다시", s.roll.running());
     }
@@ -299,6 +299,117 @@ public class RollTest {
         wait(1);
         WindowTest.field(CoachService.class, "planRunning").set(s, true);
         assertTrue(until(3000, () -> !s.roll.running()));
+    }
+
+    int flags() throws Exception {
+        return ((WindowManager.LayoutParams) bar().getLayoutParams()).flags;
+    }
+
+    View face() throws Exception {
+        return (View) WindowTest.field(CoachService.class, "face").get(s);
+    }
+
+    void showFace() throws Exception {
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("showFace");
+        m.setAccessible(true);
+        m.invoke(s);
+    }
+
+    void tapFace() throws Exception {
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("onFaceTap");
+        m.setAccessible(true);
+        m.invoke(s);
+    }
+
+    @Test
+    public void 막대는_3초_뒤_숨고_만지시면_다시_나온다() throws Exception {
+        showFace();
+        int size = face().getLayoutParams().width;
+        start();
+        wait(1);
+        done(1);
+        wait(2);
+        assertTrue(bar().getAlpha() == 1f && (flags() & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0);
+        assertTrue("얼굴은 작고 흐리게", face().getAlpha() == 0.4f && face().getLayoutParams().width < size);
+        assertTrue(until(6000, () -> bar().getAlpha() == 0f));
+        assertTrue("숨은 자리는 손가락이 지나가고, 화면은 켜 둔다", (flags() & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0 && (flags() & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0);
+        assertTrue("숨어도 계속 내린다", s.roll.running());
+        s.roll.touched(SystemClock.uptimeMillis(), false);
+        assertTrue(!s.roll.running() && bar().getAlpha() == 1f && (flags() & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0);
+        button("▶").performClick();
+        assertTrue(until(6000, () -> bar().getAlpha() == 0f));
+        tapFace();
+        assertTrue("얼굴을 누르셔도 멈춤", !s.roll.running() && bar().getAlpha() == 1f);
+        assertNull("그때 말풍선까지 뜨지는 않는다", ((View) balloon()) == null || balloon().getParent() == null ? null : balloon());
+        button("✕").performClick();
+        assertTrue("얼굴을 되돌린다", face().getAlpha() == 1f && face().getLayoutParams().width == size);
+    }
+
+    View balloon() throws Exception {
+        return (View) WindowTest.field(CoachService.class, "balloon").get(s);
+    }
+
+    boolean up() throws Exception {
+        return balloon() != null && balloon().getParent() != null;
+    }
+
+    void quiet(boolean on) throws Exception {
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("quietly", boolean.class, boolean.class);
+        m.setAccessible(true);
+        m.invoke(s, on, false);
+        WindowTest.idle(0);
+    }
+
+    void running(String t) throws Exception {
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("progress", String.class);
+        m.setAccessible(true);
+        m.invoke(s, t);
+        WindowTest.idle(0);
+    }
+
+    /** 0c20: 답에 quiet 가 붙은 동안은 말풍선이 뜨지 않고, 얼굴을 누르면 멈춘다. */
+    @Test
+    public void 조용히_하라는_동안은_말풍선을_숨기고_얼굴로_멈춘다() throws Exception {
+        showFace();
+        WindowTest.field(CoachService.class, "planRunning").set(s, true);
+        running("하는 중");
+        assertTrue("다른 일은 지금 그대로", up());
+        quiet(true);
+        assertFalse(up());
+        View w = (View) WindowTest.field(CoachService.class, "whisper").get(s);
+        assertTrue("처음에만 작게", w != null && w.getParent() != null && (((WindowManager.LayoutParams) w.getLayoutParams()).flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0);
+        for (int i = 0; i < 3; i++) {
+            running("화면을 보는 중 " + i);
+            quiet(true);
+            assertFalse("걸음 사이에도", up());
+        }
+        WindowTest.idle(1600);
+        assertNull(WindowTest.field(CoachService.class, "whisper").get(s));
+        assertEquals(0.4f, face().getAlpha(), 0f);
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("showConfirm", String.class, boolean.class);
+        m.setAccessible(true);
+        WindowTest.field(CoachService.class, "confirmQ").set(s, new java.util.concurrent.ArrayBlockingQueue<Boolean>(1));
+        m.invoke(s, "정말 할까요?", false);
+        assertTrue("승인 카드는 꼭 보인다", up() && face().getAlpha() == 1f);
+        WindowTest.field(CoachService.class, "confirmQ").set(s, null);
+        s.hideBalloon();
+        running("또");
+        assertFalse(up());
+        tapFace();
+        assertTrue("한 번 누르면 바로 멈춤", (Boolean) WindowTest.field(CoachService.class, "planStop").get(s));
+        assertTrue(up());
+    }
+
+    @Test
+    public void 표시가_없는_답이_오면_다시_보인다() throws Exception {
+        showFace();
+        WindowTest.field(CoachService.class, "planRunning").set(s, true);
+        quiet(true);
+        running("숨김");
+        assertFalse(up());
+        quiet(false);
+        running("끝까지 내려왔어요");
+        assertTrue(up() && face().getAlpha() == 1f);
     }
 
     /** 말로: 시작·더 빠르게·멈춰·계속·그만 은 PC 에 묻지 않는다. */
