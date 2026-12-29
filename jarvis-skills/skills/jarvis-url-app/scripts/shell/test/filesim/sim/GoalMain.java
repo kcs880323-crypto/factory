@@ -24,6 +24,7 @@ import java.util.concurrent.*;
 public class GoalMain {
     static int plans, commands, blanks;
     static int asks;
+    static List<String> sees; // 가짜 PC 가 본 것을 그대로 적는 곳
     static boolean multi, okFalse;
 
     static JSONObject act(String type, String text, String value) throws Exception {
@@ -59,6 +60,17 @@ public class GoalMain {
             if (t.contains("99+ 편지함")) return o.put("actions", a.put(act("click", "99+ 편지함", "")));
             if (t.isEmpty() || !t.contains("받은편지함")) return o.put("done", true).put("used_vision", pic).put("say", pic ? "사진으로 읽음: 보안 로그인 알림, 회의실 변경" : "편지함을 못 읽었어요.");
             return o.put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
+        }
+        if (goal.contains("카톡 요약")) { // 1.69 카톡을 열어 안 읽은 글을 읽고 답 (speak)
+            sees.add("PC 가 받은 kind '" + b.optString("kind") + "' 앞 " + pkg);
+            if (!pkg.equals(AppsApp.TALK)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.TALK).put("app_name", "카카오톡")));
+            return o.put("done", true).put("speak", true).put("say", "새 글은 2개예요.");
+        }
+        if (goal.contains("구름 켜")) { // 1.69 대화 앱에서 시작해 다른 앱으로 (mode 에 tapfirst 가 있으면 대화 화면에서 먼저 하나 누른다)
+            sees.add("앞 " + pkg + " 표시 " + b.optBoolean("no_external_ai") + " 기록 " + b.optJSONArray("history").length());
+            if (pkg.equals(AppsApp.TALK) && mode0.contains("tapfirst") && plans < 3) return o.put("actions", a.put(new JSONObject().put("type", "scroll").put("direction", "down")));
+            if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));
+            return o.put("done", true).put("say", "맑아요.");
         }
         if (goal.contains("조용히 내려")) { // 1.68 quiet: 화면이 똑같아 보여도 되풀이로 멈추지 않는다 (mode 에 loud 가 있으면 표시 없이 — 예전처럼 멈추는지)
             if (!pkg.equals(AppsApp.SKY)) return o.put("actions", a.put(new JSONObject().put("type", "open_app").put("package", AppsApp.SKY).put("app_name", "날씨")));
@@ -309,6 +321,7 @@ public class GoalMain {
         Class<?> cs = Class.forName("app.jarvis.urlapp.CoachService");
         String mode = a[0];
         AppsApp f = new AppsApp();
+        sees = f.ev;
         Phone.NOW[0] = f;
         phone = f;
         mode0 = mode;
@@ -351,6 +364,7 @@ public class GoalMain {
             f.app = AppsApp.SET;
             f.at.put(AppsApp.SET, "display");
         }
+        if (mode.contains("intalk")) f.app = AppsApp.TALK;
         if (mode.contains("other") && !mode.contains("aim")) f.at.put(AppsApp.TALK, "room:이순신");
         if (mode.contains("kt")) ap.put(AppsApp.CB, "재난문자");
         if (mode.contains("deafmap")) f.deaf = true;

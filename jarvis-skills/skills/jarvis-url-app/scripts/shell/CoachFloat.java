@@ -763,6 +763,7 @@ final class CoachFloat implements CoachJarvisWeb.Page {
         sync();
         CoachLog.add(s, "자비스", "말씀을 들음 (" + said.length() + "자, 창이 뜬 지 " + (SystemClock.elapsedRealtime() - openedAt) / 1000 + "초)");
         waiting = said;
+        CoachPrivate.heard(said, System.currentTimeMillis());
         waitingAt = SystemClock.elapsedRealtime();
         if (!broken.isEmpty()) {
             showBroken();

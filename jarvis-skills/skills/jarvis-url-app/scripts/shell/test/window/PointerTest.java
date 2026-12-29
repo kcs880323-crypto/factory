@@ -155,7 +155,7 @@ public class PointerTest {
         WindowTest.idle(0);
         assertTrue(s.pointer.up);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue("카메라 켜기", until(() -> sent("window.handStart({keys:true,side:true})")));
+        assertTrue("카메라 켜기", until(() -> sent("window.handStart({keys:true,side:true,snap:true})")));
         post("{\"type\":\"hand\",\"on\":true}");
     }
 
@@ -257,7 +257,7 @@ public class PointerTest {
         assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, lp.type);
         assertTrue(lp.width == 520 && lp.height == 152 && lp.alpha == 1f);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart({keys:true,side:true})")));
+        assertTrue(until(() -> sent("window.handStart({keys:true,side:true,snap:true})")));
     }
 
     @Test
@@ -296,7 +296,7 @@ public class PointerTest {
 
     void on2() throws Exception {
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart({keys:true,side:true})")));
+        assertTrue(until(() -> sent("window.handStart({keys:true,side:true,snap:true})")));
         post("{\"type\":\"hand\",\"on\":true}");
     }
 
@@ -364,7 +364,7 @@ public class PointerTest {
         s.pointer(true);
         WindowTest.idle(0);
         post("{\"type\":\"ready\",\"ok\":true}");
-        assertTrue(until(() -> sent("window.handStart({keys:true,side:true})")));
+        assertTrue(until(() -> sent("window.handStart({keys:true,side:true,snap:true})")));
         for (int i = 0; i < 200; i++) WindowTest.idle(1000);
         assertTrue(s.pointer.up);
         post("{\"type\":\"hand\",\"on\":true}");
@@ -403,6 +403,75 @@ public class PointerTest {
 
     void key(Object id, String name) throws Exception {
         post("{\"type\":\"key\",\"id\":" + (id instanceof String ? "\"" + id + "\"" : id) + ",\"name\":\"" + name + "\"}");
+    }
+
+    void snap(int id, String name) throws Exception {
+        post("{\"type\":\"snap\",\"id\":" + id + ",\"n\":" + (name.equals("ask") ? 2 : 1) + ",\"name\":\"" + name + "\"}");
+    }
+
+    String opened() {
+        android.content.Intent i = shadowOf(app).getNextStartedActivity();
+        return i == null ? "" : i.getComponent().getShortClassName().replaceAll(".*\\.", "");
+    }
+
+    @Test
+    public void 한_번_튕기면_시키기_두_번은_자비스에게_묻기() throws Exception {
+        on();
+        opened();
+        snap(31, "order");
+        assertTrue(until(() -> answered(31, true, "시키기")));
+        assertEquals("CoachAskActivity", opened());
+        assertTrue("손동작은 그대로", s.pointer.up);
+        assertEquals("아무것도 누르지 않는다", 0, gestures());
+        assertEquals(0, did().size());
+        snap(31, "order");
+        WindowTest.idle(500);
+        assertEquals("같은 번호는 한 번만", "", opened());
+        CoachService.prefs(app).edit().putString(CoachJarvis.KEY, "/coach").apply();
+        snap(32, "ask");
+        assertTrue(until(() -> answered(32, true, "자비스에게 묻기")));
+        assertEquals("CoachJarvisActivity", opened());
+    }
+
+    @Test
+    public void 튕기기를_받지_않는_때() throws Exception {
+        on();
+        opened();
+        int id = 40;
+        CoachService.askMic(true);
+        snap(++id, "order");
+        final int a = id;
+        assertTrue(until(() -> answered(a, false, "이미 듣는 중")));
+        CoachService.askMic(false);
+        CoachJarvisActivity.ears = true;
+        snap(++id, "order");
+        final int b = id;
+        assertTrue(until(() -> answered(b, false, "이미 듣는 중")));
+        CoachJarvisActivity.ears = false;
+        WindowTest.field(CoachService.class, "planRunning").set(s, true);
+        snap(++id, "ask");
+        final int c = id;
+        assertTrue(until(() -> answered(c, false, "하는 중")));
+        WindowTest.field(CoachService.class, "planRunning").set(s, false);
+        WindowTest.field(CoachService.class, "confirmQ").set(s, new java.util.concurrent.ArrayBlockingQueue<Boolean>(1));
+        snap(++id, "order");
+        final int d = id;
+        assertTrue(until(() -> answered(d, false, "확인 카드")));
+        WindowTest.field(CoachService.class, "confirmQ").set(s, null);
+        android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(android.content.Context.AUDIO_SERVICE);
+        am.setMode(android.media.AudioManager.MODE_IN_CALL);
+        snap(++id, "order");
+        final int e = id;
+        assertTrue(until(() -> answered(e, false, "전화 중")));
+        am.setMode(android.media.AudioManager.MODE_NORMAL);
+        screen("com.kbstar.kbbank", node("이체", 0, 800, W, 1000, false));
+        String no = s.pointSnap("order", android.os.SystemClock.elapsedRealtime());
+        assertTrue(no, no.contains("금융"));
+        screen("com.example.shop", node("비밀번호", 0, 800, W, 1000, true));
+        no = s.pointSnap("order", android.os.SystemClock.elapsedRealtime());
+        assertTrue(no, no.contains("비밀번호"));
+        WindowTest.idle(100);
+        assertEquals("하나도 열리지 않았다", "", opened());
     }
 
     String keyNow(String name) {

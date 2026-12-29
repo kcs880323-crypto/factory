@@ -299,8 +299,8 @@ public class CoachTests {
         for (String bad : new String[]{"{}", "{\"jarvis_bubble_float\":\"\"}", "{\"jarvis_bubble_float\":\"//evil.example/a\"}", "{\"jarvis_bubble_float\":true}", "{\"jarvis_bubble_float\":\"https://evil.example\"}"})
             ok47("158 없거나 이상하면 예전 창: " + bad, CoachJarvis.path(json(bad), CoachJarvis.FLOAT).isEmpty());
         String site = "https://pc.example.net:8443";
-        ok47("158 주소", CoachJarvis.floatUrl(site, "/coach?float=1", true, 420).equals(site + "/coach?float=1&theme=dark&can=mission&max=420"));
-        ok47("158 # 이 있어도", CoachJarvis.floatUrl(site, "/coach?float=1#a", false, 420).equals(site + "/coach?float=1&theme=light&can=mission&max=420#a"));
+        ok47("158 주소", CoachJarvis.floatUrl(site, "/coach?float=1", true, 420).equals(site + "/coach?float=1&theme=dark&can=mission,speak&max=420"));
+        ok47("158 # 이 있어도", CoachJarvis.floatUrl(site, "/coach?float=1#a", false, 420).equals(site + "/coach?float=1&theme=light&can=mission,speak&max=420#a"));
         ok47("158 그 화면은 이 창이 연다", CoachJarvis.page(site, "/coach?float=1", CoachJarvis.floatUrl(site, "/coach?float=1", false, 420)) && !CoachJarvis.page(site, "/coach?float=1", site + "/other?float=1"));
 
         CoachJarvis.Msg m = CoachJarvis.read("{\"type\":\"size\",\"height\":312.5,\"grip\":52,\"mini\":false}");
@@ -534,8 +534,8 @@ public class CoachTests {
                 "{\"jarvis_bubble\":\"https://evil.example/c\"}", "{\"jarvis_bubble\":\"/\\\\evil.example\"}", "{\"jarvis_bubble\":\"/a b\"}"})
             check("꺼짐·이상한 주소는 안 씀 " + bad, CoachJarvis.path(json(bad)).isEmpty(), CoachJarvis.path(json(bad)));
         check("없는 답", CoachJarvis.path(null).isEmpty(), "");
-        check("주소 만들기", CoachJarvis.url(o, "/coach", true, true).equals(o + "/coach?theme=dark&blur=1&can=mission"), CoachJarvis.url(o, "/coach", true, true));
-        check("주소 만들기: 이미 ? 가 있음", CoachJarvis.url(o, "/coach?v=2#a", false, false).equals(o + "/coach?v=2&theme=light&can=mission#a"), CoachJarvis.url(o, "/coach?v=2#a", false, false));
+        check("주소 만들기", CoachJarvis.url(o, "/coach", true, true).equals(o + "/coach?theme=dark&blur=1&can=mission,speak"), CoachJarvis.url(o, "/coach", true, true));
+        check("주소 만들기: 이미 ? 가 있음", CoachJarvis.url(o, "/coach?v=2#a", false, false).equals(o + "/coach?v=2&theme=light&can=mission,speak#a"), CoachJarvis.url(o, "/coach?v=2#a", false, false));
         ok47("그 화면만 연다", CoachJarvis.page(o, "/coach", o + "/coach?theme=dark") && CoachJarvis.page(o, "/coach?v=2", o + "/coach/") && CoachJarvis.page(o2, "/coach", o2 + ":443/coach#x"));
         for (String u : new String[]{"https://pc.example.net/coach", "http://pc.example.net:8443/coach", "https://pc.example.net.evil.example:8443/coach", "https://pc.example.net:8443@evil.example/coach",
                 "https://evil.example/https://pc.example.net:8443/coach", o + "/login", o + "/coachx", o + "/", "javascript:1", "", "about:blank", "https://a@pc.example.net:8443/coach", "//pc.example.net:8443/coach"})
@@ -3028,6 +3028,84 @@ public class CoachTests {
         check("'" + text + "' (앞: " + t.said + " / " + t.end + ") → " + n[want], got == want, n[got] + " · 알맹이 '" + CoachTalk.core(text) + "'");
     }
 
+    private static void rel169(String text, CoachTalk.Task t, long after, boolean moved, int want) {
+        int got = CoachTalk.relate(text, t, false, 1000 + after, moved);
+        check("1.69 '" + text + "' (앞: " + t.end + " · " + after / 1000 + "초 뒤" + (moved ? " · 앱 바뀜" : "") + ")", got == want, got);
+    }
+
+    private static boolean leaves(boolean done, String... json) {
+        org.json.JSONArray a = new org.json.JSONArray();
+        for (String x : json) a.put(new org.json.JSONObject(x));
+        return CoachPrivate.leaves(CoachPolicy.actions(a), done);
+    }
+
+    /** 1.69 (연락 창구 d769·8fe3) 답을 소리로 · 손가락 튕기기 · 끝난 일에 붙이지 않기 · 대화 표시 풀기 */
+    private static void v169() {
+        System.out.println("1.69 답을 소리로 · 손가락 튕기기 · 옛 일에 붙이지 않기 · 대화 표시");
+        CoachTalk.Task open = told("웹툰 내려 줘", "■ 멈췄어요."), done = told("유튜브에서 아이유 노래 틀어 줘", "✅ 재생했어요."), ask = told("설정에서 글자 크기 키워 줘", "❓ 어느 메뉴인가요?");
+        long min = 60_000;
+        rel169("문정역점", open, min, false, CoachTalk.FIX);
+        rel169("문정역점", open, 4 * min, false, CoachTalk.NEW);
+        rel169("문정역점", open, min, true, CoachTalk.NEW);
+        rel169("더 크게 해 줘", open, 10 * min, false, CoachTalk.NEW);
+        rel169("네이버에서도 검색해 줘", done, min, false, CoachTalk.FIX);
+        rel169("네이버에서도 검색해 줘", done, 4 * min, false, CoachTalk.NEW);
+        rel169("볼륨도 올려 줘", done, min, true, CoachTalk.NEW);
+        rel169("그리고 알림 꺼 줘", done, min, false, CoachTalk.NEW);
+        rel169("그리고 알림 꺼 줘", open, min, false, CoachTalk.FIX);
+        for (String x : new String[]{"아니 그거 말고 콘서트 영상으로", "그 주소도 저장해 줘", "그거 크게 해 줘", "이어서 다음 화도", "방금 그거 지워 줘"}) {
+            rel169(x, done, 10 * min, true, CoachTalk.FIX);
+            rel169(x, open, 10 * min, false, CoachTalk.FIX);
+        }
+        rel169("다시 해 줘", open, 10 * min, true, CoachTalk.RETRY);
+        rel169("다시 해 줘", done, 10 * min, true, CoachTalk.RETRY);
+        rel169("디스플레이", ask, min, true, CoachTalk.FIX); // 여쭌 것에 답
+        rel169("디스플레이", ask, 10 * min, false, CoachTalk.FIX);
+        rel169("디스플레이", ask, 10 * min, true, CoachTalk.NEW);
+        check("1.69 막대의 '이어서' 표시도 3분까지", !CoachTalk.label(open, 1000 + min).isEmpty() && CoachTalk.label(open, 1000 + 4 * min).isEmpty() && !CoachTalk.label(ask, 1000 + 4 * min).isEmpty(), "");
+
+        for (String x : new String[]{"카톡 요약 읽고 말로 해 줘", "오늘 날씨 말로 알려 줘", "이 화면 소리로 읽어 줘", "메일 요약해서 음성으로 들려줘", "뉴스 들려 줘", "소리 내서 읽어 줘", "말로 좀 설명해 줘", "카톡 온 거 말로 요약해 줘"})
+            check("1.69 소리로: " + x, CoachRead.aloud(x), "");
+        for (String x : new String[]{"메일 읽어 줘", "존댓말로 보내 줘", "반말로 답장해 줘", "영어로 말해 줘", "한국말로 바꿔 줘", "곧 간다는 말로 보내 줘", "아이유 노래 들려 줘", "말로만 하지 말고 해 줘", "소리 꺼 줘", "소리로 알림 설정해 줘", "말로 답장 보내 줘", ""})
+            check("1.69 조용히: " + x, !CoachRead.aloud(x), "");
+        for (String x : new String[]{"카톡 요약 읽고 말로 해 줘", "문자 온 거 말로 알려 줘", "메일 요약해서 음성으로 들려줘", "부재중 전화 말로 알려 줘", "알림 소리로 읽어 줘"}) check("1.69 폰 안 목소리로만: " + x, CoachPrivate.inside(x), "");
+        check("1.69 날씨는 아무 목소리나", !CoachPrivate.inside("오늘 날씨 말로 알려 줘"), "");
+        check("1.69 방을 말씀하셨는지", CoachPolicy.saysRoom("이 채팅방 요약해 줘") && !CoachPolicy.saysRoom("카톡 요약 읽고 말로 해 줘"), "");
+        String[] k = CoachPolicy.kakaoReply("카톡 요약 읽고 말로 해 줘");
+        check("1.69 방 이름을 지어내지 않는다", k != null && k[0].isEmpty() && k[1].isEmpty(), k == null ? "null" : k[0] + "|" + k[1]);
+
+        List<TtsPick.Cand> v = new ArrayList<>();
+        v.add(new TtsPick.Cand("ko-kr-x-ism-network", "ko-KR", 500, true, false));
+        v.add(new TtsPick.Cand("en-us-local", "en-US", 500, false, false));
+        v.add(new TtsPick.Cand("ko-kr-x-ism-local", "ko-KR", 400, false, true));
+        check("1.69 인터넷 목소리·다른 말·안 받은 목소리뿐이면 없음", TtsPick.inside(v, "ko-KR") == null && TtsPick.inside(null, "ko-KR") == null, "");
+        v.add(new TtsPick.Cand("ko-kr-x-koc-local", "ko-KR", 400, false, false));
+        check("1.69 하나뿐이면 그것", TtsPick.inside(v, "ko-KR").name.equals("ko-kr-x-koc-local"), "");
+        v.add(new TtsPick.Cand("ko-kr-x-kob-local", "ko-KR", 300, false, false));
+        check("1.69 여성 먼저", TtsPick.inside(v, "ko-KR").name.equals("ko-kr-x-kob-local"), "");
+
+        for (String x : new String[]{"내 차로 보내 줘", "기아 앱에서 '가상공원' (가상시 가상구 가상로 1) 찾아서 내 차로 전송해 줘", "날씨 알려 줘", "유튜브에서 아이유 노래 틀어 줘"}) check("1.69 대화를 가리키지 않음: " + x, !CoachPrivate.points(x), "");
+        for (String x : new String[]{"이 주소 내 차로 보내 줘", "여기로 가 줘", "방금 온 주소로 길 안내해 줘", "이거 검색해 줘", "보낸 사진 저장해 줘", "화면에 있는 가게 예약해 줘", "그 식당 예약해 줘", "말한 데로 가 줘", "", null})
+            check("1.69 대화를 가리킴: " + x, CoachPrivate.points(x), "");
+        String kia = "{\"type\":\"open_app\",\"package\":\"com.kia.oneapp.kr\",\"app_name\":\"Kia App\"}", tap = "{\"type\":\"click\",\"target_text\":\"지도\"}";
+        check("1.69 앱만 엶", leaves(false, kia) && leaves(false, "{\"type\":\"home\"}") && leaves(false, kia, "{\"type\":\"wait\"}"), "");
+        check("1.69 누르거나 적거나 끝냈으면 섞인 것으로", !leaves(false, tap) && !leaves(false, kia, tap) && !leaves(false, kia, "{\"type\":\"type_text\",\"text\":\"가상로 1\"}") && !leaves(true, kia) && !leaves(false)
+                && !leaves(false, "{\"type\":\"wait\"}") && !leaves(false, "{\"type\":\"open_app\",\"package\":\"com.kakao.talk\"}") && !leaves(false, "{\"type\":\"scroll\",\"direction\":\"down\"}"), "");
+
+        long at = 100 * min;
+        boolean blank = CoachPrivate.mixed(0, at);
+        CoachPrivate.heard("내 차로 보내 줘", at);
+        check("1.69 말풍선의 부탁: 모르면 섞인 것 · 그냥 하신 말씀은 아님", blank && !CoachPrivate.mixed(0, at + min) && CoachPrivate.mixed(0, at + 11 * min), blank);
+        check("1.69 조금 전에 대화를 읽었으면 섞인 것", CoachPrivate.mixed(at - 5 * min, at + min) && !CoachPrivate.mixed(at - 20 * min, at + min), "");
+        CoachPrivate.heard("이 주소 어디야", at + min);
+        CoachPrivate.heard("내 차로 보내 줘", at + 2 * min);
+        check("1.69 앞에서 대화를 가리키셨으면 섞인 것", CoachPrivate.mixed(0, at + 3 * min), "");
+        CoachPoint.Msg m = CoachPoint.read("{\"type\":\"snap\",\"id\":7,\"n\":1,\"name\":\"order\"}"), m2 = CoachPoint.read("{\"type\":\"snap\",\"id\":8,\"n\":2,\"name\":\"ask\"}");
+        check("1.69 튕기기", m != null && CoachPoint.snap(m.name).equals("시키기") && m2 != null && CoachPoint.snap(m2.name).equals("자비스에게 묻기"), "");
+        for (String x : new String[]{"{\"type\":\"snap\",\"name\":\"order\"}", "{\"type\":\"snap\",\"id\":1,\"name\":\"home\"}", "{\"type\":\"snap\",\"id\":1}", "{\"type\":\"key\",\"id\":1,\"name\":\"order\"}"})
+            check("1.69 모르는 튕기기는 버린다 " + x, CoachPoint.read(x) == null, "");
+    }
+
     private static void v131talk() {
         System.out.println("1.31 하던 일 이어서 (찰스님 '이어서 말하기 하면 작업이 끝나기 전까지는 맥락에 맞게 작업하던 내용과 이어져야지')");
         check("알맹이만", CoachTalk.core("다시 찾아 있어 문정역점").equals("문정역점") && CoachTalk.core("다시 해 봐").isEmpty() && CoachTalk.core("아니 있다니까 왜 못 찾아").isEmpty()
@@ -4920,6 +4998,7 @@ public class CoachTests {
         hand();
         v166();
         v168();
+        v169();
         v128();
         v129();
         v132();

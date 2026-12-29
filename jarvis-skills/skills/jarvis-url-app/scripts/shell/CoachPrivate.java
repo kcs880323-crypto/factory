@@ -34,6 +34,45 @@ final class CoachPrivate {
         return said != null && TALK.matcher(said).find();
     }
 
+    private static final Pattern INSIDE = Pattern.compile("메일|편지|통화|전화|메시지|메세지|알림");
+
+    /** 1.69 답을 소리로 읽을 때 폰 안 목소리로만 읽을 일인지 (대화·메일·전화·알림 이야기). */
+    static boolean inside(String said) {
+        return said == null || text(said) || INSIDE.matcher(said).find();
+    }
+
+    private static final Pattern POINTS = Pattern.compile("이거|이걸|이것|이게|이건|그거|그걸|그것|저거|여기|거기|저기|(^|\\s)[이그저요]\\s?(주소|장소|번호|사진|그림|글|내용|시간|날짜|링크|가게|집|곳|데|분|사람|방|식당|약속)"
+            + "|방금|아까|위에|아래|화면|보이는|말한|얘기|이야기|보낸|보내준|보내 ?온|받은|(^|\\s)온\\s|왔|적힌|적혀|써 ?있|나온|대화");
+
+    /** 1.69 대화 앱을 보시다가 하신 말이 그 대화를 가리키는지 ('이 주소로'·'방금 온 거'). 애매하면 그렇다고 본다. */
+    static boolean points(String said) {
+        return said == null || said.trim().isEmpty() || POINTS.matcher(said).find();
+    }
+
+    private static final long TALK_MS = 10 * 60_000L;
+    private static long heardAt, pointedAt; // 자비스 말풍선에 하신 말씀 (말 자체는 두지 않고 때만)
+
+    static synchronized void heard(String said, long now) {
+        heardAt = now;
+        if (points(said) || text(said)) pointedAt = now;
+    }
+
+    /** 대화 앱이 앞에 있을 때 말풍선이 부탁한 일에 대화 내용이 섞였을 수 있는지. chatAt = 폰이 마지막으로 대화를 읽은 때. 모르면 그렇다고 본다. */
+    static synchronized boolean mixed(long chatAt, long now) {
+        return heardAt == 0 || now - heardAt > TALK_MS || pointedAt != 0 && now - pointedAt <= TALK_MS || chatAt != 0 && now - chatAt <= TALK_MS;
+    }
+
+    /** 1.69 대화 화면을 보고 PC 가 정한 것이 '다른 앱을 여는 것'뿐인지. 누르거나 적는 것이 하나라도 있으면 대화 내용이 섞였을 수 있다. */
+    static boolean leaves(java.util.List<CoachPolicy.Action> l, boolean done) {
+        boolean open = false;
+        for (CoachPolicy.Action a : l) {
+            if (!a.type.matches("open_app|home|wait") || !a.text.isEmpty() || !a.targetText.isEmpty()) return false;
+            if (a.type.equals("open_app") && CoachPolicy.messenger(a.pkg, a.appName)) return false;
+            open |= !a.type.equals("wait");
+        }
+        return open && !done;
+    }
+
     /** PC 로 보낼 이 부탁에 대화 앱의 내용이 실려 있는지. */
     static boolean carries(JSONObject b) {
         if (b == null) return false;

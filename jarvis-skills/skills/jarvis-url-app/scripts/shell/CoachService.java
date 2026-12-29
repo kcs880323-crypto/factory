@@ -402,6 +402,8 @@ public class CoachService extends AccessibilityService {
         prefs(c).edit().putString("chat_broke", by).apply();
     }
 
+    private volatile long chatAt; // 1.69 마지막으로 대화를 읽거나 본 때
+    private volatile boolean chatDeep; // 1.69 대화 앱의 내용이 정말 섞였는지 (아니면 다른 앱으로 넘어간 뒤 chatJob 을 푼다 — 찰스님 허락 12-29)
     private volatile boolean chatJob; // 1.39 지금 하는 일에 대화 앱의 내용이 섞였는지 (그 일이 끝날 때까지, 다른 앱으로 옮겨 가도)
 
     /** 1.39 대화 앱 (카톡·텔레그램·문자). 처음 값은 켬 — 1.23 카톡 스위치를 직접 끄셨으면 끔 그대로. */
@@ -558,7 +560,9 @@ public class CoachService extends AccessibilityService {
 
     private void begin(String said) {
         taskSaid = CoachPolicy.cut(said == null ? "" : said.trim(), CoachPolicy.GOAL_MAX);
-        chatJob = CoachPrivate.text(taskSaid) || CoachPolicy.messenger(currentPkg(), "");
+        boolean front = CoachPolicy.messenger(currentPkg(), "");
+        chatDeep = CoachPrivate.text(taskSaid) || front && CoachPrivate.points(taskSaid);
+        chatJob = chatDeep || front;
         task = new CoachTalk.Task(taskSaid, "하는 중", System.currentTimeMillis(), true);
     }
 
@@ -566,6 +570,33 @@ public class CoachService extends AccessibilityService {
     private void beginMore(String text) {
         CoachTalk.Task p = task;
         begin(p == null || !p.fresh(System.currentTimeMillis()) ? text : CoachTalk.core(text).isEmpty() ? p.said : CoachTalk.joined(p, text, CoachPolicy.GOAL_MAX));
+    }
+
+    private volatile String taskPkg = ""; // 1.69 그 일이 끝났을 때 앞에 있던 앱
+
+    /** 그 일이 끝난 뒤 다른 앱으로 옮기셨는지 (알 수 없으면 아니다). */
+    private boolean moved() {
+        String p = taskPkg == null ? "" : taskPkg, n = currentPkg();
+        return !p.isEmpty() && !n.isEmpty() && !p.equals(n) && !away(p) && !away(n);
+    }
+
+    private boolean away(String pkg) {
+        return pkg.equals(getPackageName()) || pkg.equals("com.android.systemui") || pkg.equals("android");
+    }
+
+    /** 1.69 화면을 나눠 쓰시는 등 대화 앱이 아직 보이는지 (못 읽으면 보인다고 본다). */
+    private boolean chatSeen() {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                String p = r == null ? "" : str(r.getPackageName());
+                if (CoachPolicy.messenger(p, label(p))) return true;
+            }
+            return false;
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** 이 말만으로 다 갖춘 새 일인지. */
@@ -1437,6 +1468,7 @@ public class CoachService extends AccessibilityService {
         analyzing = true;
         lastAnalyzeAt = System.currentTimeMillis();
         lastSig = s.sig;
+        if (CoachPolicy.messenger(s.pkg, s.label)) chatAt = lastAnalyzeAt;
         analyzePkg = s.pkg;
         analyzeTexts = new ArrayList<>();
         List<String[]> raw = new ArrayList<>(); // 1.51 외국어 글은 400자까지 (비밀번호·쓰는 칸은 읽지도 않는다)
@@ -1756,7 +1788,7 @@ public class CoachService extends AccessibilityService {
             ui(() -> showMessage("👋 알겠어요", "하던 일은 여기까지 할게요.", true));
             return;
         }
-        int rel0 = fromTip ? CoachTalk.NEW : CoachTalk.relate(text, prev, whole(text, al), System.currentTimeMillis());
+        int rel0 = fromTip ? CoachTalk.NEW : CoachTalk.relate(text, prev, whole(text, al), System.currentTimeMillis(), moved());
         if (rel0 != CoachTalk.NEW && !prev.open && CoachPc.RESERVE.equals(CoachPc.pcTask(prev.said))) { // 신청까지 끝난 예약: 두 번 예약되지 않게
             if (rel0 == CoachTalk.RETRY || CoachBook.touches(text, java.time.LocalDate.now())) {
                 log("길", "이미 신청한 예약 이야기 → 새로 예약하지 않고 알려 드림");
@@ -1777,7 +1809,8 @@ public class CoachService extends AccessibilityService {
         }
         boolean chatBefore = rel != CoachTalk.NEW && chatJob;
         begin(said);
-        chatJob |= chatBefore || CoachPolicy.kakaoSend(CoachPolicy.kakaoText(said, al)) != null;
+        chatDeep |= chatBefore || CoachPolicy.kakaoSend(CoachPolicy.kakaoText(said, al)) != null;
+        chatJob |= chatDeep;
         CoachPolicy.FolderCmd fcmd = CoachPolicy.folderCommand(said);
         if (fcmd != null) {
             log("길", "앱 폴더 정리 (" + (fcmd.all ? "홈 화면 전체" : "앱 '" + fcmd.app + "'") + (fcmd.folder.isEmpty() ? "" : " · 폴더 '" + fcmd.folder + "'")
@@ -1813,6 +1846,10 @@ public class CoachService extends AccessibilityService {
         }
         // 1.8: '와이프 채팅방 내용 요약해서 답장 보내 줘'
         String[] reply = CoachPolicy.kakaoReply(said, al); // 1.12: '와이프 대화 요약해서 답장해 줘'처럼 별명만 말해도
+        if (reply != null && reply[0].isEmpty() && reply[1].isEmpty() && !CoachPolicy.saysRoom(said) && !roomOpen()) { // 1.69 (찰스님 "카톡 요약 읽고 말로 해달라고 했는데 그걸 못하네") 전에는 방 이름을 되묻고 끝났다
+            log("길", "카톡 요약 — 방을 말씀하지 않으심 → 카톡을 열어 PC 와 읽음");
+            reply = null;
+        }
         if (reply != null) {
             log("길", "카톡 요약·답장");
             runKakaoReply(said, reply[0], "1".equals(reply[1]));
@@ -2182,7 +2219,7 @@ public class CoachService extends AccessibilityService {
 
     private void goRoute(String text, CoachRoute.Nav n) {
         begin(text);
-        chatJob = false;
+        chatJob = chatDeep = false;
         navNow = n;
         log("길", "카카오맵 길안내 — " + (n.point.isEmpty() ? "'" + n.dest + "'" : n.point.equals("here") ? "화면에 보이는 곳" : "예약한 곳") + (n.from.isEmpty() ? "" : " · 출발 '" + n.from + "'") + " · "
                 + CoachRoute.how(n.by) + (n.near ? " · 가까운 곳 찾기" : "") + (n.go ? "" : " · 길만"));
@@ -2661,10 +2698,15 @@ public class CoachService extends AccessibilityService {
 
     // ---------- 1.8 카톡 채팅방 요약 · 답장 (plan 스레드에서) ----------
 
+    private boolean roomOpen() {
+        for (int i = 0; i < 4 && getPackageName().equals(currentPkg()); i++) if (!sleep(200)) return false; // 말씀하시던 창이 닫히기를
+        return CoachPolicy.isKakao(currentPkg()) && !currentKakaoRoom().isEmpty();
+    }
+
     private void runKakaoReply(String heard, String said, boolean wantReply) {
         planRunning = true;
         planStop = false;
-        chatJob = true;
+        chatJob = chatDeep = true;
         String end;
         try {
             end = kakaoReplyLoop(heard, said, wantReply);
@@ -2678,6 +2720,7 @@ public class CoachService extends AccessibilityService {
         ui(() -> {
             refreshRing();
             showMessage(fin.startsWith("✅") || fin.startsWith("📝") ? "💬 카톡 채팅방" : "시키기", fin, false);
+            if (CoachRead.aloud(heard) && fin.startsWith("📝")) sayAloud(fin, true);
         });
         afterTask(heard, fin);
     }
@@ -2710,7 +2753,7 @@ public class CoachService extends AccessibilityService {
         selfMsg = CoachKakao.self(m.to) ? m : null;
         planRunning = true;
         planStop = false;
-        chatJob = true;
+        chatJob = chatDeep = true;
         String end;
         quick(true);
         try {
@@ -3448,7 +3491,7 @@ public class CoachService extends AccessibilityService {
         String result;
         localNote = null;
         rollWant = null;
-        quiet = quietRun = quietEnd = false;
+        quiet = quietRun = quietEnd = speakEnd = talkSeen = false;
         quick(true);
         final long t0 = System.currentTimeMillis();
         trailFrom = currentPkg();
@@ -3500,8 +3543,10 @@ public class CoachService extends AccessibilityService {
         localNote = null;
         final CoachPolicy.Action rolls = result.startsWith("✅") ? rollWant : null;
         rollWant = null;
-        final boolean calm = quietRun, mute = quietEnd && !planStop && result.startsWith("✅") && note == null; // 1.68
-        quiet = quietRun = quietEnd = false;
+        final boolean aloud = !planStop && (speakEnd || result.startsWith("✅") && CoachRead.aloud(cmd.said)); // 1.69
+        final boolean secret = chatJob || talkSeen || CoachPrivate.inside(cmd.said) || CoachPolicy.talkApp(lastPkg, lastLabel);
+        final boolean calm = quietRun, mute = !aloud && quietEnd && !planStop && result.startsWith("✅") && note == null; // 1.68
+        quiet = quietRun = quietEnd = speakEnd = false;
         if (rolls != null) endTalk(); // 이어서 듣는 창이 보시는 화면 위에 다시 뜨지 않게
         final String shown = note == null || note.isEmpty() ? end : end + "\n" + note;
         ui(() -> {
@@ -3521,6 +3566,7 @@ public class CoachService extends AccessibilityService {
             else if (stuckNow) showStuck(shown);
             else showMessage(end.startsWith("✅") ? "✅ 끝났어요" : end.startsWith(CoachRead.NOT_FOUND) ? "🔎 못 찾았어요" : "시키기", end.startsWith(CoachRead.NOT_FOUND) ? shown.substring(CoachRead.NOT_FOUND.length()) : shown, false);
         });
+        if (aloud && rolls == null && cmd.nav == null) ui(() -> sayAloud(end, secret));
         if (calm && rolls == null) ui(() -> {
             if (balloon != null && balloon.getParent() != null && confirmQ == null && !planRunning) main.postDelayed(autoHide, QUIET_END_MS); // 만지시면 그대로 둔다
         });
@@ -3652,7 +3698,14 @@ public class CoachService extends AccessibilityService {
             }
             lastPkg = s.pkg;
             lastLabel = s.label;
-            if (CoachPolicy.messenger(s.pkg, s.label) || cmd.kind.startsWith("kakao")) chatJob = true; // 1.39
+            talkSeen |= CoachPolicy.talkApp(s.pkg, s.label); // 1.69
+            if (CoachPolicy.messenger(s.pkg, s.label) || cmd.kind.startsWith("kakao")) { // 1.39
+                chatJob = true;
+                chatDeep |= cmd.kind.startsWith("kakao");
+            } else if (chatJob && !chatDeep && !s.own && !s.pkg.isEmpty() && !s.pkg.equals("com.android.systemui") && !CoachPolicy.talkApp(s.pkg, s.label) && !chatSeen()) { // 1.69
+                chatJob = false;
+                log("대화", "대화 앱에서 나왔고 대화 내용이 섞이지 않음 → 대화 표시를 뗌");
+            }
             if (step == 1 && cmd.book == null && !cmd.fileWanted && !reading && CoachRead.here(cmd.said) && !CoachRead.through(cmd.said) && !(cmd.aim != null && cmd.aim.pkg.equals(s.pkg) && CoachPoint.points(cmd.said))) { // 1.64 손으로 가리키며 물으신 것은 PC 가 그 자리를 본다
                 // 1.44 지금 보이는 화면에 대한 물음은 누르지 않고 읽어서 답한다
                 String a = readOut(cmd, s);
@@ -3791,7 +3844,7 @@ public class CoachService extends AccessibilityService {
                     synchronized (history) {
                         if (!history.isEmpty() && cmd.askedBefore) last = history.getLast();
                     }
-                    if (last != null && last.length > 2 && last[1].startsWith("❓")) chatJob = true; // 대화 앱 일에서 되물은 것에 답하시는 중
+                    if (last != null && last.length > 2 && last[1].startsWith("❓")) chatJob = chatDeep = true; // 대화 앱 일에서 되물은 것에 답하시는 중
                     own.addAll(CoachPolicy.saidLines(cmd.said, last == null ? "" : last[0], last == null ? "" : last[1]));
                 }
                 own.addAll(cmd.notes); // 1.27 방금 끝낸 일 (지운 파일을 또 지우려 하지 않게)
@@ -3857,6 +3910,8 @@ public class CoachService extends AccessibilityService {
             log("PC", "계획 " + took + (from.isEmpty() ? "" : "·" + from) + (nudge ? "(동작으로 다시)" : "") + (repGoal != null ? "(다른 방법으로)" : "") + ": " + (la.length() == 0 ? "동작 없음" : la)
                     + (eye == null ? "" : o.optBoolean("used_vision", false) ? " · 사진 봄" : " · 사진은 안 씀")
                     + (o.optBoolean("done", false) ? " · done" : "") + (o.optString("say", "").isEmpty() ? "" : " · 말 '" + CoachPolicy.cut(o.optString("say", ""), 60) + "'"));
+            if (chatJob && !chatDeep) chatDeep = !CoachPrivate.leaves(CoachPolicy.actions(o.optJSONArray("actions")), o.optBoolean("done", false)); // 1.69
+            if (o.optBoolean("done", false) && Boolean.TRUE.equals(o.opt("speak"))) speakEnd = true; // 1.69
             quietly(cmd.book == null && o.optBoolean("quiet", false), o.optBoolean("done", false)); // 1.68
             String noAnswer = CoachPolicy.noAnswer(o); // 1.36 모델이 답하지 못함 — 잠깐 그런 것이 많아, 오래 걸리는 스스로 판단 전에 바로 한 번만 다시 묻는다
             if (!noAnswer.isEmpty()) {
@@ -4192,6 +4247,7 @@ public class CoachService extends AccessibilityService {
         if (planStop) return "■ 멈췄어요.";
         long t0 = System.currentTimeMillis();
         CoachApi.Res a;
+        chatDeep |= chatJob;
         try {
             a = net("/api/urlapp/ask", new JSONObject().put("text", CoachRead.prompt(cmd.said, s.label, lines)).put("session", thinkSess).put("tone", "calm").put(CoachPrivate.MARK, chatJob), 45_000);
         } catch (Exception e) {
@@ -5044,6 +5100,7 @@ public class CoachService extends AccessibilityService {
             }
         };
         main.post(tick);
+        chatDeep |= chatJob;
         try {
             a = net("/api/urlapp/ask", new JSONObject().put("text", prompt).put("session", thinkSess).put("tone", "calm").put(CoachPrivate.MARK, chatJob), limit); // 서버는 90초까지 답을 모아 준다
         } catch (Exception e) {
@@ -7782,6 +7839,7 @@ public class CoachService extends AccessibilityService {
         askAt = android.os.SystemClock.elapsedRealtime();
         CoachService s = instance;
         if (s != null && on) {
+            s.main.post(s::hushAloud); // 1.69 읽던 소리를 말씀으로 듣지 않게
             s.aim = null;
             s.aimed = false;
         }
@@ -7856,6 +7914,7 @@ public class CoachService extends AccessibilityService {
         log("길", "말풍선에서 부탁한 일 — 앱 '" + (name.isEmpty() ? pkg : name) + "' " + (got == null ? "없음" : got.equals(pkg) ? "있음" : "이름으로 찾음 (" + got + ")"));
         headText = "";
         begin(goal);
+        chatDeep |= chatJob && CoachPrivate.mixed(chatAt, System.currentTimeMillis());
         if (got == null) {
             String end = "'" + (name.isEmpty() ? pkg : name) + "' 앱이 이 폰에 없어요. 설치하신 뒤 다시 말씀해 주세요.";
             log("끝", end);
@@ -8526,6 +8585,7 @@ public class CoachService extends AccessibilityService {
         bText.setPadding(0, dp(4), 0, dp(2));
         bText.setOnTouchListener((v, e) -> {
             if (ownHand(e)) return true;
+            hushAloud();
             main.removeCallbacks(autoHide); // 1.51 밀어서 읽으시는 중에 사라지지 않게
             return false;
         });
@@ -8637,6 +8697,7 @@ public class CoachService extends AccessibilityService {
         balloon.addView(rowStuckPc);
         balloon.setOnTouchListener((v, e) -> {
             if (ownHand(e)) return true;
+            hushAloud();
             main.removeCallbacks(autoHide);
             return false;
         });
@@ -8645,6 +8706,10 @@ public class CoachService extends AccessibilityService {
     }
 
     private final Runnable autoHide = () -> {
+        if (reading()) { // 1.69 읽어 드리는 중이면 다 읽고
+            hideLater();
+            return;
+        }
         reacted(CoachIdea.PASSED);
         hideBalloon();
     };
@@ -8701,6 +8766,7 @@ public class CoachService extends AccessibilityService {
     }
 
     void hideBalloon() {
+        hushAloud();
         main.removeCallbacks(autoHide);
         if (balloon != null && balloon.getParent() != null && confirmQ == null) {
             try {
@@ -10079,9 +10145,11 @@ public class CoachService extends AccessibilityService {
         pcTalkAt = System.currentTimeMillis();
         pcCard = card;
         final String said = card[2];
+        final boolean talked = "talk".equals(card[0]) && !planStop && CoachRead.aloud(heard);
         ui(() -> {
             refreshRing();
             showPcCard();
+            if (talked) sayAloud(said, CoachPrivate.inside(heard) || CoachPrivate.points(heard) && CoachPolicy.talkApp(currentPkg(), "")); // 1.69
         });
         if (!"run".equals(card[0])) afterTask(heard, said, "done".equals(card[0]) || CoachPc.ASK.equals(kind) && "talk".equals(card[0]) && !said.trim().endsWith("?") && !said.startsWith("⚠")); // 진행 중이면 다시 듣지 않고, 끝나면 카드로
     }
@@ -13737,6 +13805,8 @@ public class CoachService extends AccessibilityService {
 
     private void afterTask(String heard, String result, boolean done) {
         taskEndAt = System.currentTimeMillis();
+        taskPkg = currentPkg();
+        if (chatJob) chatAt = taskEndAt;
         task = new CoachTalk.Task(taskSaid.isEmpty() ? heard : taskSaid, result, taskEndAt, !done); // 1.31 끝나기 전까지는 이어서 하는 말로
         synchronized (history) {
             String h = CoachPolicy.cut(heard == null ? "" : heard, 200), e = CoachPolicy.cut(result == null ? "" : result, 300);
@@ -13754,7 +13824,7 @@ public class CoachService extends AccessibilityService {
 
     private void openFollow() {
         if (!talk || planRunning || confirmQ != null || !on(this) || teaching) return;
-        if (tts != null && tts.isSpeaking()) { // 🔊 듣기로 읽는 중이면 다 읽은 뒤에
+        if (reading() || tts != null && tts.isSpeaking()) { // 🔊 듣기로 읽는 중이면 다 읽은 뒤에
             main.postDelayed(this::openFollow, 600);
             return;
         }
@@ -13812,34 +13882,174 @@ public class CoachService extends AccessibilityService {
 
     private void speakText(String said) {
         String text = said.replaceAll("[\\p{So}\\p{Cn}]", "").trim();
-        if (text.isEmpty()) return;
+        if (text.isEmpty() && aloudText == null) return;
         if (tts == null) {
-            ttsPending = text;
+            ttsPending = text.isEmpty() ? null : text;
             tts = new TextToSpeech(getApplicationContext(), status -> main.post(() -> {
                 ttsReady = status == TextToSpeech.SUCCESS;
+                if (tts == null) return;
                 if (ttsReady) {
                     pickVoice();
                     if (ttsPending != null) tts.speak(ttsPending, TextToSpeech.QUEUE_FLUSH, null, "coach");
                 }
                 ttsPending = null;
+                aloudGo();
             }));
             return;
+        }
+        if (text.isEmpty()) {
+            if (ttsReady) aloudGo();
+            return;
+        }
+        if (aloudText != null) hushAloud();
+        if (ttsReady && ttsInside) {
+            pickVoice();
+            ttsInside = false;
         }
         if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach");
         else ttsPending = text;
     }
 
+    // ---------- 1.69 "말로 해 줘"라고 하신 일의 답만 스스로 읽는다 (연락 창구 d769) ----------
+
+    private volatile boolean talkSeen; // 이 일을 하며 대화·메일·전화 화면을 봄
+    private volatile boolean speakEnd; // 마지막 답에 speak:true 가 붙음
+    private String aloudText;          // 읽으려고 기다리는 글 (null = 없음)
+    private boolean aloudOn, aloudIn, ttsInside;
+    private long aloudAt;
+
+    /** secret = 대화·메일·전화에서 나온 글: 폰 안에서 소리를 만드는 목소리로만, 없으면 읽지 않는다. (메인 스레드) */
+    void sayAloud(String said, boolean secret) {
+        String text = CoachPolicy.cut(said.replaceAll("[\\p{So}\\p{Cn}]", " "), 1500);
+        String no = listening() ? "말씀을 듣는 중" : onCall() ? "전화 중" : "";
+        if (text.isEmpty() || !no.isEmpty()) {
+            if (!no.isEmpty()) log("소리", "읽지 않음 — " + no);
+            return;
+        }
+        aloudText = text;
+        aloudIn = secret;
+        aloudOn = true;
+        aloudAt = android.os.SystemClock.elapsedRealtime();
+        speakText("");
+    }
+
+    private void aloudGo() {
+        String text = aloudText;
+        aloudText = null;
+        if (text == null) return;
+        String no = !ttsReady ? "폰의 읽어 주기를 쓸 수 없음" : listening() ? "말씀을 듣는 중" : aloudIn && !insideVoice() ? "폰 안 목소리가 없음 (대화 글이라 인터넷 목소리로는 읽지 않음)" : "";
+        if (no.isEmpty()) {
+            if (!aloudIn && ttsInside) {
+                pickVoice();
+                ttsInside = false;
+            }
+            aloudAt = android.os.SystemClock.elapsedRealtime();
+            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach") != TextToSpeech.SUCCESS) no = "폰이 읽지 못함";
+        }
+        if (!no.isEmpty()) aloudOn = false;
+        log("소리", no.isEmpty() ? "답을 읽어 드림 (" + text.length() + "자" + (aloudIn ? " · 폰 안 목소리" : "") + ")" : "읽지 않음 — " + no);
+    }
+
+    private boolean insideVoice() {
+        ttsInside = true; // 다음에 다른 글을 읽을 때 목소리를 다시 고르게
+        try {
+            Map<String, android.speech.tts.Voice> byName = new HashMap<>();
+            TtsPick.Cand c = TtsPick.inside(voices(byName), "ko-KR");
+            return c != null && tts.setVoice(byName.get(c.name)) == TextToSpeech.SUCCESS;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** 스스로 읽어 드리는 중이거나 곧 읽을 참인지. */
+    private boolean reading() {
+        if (!aloudOn) return false;
+        long t = android.os.SystemClock.elapsedRealtime() - aloudAt;
+        aloudOn = aloudText != null ? t < 8_000 : t < 700 || tts != null && tts.isSpeaking();
+        return aloudOn;
+    }
+
+    /** 만지시거나 닫으시거나 말씀하시면 멈춘다. 🔊 듣기로 들으시는 것은 그대로. */
+    private void hushAloud() {
+        if (!aloudOn) return;
+        aloudOn = false;
+        aloudText = null;
+        if (tts != null) tts.stop();
+    }
+
+    private void hideLater() {
+        main.postDelayed(autoHide, 1_500);
+    }
+
+    /** 어느 창이든 말씀을 듣는 중인지. */
+    private boolean listening() {
+        return talking() || CoachJarvisActivity.ears || floating != null && floating.up() && floating.hearing();
+    }
+
+    /** 손가락 튕기기 하나 (손동작 스레드에서): 🎙 시키기·🗣 자비스에게 묻기를 누르신 것과 같게. 마이크만 켠다. 했으면 "", 아니면 까닭. */
+    String pointSnap(String name, long cameAt) {
+        boolean ask = "ask".equals(name);
+        String no = snapNo(ask);
+        if (!no.isEmpty()) return no;
+        String b = pointBlock();
+        if (!b.isEmpty()) return b + "에서는 쉬어요";
+        String[] why = {"폰이 바빠 켜지 못했어요"};
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        main.post(() -> {
+            try {
+                String late = android.os.SystemClock.elapsedRealtime() - cameAt > CoachPoint.LATE_MS ? "너무 늦어서 하지 않았어요. 다시 해 주세요" : snapNo(ask); // 그 사이 바뀌었을 수 있다
+                if (late.isEmpty()) {
+                    ding();
+                    if (ask) openJarvis("손가락 튕기기");
+                    else openAsk();
+                }
+                why[0] = late;
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return why[0];
+    }
+
+    private String snapNo(boolean ask) {
+        CoachPointer c = pointer;
+        return confirmQ != null ? "확인 카드는 손가락으로 눌러 주세요" : planRunning ? "시키신 일을 하는 중이에요" : teaching ? "보여 주시는 중이에요" : c == null || !c.up ? "손동작이 꺼져 있어요"
+                : c.justTouched() ? "방금 손가락으로 만지셔서 쉬어요" : listening() ? "이미 듣는 중이에요" : onCall() ? "전화 중이에요" : ask && jarvisPath(this).isEmpty() ? "자비스에게 묻기를 쓸 수 없어요" : "";
+    }
+
+    /** 화면을 안 보셔도 켜진 줄 아시게 짧게. 무음·진동 모드면 소리는 나지 않는다 (알림 소리로 낸다). */
+    private void ding() {
+        if (face != null) face.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        try {
+            android.media.ToneGenerator g = new android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60);
+            g.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120);
+            main.postDelayed(g::release, 400);
+        } catch (RuntimeException ignored) {
+            // 소리 장치가 바쁨
+        }
+    }
+
+    private List<TtsPick.Cand> voices(Map<String, android.speech.tts.Voice> byName) {
+        List<TtsPick.Cand> list = new ArrayList<>();
+        java.util.Set<android.speech.tts.Voice> all = tts.getVoices();
+        if (all != null) for (android.speech.tts.Voice v : all) {
+            byName.put(v.getName(), v);
+            list.add(new TtsPick.Cand(v.getName(), v.getLocale().toLanguageTag(), v.getQuality(), v.isNetworkConnectionRequired(),
+                    v.getFeatures() != null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)));
+        }
+        return list;
+    }
+
     private void pickVoice() {
         try {
             tts.setLanguage(Locale.KOREAN);
-            List<TtsPick.Cand> list = new ArrayList<>();
             Map<String, android.speech.tts.Voice> byName = new HashMap<>();
-            for (android.speech.tts.Voice v : tts.getVoices()) {
-                byName.put(v.getName(), v);
-                list.add(new TtsPick.Cand(v.getName(), v.getLocale().toLanguageTag(), v.getQuality(), v.isNetworkConnectionRequired(),
-                        v.getFeatures() != null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)));
-            }
-            TtsPick.Cand best = TtsPick.best(list, "ko-KR", true);
+            TtsPick.Cand best = TtsPick.best(voices(byName), "ko-KR", true);
             if (best != null && byName.get(best.name) != null) tts.setVoice(byName.get(best.name));
         } catch (RuntimeException ignored) {
             // 엔진 기본 목소리

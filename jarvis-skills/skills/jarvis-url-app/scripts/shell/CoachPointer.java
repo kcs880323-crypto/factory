@@ -326,7 +326,7 @@ final class CoachPointer {
     private void begin() {
         asked = true;
         seenAt = SystemClock.elapsedRealtime();
-        js(CoachPoint.call("handStart", "{keys:true,side:true}")); // 1.62 홈·뒤로·최근 앱, 1.64 옆 화면도 받는다 (모르는 화면은 그냥 넘긴다)
+        js(CoachPoint.call("handStart", "{keys:true,side:true,snap:true}")); // 1.69 손가락 튕기기, 1.62 홈·뒤로·최근 앱, 1.64 옆 화면도 받는다 (모르는 화면은 그냥 넘긴다)
     }
 
     // ---------- 화면이 한 말 ----------
@@ -378,6 +378,7 @@ final class CoachPointer {
                 break;
             case "key":
             case "side":
+            case "snap":
                 seenAt = SystemClock.elapsedRealtime();
                 String n = String.valueOf(m.id);
                 if (keysDone.contains(n)) break; // 같은 번호는 한 번만
@@ -409,8 +410,8 @@ final class CoachPointer {
 
     private void act(CoachPoint.Msg m) {
         Handler h = work;
-        boolean tap = m.type.equals("tap"), side = m.type.equals("side"), key = m.type.equals("key") || side; // key = 이름을 점 옆에 보이는 것
-        String no = !m.type.equals("key") && CoachService.talking() ? "말씀하시는 동안은 누르지 않아요" // 가리키며 말씀하시다 엉뚱한 것이 눌리지 않게 (연락 창구 7a36)
+        boolean tap = m.type.equals("tap"), side = m.type.equals("side"), snap = m.type.equals("snap"), key = m.type.equals("key") || side || snap; // key = 이름을 점 옆에 보이는 것
+        String no = snap && CoachService.talking() ? "이미 듣는 중이에요" : !m.type.equals("key") && CoachService.talking() ? "말씀하시는 동안은 누르지 않아요" // 가리키며 말씀하시다 엉뚱한 것이 눌리지 않게 (연락 창구 7a36)
                 : !block.isEmpty() ? block + "에서는 쉬어요" : busy || h == null ? "앞의 것을 하는 중이에요" : "";
         if (!no.isEmpty()) {
             if (tap || key) js(CoachPoint.resultJs(m.id, false, "", no));
@@ -421,8 +422,8 @@ final class CoachPointer {
             String[] name = {""};
             String why;
             try {
-                if (key) name[0] = side ? CoachPoint.side(m.dx) : CoachPoint.key(m.name);
-                why = side ? s.pointSide(m.x, m.y, m.dx, m.cameAt) : key ? s.pointKey(m.name, m.cameAt) : tap ? s.pointPress(m.x, m.y, name) : s.pointSwipe(m.x, m.y, m.dy);
+                if (key) name[0] = snap ? CoachPoint.snap(m.name) : side ? CoachPoint.side(m.dx) : CoachPoint.key(m.name);
+                why = snap ? s.pointSnap(m.name, m.cameAt) : side ? s.pointSide(m.x, m.y, m.dx, m.cameAt) : key ? s.pointKey(m.name, m.cameAt) : tap ? s.pointPress(m.x, m.y, name) : s.pointSwipe(m.x, m.y, m.dy);
             } catch (RuntimeException e) {
                 why = (key ? "하지 못했어요 (" : "누르지 못했어요 (") + e.getClass().getSimpleName() + ")";
             } finally {

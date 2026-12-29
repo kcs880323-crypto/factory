@@ -87,6 +87,13 @@ final class CoachRead {
     }
 
     /** 지금 보이는 화면에 대한 물음인지 (어디로 가라는 말이 없음). */
+    private static final java.util.regex.Pattern ALOUD = java.util.regex.Pattern.compile("(^|\\s)(말로|소리로|음성으로|목소리로|소리 ?내서)\\s?(좀\\s?)?(해|읽|알려|말해|들려|설명|답해|요약|보고)|들려\\s?(줘|주|달라)|소리\\s?내\\s?(서|어)?\\s?읽");
+
+    /** 1.69 (찰스님 "카톡 요약 읽고 말로 해 달라") 답을 소리로 듣고 싶다고 하셨는지. '존댓말로'·'읽어 줘'는 아니다. */
+    static boolean aloud(String said) {
+        return said != null && ALOUD.matcher(said).find() && !said.matches(".*(노래|음악|곡|라디오|오디오|팟캐스트)\\s?(을|를|좀)?\\s?들려.*");
+    }
+
     static boolean here(String said) {
         return wants(said) && HERE.matcher(said).find() && !GO.matcher(said).find();
     }

@@ -57,6 +57,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     private String heard = "", waiting = ""; // waiting = 다 들었지만 아직 화면에 못 넘긴 말
     private long waitingAt, openedAt;
     private int turnNo;
+    static volatile boolean ears; // 1.69 이 창이 말씀을 듣는 중
     private String broken = "";
     private ValueCallback<Uri[]> fileCallback;
 
@@ -462,7 +463,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
         }
         stopListening();
         pillFix.setVisibility(View.GONE);
-        hearing = true;
+        hearing = ears = true;
         heard = "";
         hush();
         if (!cardUp) pill("자비스가 듣는 중…", false, false);
@@ -532,6 +533,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
     };
 
     private void stopListening() {
+        ears = false;
         turnNo++; // 늦게 오는 알림은 버린다
         hearing = false;
         hush();
@@ -642,6 +644,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
         userAt = SystemClock.elapsedRealtime();
         CoachLog.add(this, "자비스", "말씀을 들음 (" + said.length() + "자, 창이 뜬 지 " + (SystemClock.elapsedRealtime() - openedAt) / 1000 + "초)");
         waiting = said;
+        CoachPrivate.heard(said, System.currentTimeMillis());
         waitingAt = SystemClock.elapsedRealtime();
         if (!broken.isEmpty()) {
             showBroken();

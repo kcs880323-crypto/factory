@@ -801,6 +801,11 @@ final class CoachPolicy {
     private static final Pattern WHOSE_KAKAO = Pattern.compile("([가-힣A-Za-z0-9]+?)(?:의)?\\s*(?:카톡|카카오톡)(?!으로|로)");
 
     /** '와이프 채팅방 내용 요약해서 답장 보내 줘' 이면 {방 이름(모르면 빈 글), 답장 원하면 "1" 아니면 ""}, 아니면 null. */
+    /** 1.69 '이 채팅방'처럼 방을 말씀하셨는지. */
+    static boolean saysRoom(String text) {
+        return text != null && ROOM_WORD.matcher(text).find();
+    }
+
     static String[] kakaoReply(String text) {
         if (text == null) return null;
         String s = text.replaceAll("\\s+", " ").trim();

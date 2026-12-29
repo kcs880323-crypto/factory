@@ -115,6 +115,9 @@ final class CoachPoint {
             case "key": // 1.62 손바닥을 펴고 쓱: 홈·뒤로·최근 앱
                 m.name = o.optString("name", "");
                 return id(m, o) && !key(m.name).isEmpty() ? m : null;
+            case "snap": // 1.69 손가락 튕기기: 한 번 = 시키기, 두 번 = 자비스에게 묻기
+                m.name = o.optString("name", "");
+                return id(m, o) && !snap(m.name).isEmpty() ? m : null;
             case "side": // 1.64 집은 채 옆으로: 옆 화면
                 m.dx = o.opt("dx") instanceof Number ? o.optInt("dx", 0) : 0;
                 return id(m, o) && at(m, o) && in(m.x) && in(m.y) && Math.abs(m.dx) == 1 ? m : null;
@@ -134,6 +137,10 @@ final class CoachPoint {
     /** 점 옆에 보이고 화면에 돌려줄 이름. 모르는 것은 "". */
     static String key(String name) {
         return "home".equals(name) ? "홈" : "back".equals(name) ? "뒤로" : "recents".equals(name) ? "최근 앱" : "";
+    }
+
+    static String snap(String name) {
+        return "order".equals(name) ? "시키기" : "ask".equals(name) ? "자비스에게 묻기" : "";
     }
 
     private static boolean at(Msg m, JSONObject o) {

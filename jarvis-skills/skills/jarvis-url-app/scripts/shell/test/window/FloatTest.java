@@ -197,7 +197,7 @@ public class FloatTest {
         assertTrue("자판·뒤로 가기를 뺏지 않는다", has(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE));
         assertFalse(has(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE));
         String u = web().loads.get(0);
-        assertTrue(u, u.matches("\\Qhttps://pc.example.net:8443/coach?float=1&theme=light&can=mission&max=\\E\\d+"));
+        assertTrue(u, u.matches("\\Qhttps://pc.example.net:8443/coach?float=1&theme=light&can=mission,speak&max=\\E\\d+"));
         int max = Integer.parseInt(u.substring(u.lastIndexOf('=') + 1));
         assertTrue("화면 높이의 60% " + max, max >= 440 && max <= 470);
         assertTrue(seen(), seen().contains("듣는 중"));

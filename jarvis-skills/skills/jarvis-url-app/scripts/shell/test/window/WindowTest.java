@@ -294,7 +294,7 @@ public class WindowTest {
     @Test
     public void 화면이_뜨기_전부터_듣고_뜨면_카드로() throws Exception {
         open();
-        assertEquals(SITE + "/coach?theme=light&can=mission", web().loads.get(0));
+        assertEquals(SITE + "/coach?theme=light&can=mission,speak", web().loads.get(0));
         assertTrue(seen(), seen().contains("듣는 중"));
         partial("내일 날씨");
         assertTrue(seen(), seen().contains("내일 날씨"));
@@ -693,7 +693,7 @@ public class WindowTest {
     @Config(qualifiers = "night")
     public void 어두운_화면이면_어둡게() throws Exception {
         open();
-        assertEquals(SITE + "/coach?theme=dark&can=mission", web().loads.get(0));
+        assertEquals(SITE + "/coach?theme=dark&can=mission,speak", web().loads.get(0));
         assertSame(a, a);
     }
 }

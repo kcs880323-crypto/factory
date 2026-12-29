@@ -84,6 +84,14 @@ final class TtsPick {
         return best;
     }
 
+    /** 1.69 폰 안에서만 소리를 만드는 목소리 (대화·메일 글이 바깥으로 나가지 않게). 여성 먼저, 없으면 있는 것 중 가장 나은 것. 하나도 없으면 null. */
+    static Cand inside(List<Cand> list, String want) {
+        Cand b = best(list, want, false);
+        if (b != null || list == null) return b;
+        for (Cand c : list) if (c != null && !c.notInstalled && !c.network && langMatch(c.lang, want) > 0 && (b == null || better(c, b, want))) b = c;
+        return b;
+    }
+
     /** a 가 b 보다 나은지: 여성 톤 > 음질 > 폰 안 목소리 > 나라까지 같은 말 > 이름순 (같으면 늘 같은 것을 고르게). */
     static boolean better(Cand a, Cand b, String want) {
         int ga = gender(a.name), gb = gender(b.name);

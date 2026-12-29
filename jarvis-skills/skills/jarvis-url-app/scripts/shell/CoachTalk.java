@@ -14,6 +14,7 @@ final class CoachTalk {
     }
 
     static final long OPEN_MS = 20 * 60_000L;
+    static final long NEAR_MS = 3 * 60_000L; // 1.69 이만큼 지나면 분명히 이어 하는 말만 잇는다
     static final int NEW = 0, RETRY = 1, FIX = 2; // 새 일 · 하던 일 그대로 다시 · 하던 일을 고치거나 더하는 말
 
     /** 바로 앞에 시킨 일. open = 아직 끝나지 않음 (못 함·물어봄·멈춤). */
@@ -83,6 +84,24 @@ final class CoachTalk {
 
     /** 하던 일과의 사이. whole = 이 말만으로 다 갖춘 새 일(사진 정리·카톡 보내기·예약…)인지. */
     static int relate(String text, Task t, boolean whole, long now) {
+        return relate(text, t, whole, now, false);
+    }
+
+    /** 1.69 (연락 창구 8fe3) 끝난 일·3분 지난 일·앱이 바뀐 일(moved)에는 새 말씀을 붙이지 않는다. '다시'·'그거 말고'처럼 분명히 이어 하는 말은 그대로 잇는다. */
+    static int relate(String text, Task t, boolean whole, long now, boolean moved) {
+        int r = link(text, t, whole, now);
+        if (r != FIX) return r;
+        String s = text.replaceAll("\\s+", " ").trim();
+        if (!t.open && ALSO.matcher(s).find() && order(s)) return NEW; // 끝난 뒤의 '그리고 알림 꺼 줘'
+        boolean late = now - t.at > NEAR_MS;
+        if (!late && !moved || STILL.matcher(s).find()) return FIX;
+        return t.open && asked(t) && !(late && moved) ? FIX : NEW; // 코치가 여쭌 것에 답하시는 말
+    }
+
+    private static final Pattern ALSO = Pattern.compile("^(그리고|그럼|그러면)\\s");
+    private static final Pattern STILL = Pattern.compile("^((아니|아냐)\\s)?(그거|그게|그걸|그건|그중|이어서|계속|마저|하던|다시|방금|아까)|말고|(^|\\s)그\\s(주소|장소|번호|사진|그림|가게|식당|집|곳|사람|분|방|영상|노래|파일|글|내용|앱|편지|메일|약속|시간|날짜)");
+
+    private static int link(String text, Task t, boolean whole, long now) {
         if (t == null || !t.fresh(now)) return NEW;
         String s = text == null ? "" : text.replaceAll("\\s+", " ").trim(), core = core(s);
         if (s.isEmpty()) return NEW;
@@ -200,6 +219,6 @@ final class CoachTalk {
 
     /** 듣는 막대에 보일 '무슨 일에 이어서'인지 (없으면 빈 글). */
     static String label(Task t, long now) {
-        return t == null || !t.open || !t.fresh(now) ? "" : CoachPolicy.cut(t.said, 22);
+        return t == null || !t.open || !t.fresh(now) || now - t.at > NEAR_MS && !asked(t) ? "" : CoachPolicy.cut(t.said, 22);
     }
 }

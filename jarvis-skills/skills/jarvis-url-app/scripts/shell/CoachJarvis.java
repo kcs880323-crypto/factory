@@ -20,7 +20,7 @@ final class CoachJarvis {
     static final String FLOAT = "jarvis_bubble_float"; // 1.58 떠 있는 작은 창의 화면 주소 (예: "/coach?float=1", 빈 글 = 전처럼 투명한 창)
     static final String RAW = "UrlAppCoachHost"; // 폰이 넣는 통로의 진짜 이름 (아래 열쇠가 있어야 듣는다)
     static final long TWICE_MS = 300;
-    static final String CAN = "&can=mission"; // 1.59 이 판이 받는 새 신호 (연락 창구 20261227-143851-server-0309. 여럿이면 a,b)
+    static final String CAN = "&can=mission,speak"; // 1.69 speak = 시킨 일의 답을 이 앱이 읽는다 (화면은 가만히). 1.59 이 판이 받는 새 신호 (연락 창구 20261227-143851-server-0309. 여럿이면 a,b)
     static final long JUST_MS = 90_000;       // 1.59 mission 은 찰스님이 말씀하시거나 누르신 뒤 이만큼 안에만 (답을 만드는 동안 포함)
 
     // ---------- 두 번 누르기 ----------
