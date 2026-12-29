@@ -228,6 +228,15 @@ public class CoachSettingsActivity extends Activity {
         soon.setOnCheckedChangeListener((v, checked) -> CoachService.setAutoGo(this, checked));
         panel.addView(soon);
 
+        CheckBox hush = new CheckBox(this); // 1.70
+        hush.setText("✋ 읽는 중에 말로 끊기 — 소리로 읽어 드릴 때 '알겠어 고마워', '응 그만', '됐어', '여기까지'라고 하시면 멈춰요. "
+                + "읽는 동안만 폰 몸체 마이크로 듣고 폰 안에서만 알아들어요 (저장하거나 보내지 않아요). 금융·비밀번호·잠금 화면과 전화 중에는 듣지 않아요");
+        hush.setTextSize(13.5f);
+        hush.setTextColor(INK);
+        hush.setChecked(CoachService.hushOn(this));
+        hush.setOnCheckedChangeListener((v, checked) -> CoachService.setHushOn(this, checked));
+        panel.addView(hush);
+
         CheckBox eyes = new CheckBox(this); // 1.38
         eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자랄 때(지도·그림, 이름 없는 그림 단추, '빨간 버튼'처럼 눈으로 봐야 아는 말, 예약하다 막힌 화면) 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
                 + "PC가 바깥 AI(제미나이)에게 보여 줄 수 있어요 (대화 앱 사진은 빼고). 금융·결제·비밀번호·사진·파일·메일·연락처 앱은 찍지 않고(대화 앱은 아래 💬 를 켰을 때만), 사진은 폰에 저장하지 않아요" + (android.os.Build.VERSION.SDK_INT < 30 ? " (안드로이드 11부터 돼요)" : ""));

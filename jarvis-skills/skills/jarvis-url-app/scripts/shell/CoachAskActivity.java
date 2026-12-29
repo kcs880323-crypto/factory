@@ -234,6 +234,7 @@ public class CoachAskActivity extends Activity {
         }
         try {
             if (sr == null) {
+                CoachService.hushStop(); // 1.70 읽는 동안 듣던 마이크를 먼저 놓는다
                 sr = SpeechRecognizer.createSpeechRecognizer(this);
                 sr.setRecognitionListener(new Listener(turn));
             }
@@ -367,7 +368,7 @@ public class CoachAskActivity extends Activity {
             stopListening();
             if (submitted) return;
             if (barGo != null) barGo.setVisibility(View.GONE);
-            if (CoachPolicy.stopTalk(t) && !(CoachService.pcWaitingAnswer() && CoachPc.no(t))) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
+            if (CoachPolicy.stopTalk(t) && !(CoachService.pcWaitingAnswer() && CoachPc.no(t)) || CoachService.justStop(t)) { // '그만'·'됐어'·'고마워' = 이어서 대화 끝
                 submitted = true;
                 CoachService.endTalk();
                 CoachService.dropTask(); // 1.31 하던 일도 여기까지

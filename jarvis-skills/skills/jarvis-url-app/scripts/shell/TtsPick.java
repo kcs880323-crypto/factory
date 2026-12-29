@@ -84,6 +84,12 @@ final class TtsPick {
         return best;
     }
 
+    /** 1.70 한 답을 처음부터 끝까지 같은 목소리로: 폰 안에 또렷한(고음질) 목소리가 있으면 그것을 먼저 — 인터넷 목소리는 읽다가 다른 목소리로 바뀔 수 있다. 없으면 best 그대로. */
+    static Cand steady(List<Cand> list, String want) {
+        Cand in = best(list, want, false), any = best(list, want, true);
+        return in != null && in.quality >= QUALITY_HIGH && (any == null || gender(in.name) >= gender(any.name)) ? in : any;
+    }
+
     /** 1.69 폰 안에서만 소리를 만드는 목소리 (대화·메일 글이 바깥으로 나가지 않게). 여성 먼저, 없으면 있는 것 중 가장 나은 것. 하나도 없으면 null. */
     static Cand inside(List<Cand> list, String want) {
         Cand b = best(list, want, false);

@@ -3040,6 +3040,33 @@ public class CoachTests {
     }
 
     /** 1.69 (연락 창구 d769·8fe3) 답을 소리로 · 손가락 튕기기 · 끝난 일에 붙이지 않기 · 대화 표시 풀기 */
+    private static void v170() {
+        System.out.println("1.70 처음부터 끝까지 같은 목소리 · 말로 끊기");
+        String[][] w = {{"응 알겠어 고마워", "날씨가 맑아요", "알겠어"}, {"그 만", "날씨", "그만"}, {"됐어요", "날씨", "됐어요"}, {"오케이 오케이", "날씨", "오케이"}, {"감사합니다", "날씨", "감사합니다"}, {"멈춰 봐", "날씨", "멈춰"},
+                {"여기까지", "회의는 여기까지 했어요", ""}, {"그만큼 해", "날씨", ""}, {"그만두라고", "날씨", ""}, {"안녕하세요", "날씨", ""}, {"", "", ""}, {null, null, ""}, {"예약이 됐어요 그만", "예약이 됐어요", "그만"}};
+        for (String[] x : w) check("끊는 말 '" + x[0] + "'", CoachHush.word(x[0], x[1]).equals(x[2]), "");
+        for (String t : new String[]{"알겠어 고마워", "응 알겠어 그만", "그만", "이제 됐어", "네, 감사합니다!", "오케이 여기까지", "고마워 자비스"}) check("끊는 말뿐 '" + t + "'", CoachHush.only(t), "");
+        for (String t : new String[]{"됐어?", "다 됐어", "응", "네", "그만 보내", "알겠어 그럼 유튜브 열어 줘", "고마워라고 답장해 줘", "", null}) check("끊는 말뿐이 아님 '" + t + "'", !CoachHush.only(t), "");
+        java.util.List<TtsPick.Cand> l = new java.util.ArrayList<>();
+        l.add(new TtsPick.Cand("ko-kr-x-ism-network", "ko-KR", 500, true, false));
+        check("폰 안 목소리가 없으면 전처럼", TtsPick.steady(l, "ko-KR").name.endsWith("network"), "");
+        l.add(new TtsPick.Cand("ko-kr-x-kob-local", "ko-KR", 300, false, false));
+        check("폰 안 것이 흐리면 전처럼 또렷한 것", TtsPick.steady(l, "ko-KR").name.endsWith("network"), "");
+        l.add(new TtsPick.Cand("ko-kr-x-ism-local", "ko-KR", 400, false, false));
+        check("폰 안에 또렷한 것이 있으면 그것", TtsPick.steady(l, "ko-KR").name.equals("ko-kr-x-ism-local"), "");
+        check("하나도 없으면 null", TtsPick.steady(new java.util.ArrayList<>(), "ko-KR") == null, "");
+        CoachJarvis.Msg m = CoachJarvis.read("{\"type\":\"hushed\",\"word\":\"알겠어\"}");
+        check("hushed", m != null && m.value.equals("알겠어"), "");
+        check("cut", CoachJarvis.read("{\"type\":\"cut\"}") != null, "");
+        m = CoachJarvis.read("{\"type\":\"sound\",\"on\":true,\"own\":true}");
+        check("sound own", m.on && m.own && !CoachJarvis.read("{\"type\":\"sound\",\"on\":true}").own, "");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 500; i++) b.append(i % 10);
+        String js = CoachJarvis.heardJs(b + "\");alert(1)//");
+        check("들은 말은 끝 300자만, 따옴표에 안전하게", js.length() < 600 && js.contains("\\\");alert(1)"), "");
+        check("까닭 말", CoachHush.reason("mic-taken[2]").contains("마이크") && CoachHush.reason("no-korean").contains("한국어") && CoachHush.reason(null) != null, "");
+    }
+
     private static void v169() {
         System.out.println("1.69 답을 소리로 · 손가락 튕기기 · 옛 일에 붙이지 않기 · 대화 표시");
         CoachTalk.Task open = told("웹툰 내려 줘", "■ 멈췄어요."), done = told("유튜브에서 아이유 노래 틀어 줘", "✅ 재생했어요."), ask = told("설정에서 글자 크기 키워 줘", "❓ 어느 메뉴인가요?");
@@ -4999,6 +5026,7 @@ public class CoachTests {
         v166();
         v168();
         v169();
+        v170();
         v128();
         v129();
         v132();

@@ -50,6 +50,13 @@ const {chromium}=require('playwright'),http=require('http'),{execSync}=require('
  await q.evaluate(()=>last.pause());await q.waitForTimeout(50);ok('화면이 스스로 멈춰도 안다',JSON.stringify(on())==='[true,false]',on());
  calls=[];await q.evaluate(async()=>{window.cx=new AudioContext();await cx.resume();const f=cx.createBuffer(1,48000*2,48000);window.sb=cx.createBufferSource();sb.buffer=f;sb.connect(cx.destination);sb.addEventListener('ended',()=>window.sbEnd=performance.now());window.sb0=performance.now();sb.start()});
  await q.evaluate(J.quiet);await q.waitForFunction(()=>window.sbEnd);await q.waitForTimeout(50);ok('WebAudio 로 틀어도 멈춤',await q.evaluate(()=>sbEnd-sb0<1500)&&JSON.stringify(on())==='[true,false]',on());
+ const own=()=>calls.map(x=>JSON.parse(x[1])).filter(x=>x.type==='sound'&&x.on).map(x=>x.own),cut=()=>calls.filter(x=>JSON.parse(x[1]).type==='cut').length;
+ ok('1.70 WebAudio 만 앱이 초점을 잡는 소리',JSON.stringify(own())==='[true]',own());
+ calls=[];await q.evaluate(J.loud);await q.evaluate(()=>beep());await q.waitForFunction(()=>last.ended);await q.waitForTimeout(80);ok('1.70 읽어 주는 소리는 화면이 초점을 잡음, 다 읽은 것은 끊김이 아님',JSON.stringify(own())==='[false]'&&cut()===0,calls);
+ calls=[];await q.evaluate(()=>beep());await q.evaluate(()=>last.pause());await q.waitForTimeout(80);ok('1.70 중간에 멈추면 알린다',cut()===1,calls);
+ calls=[];await q.evaluate(()=>beep());await q.evaluate(J.quiet);await q.waitForTimeout(80);ok('1.70 앱이 멈춘 것은 끊김이 아님',cut()===0,calls);await q.evaluate(J.loud);
+ ok('1.70 들은 말: 함수가 없으면 none',await q.evaluate(J.heard)==='none');
+ await q.evaluate(()=>{window.coachHeard=o=>{window.got=o.text;return /알겠/.test(o.text)}});ok('1.70 들은 말을 넘기고 멈췄는지 안다',await q.evaluate(J.heard)==='true'&&await q.evaluate(()=>got)==='응 "알겠어" 고마워');
  for(const f of q.frames().slice(1)) ok('소리 다리가 안쪽 창에는 없음 '+new URL(f.url()).pathname,await f.evaluate(()=>typeof window.__urlappSound==='undefined'));
  await p.goto('http://127.0.0.1:8732/coach');ok('다른 사이트에는 없음',await p.evaluate(()=>typeof window.CoachHost==='undefined'&&typeof window.urlappGetLocation==='undefined'));
  await b.close();s1.close();s2.close();console.log(bad?'실패 '+bad:'모두 통과');process.exit(bad?1:0)

@@ -72,6 +72,9 @@ final class LivePreview {
     // 1.43 지금 말의 조각 (메인): 엔진이 숨 쉬는 틈에 확정한 글을 모아 두고 엔진을 다시 켠다
     private final CallAudio.Merge merge = new CallAudio.Merge(); // 1.44: 앞말을 지키는 글 모으기
     private int restarts;
+    boolean quick;                               // 1.70 이 앱이 켜진 뒤 한 번 점검을 통과했으면 다시 점검하지 않는다 (코치)
+    private static volatile boolean proven;
+    int maxRestarts = CallAudio.PREVIEW_MAX_RESTARTS; // 1.70 코치의 말로 끊기는 조용한 동안에도 계속 듣는다
     private boolean listeningNow, doneSent;
     private long restartAt;
     private int texts, soft, silent;
@@ -172,6 +175,10 @@ final class LivePreview {
     private void probe() {
         if (dead || sr == null || probeStarted) return;
         probeStarted = true;
+        if (quick && proven) {
+            ready = true;
+            return;
+        }
         Pipe p;
         try {
             p = new Pipe(-1);
@@ -215,6 +222,7 @@ final class LivePreview {
             }
             if (CallAudio.probeRead(p.written(), cap, el, base[0] >= 0 && n >= 0)) {
                 probeEnd(p);
+                proven = true;
                 ready = true;
                 return;
             }
@@ -513,7 +521,7 @@ final class LivePreview {
             finishUtt(p.id, "");
             return;
         }
-        if (restarts >= CallAudio.PREVIEW_MAX_RESTARTS) return; // 말이 끝나면(ended) 모은 글로 끝낸다
+        if (restarts >= maxRestarts) return; // 말이 끝나면(ended) 모은 글로 끝낸다
         ParcelFileDescriptor rd;
         try {
             rd = p.swap();

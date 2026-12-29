@@ -775,6 +775,7 @@ public class CoachService extends AccessibilityService {
                 // 이미 닫힘
             }
             tts = null;
+            unfocusOwn();
         }
         if (planThread != null) planThread.quitSafely();
         net.shutdownNow();
@@ -1782,7 +1783,7 @@ public class CoachService extends AccessibilityService {
             ui(() -> showMessage("👋 네", "필요하실 때 불러 주세요.", true));
             return;
         }
-        if (!fromTip && CoachPolicy.stopTalk(text)) {
+        if (!fromTip && (CoachPolicy.stopTalk(text) || CoachHush.only(text) && !teaching && confirmQ == null && !waitingAnswer() && !pcWaitingAnswer() && (prev == null || !CoachTalk.asked(prev) && !prev.end.matches(".*(\\?|까요|하세요|주세요).*")))) {
             task = null;
             log("길", "그만하기");
             ui(() -> showMessage("👋 알겠어요", "하던 일은 여기까지 할게요.", true));
@@ -7840,6 +7841,7 @@ public class CoachService extends AccessibilityService {
         CoachService s = instance;
         if (s != null && on) {
             s.main.post(s::hushAloud); // 1.69 읽던 소리를 말씀으로 듣지 않게
+            s.main.post(CoachService::hushStop);
             s.aim = null;
             s.aimed = false;
         }
@@ -13890,7 +13892,7 @@ public class CoachService extends AccessibilityService {
                 if (tts == null) return;
                 if (ttsReady) {
                     pickVoice();
-                    if (ttsPending != null) tts.speak(ttsPending, TextToSpeech.QUEUE_FLUSH, null, "coach");
+                    if (ttsPending != null && say(ttsPending)) ownStarts(ttsPending);
                 }
                 ttsPending = null;
                 aloudGo();
@@ -13906,8 +13908,8 @@ public class CoachService extends AccessibilityService {
             pickVoice();
             ttsInside = false;
         }
-        if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach");
-        else ttsPending = text;
+        if (!ttsReady) ttsPending = text;
+        else if (say(text)) ownStarts(text);
     }
 
     // ---------- 1.69 "말로 해 줘"라고 하신 일의 답만 스스로 읽는다 (연락 창구 d769) ----------
@@ -13934,6 +13936,10 @@ public class CoachService extends AccessibilityService {
     }
 
     private void aloudGo() {
+        if (aloudText != null && ttsReady && callRoute() && android.os.SystemClock.elapsedRealtime() - aloudAt < 1_500) { // 1.70 이어폰이 통화용 소리길에서 돌아온 뒤에 (읽다가 소리가 바뀌지 않게)
+            main.postDelayed(this::aloudGo, 150);
+            return;
+        }
         String text = aloudText;
         aloudText = null;
         if (text == null) return;
@@ -13944,10 +13950,210 @@ public class CoachService extends AccessibilityService {
                 ttsInside = false;
             }
             aloudAt = android.os.SystemClock.elapsedRealtime();
-            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach") != TextToSpeech.SUCCESS) no = "폰이 읽지 못함";
+            if (!say(text)) no = "폰이 읽지 못함";
         }
         if (!no.isEmpty()) aloudOn = false;
         log("소리", no.isEmpty() ? "답을 읽어 드림 (" + text.length() + "자" + (aloudIn ? " · 폰 안 목소리" : "") + ")" : "읽지 않음 — " + no);
+        if (no.isEmpty()) ownStarts(text);
+    }
+
+    // ---------- 1.70 읽는 동안: 소리길 기록 · 말로 끊기 (연락 창구 1ffc) ----------
+
+    private Object ownFocus;       // 코치가 스스로 읽는 동안 다른 앱의 음악을 잠깐 줄이는 소리 초점
+
+    /** 답 하나를 한 번에 읽는다. 초점은 말하기 전에 한 번 잡고, 다 읽은 뒤 한 번 놓는다 (연락 창구 4610 — 읽다가 크기가 바뀌지 않게). */
+    private boolean say(String text) {
+        focusOwn();
+        if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach") == TextToSpeech.SUCCESS) return true;
+        if (ownText == null) unfocusOwn();
+        return false;
+    }
+
+    private void focusOwn() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null || ownFocus != null || android.os.Build.VERSION.SDK_INT < 26) return;
+        try {
+            android.media.AudioFocusRequest r = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
+            am.requestAudioFocus(r);
+            ownFocus = r;
+        } catch (RuntimeException ignored) {
+            // 초점 없이도 읽는다
+        }
+    }
+
+    private void unfocusOwn() {
+        Object f = ownFocus;
+        ownFocus = null;
+        android.media.AudioManager am = f == null ? null : (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am != null) am.abandonAudioFocusRequest((android.media.AudioFocusRequest) f);
+    }
+
+    private CoachHush hushing;     // 지금 듣는 것 (말풍선 것이든 코치 것이든 하나)
+    private String ownText;        // 코치가 스스로 읽는 글 (null = 아님)
+    private String route;          // 읽는 동안 살피는 소리길 (null = 살피지 않음)
+    private long readAt;
+
+    static boolean hushOn(Context c) {
+        return prefs(c).getBoolean("hush_on", true);
+    }
+
+    static void setHushOn(Context c, boolean on) {
+        prefs(c).edit().putBoolean("hush_on", on).remove("hush_bad").remove("hush_once").apply();
+        if (!on) hushStop();
+    }
+
+    /** 통화용 소리길인지 (이 앱은 쓰지 않는다 — 폰의 음성 인식이나 다른 앱이 이어폰을 통화용으로 돌려 둔 동안). */
+    private boolean callRoute() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        return am != null && (am.getMode() == android.media.AudioManager.MODE_IN_COMMUNICATION || am.isBluetoothScoOn());
+    }
+
+    /** 지금 소리가 나가는 곳과 소리길 (장치 이름은 적지 않는다). */
+    private String soundRoute() {
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return "모름";
+        StringBuilder b = new StringBuilder();
+        List<android.media.AudioDeviceInfo> to = new ArrayList<>();
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) to = am.getAudioDevicesForAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build());
+        } catch (RuntimeException ignored) {
+            // 모름
+        }
+        for (android.media.AudioDeviceInfo d : to) b.append(b.length() > 0 ? "+" : "").append(CoachHush.device(d.getType()));
+        if (b.length() == 0) b.append("어디로 나가는지 모름");
+        return b.append(am.getMode() == 0 ? " · 보통 소리길" : am.getMode() == 3 ? " · 통화용 소리길" : " · 전화").append(am.isBluetoothScoOn() ? "(블루투스 통화)" : "").toString();
+    }
+
+    /** 읽기 시작: 목소리와 소리길을 적고, 읽는 동안 바뀌면 몇 초에 바뀌었는지 적는다. 읽는 글은 적지 않는다. */
+    static void readingStarts(String voice) {
+        CoachService s = instance;
+        if (s == null) return;
+        s.readAt = android.os.SystemClock.elapsedRealtime();
+        s.route = s.soundRoute();
+        s.log("소리", "읽기 시작 — " + voice + " · " + s.route);
+        s.main.removeCallbacks(s.routeTick);
+        s.main.postDelayed(s.routeTick, 400);
+    }
+
+    static void readingEnds() {
+        CoachService s = instance;
+        if (s == null || s.route == null || s.ownText != null) return; // 코치가 아직 읽는 중이면 그대로 살핀다
+        s.route = null;
+        s.main.removeCallbacks(s.routeTick);
+    }
+
+    private final Runnable routeTick = this::routeCheck;
+
+    private void routeCheck() {
+        if (route == null) return;
+        String now = soundRoute();
+        long t = android.os.SystemClock.elapsedRealtime() - readAt;
+        if (!now.equals(route)) log("소리", String.format(Locale.ROOT, "읽는 중 %.1f초에 소리길이 바뀜: ", t / 1000f) + route + " → " + now);
+        route = now;
+        if (ownText != null && t > 700 && (tts == null || !tts.isSpeaking())) {
+            ownText = null;
+            unfocusOwn();
+            hushStop();
+            readingEnds();
+            return;
+        }
+        main.postDelayed(routeTick, 400);
+    }
+
+    /** 코치가 스스로 읽기 시작함 (시키기 답·🔊 듣기). */
+    private void ownStarts(String text) {
+        ownText = text;
+        String voice = "폰 목소리";
+        try {
+            android.speech.tts.Voice v = tts.getVoice();
+            if (v != null) voice += " " + v.getName() + (v.isNetworkConnectionRequired() ? " (인터넷)" : " (폰 안)");
+        } catch (RuntimeException ignored) {
+            // 이름을 모름
+        }
+        readingStarts(voice);
+        hushStop();
+        hush(this::ownHeard);
+    }
+
+    /** 스스로 읽는 동안 들은 말: 끊는 말이면 멈추고 true. */
+    private boolean ownHeard(String heard) {
+        String w = ownText == null ? "" : CoachHush.word(heard, ownText);
+        if (w.isEmpty()) return false;
+        ownText = null;
+        aloudOn = false;
+        aloudText = null;
+        if (tts != null) tts.stop();
+        unfocusOwn();
+        readingEnds();
+        hushed(w);
+        if (confirmQ == null && !planRunning) endTalk(); // 이어서 듣는 막대도 열지 않는다
+        return true;
+    }
+
+    /** 말로 끊었음 (들은 말 전체는 적지 않는다). */
+    static void hushed(String word) {
+        CoachService s = instance;
+        if (s == null) return;
+        prefs(s).edit().remove("hush_once").apply(); // 잘 되는 폰
+        s.log("소리", "말씀으로 읽기를 멈춤" + (word.isEmpty() ? "" : " ('" + CoachPolicy.cut(word, 12) + "')"));
+    }
+
+    /** 이 폰에서는 읽는 소리를 건드리거나 되지 않음: 두 번 이어지면 일주일 쉰다 (설정을 껐다 켜면 다시 해 본다). 한 번은 우연일 수 있다. */
+    static void hushBad(String why) {
+        CoachService s = instance;
+        if (s == null) return;
+        boolean again = prefs(s).getBoolean("hush_once", false);
+        android.content.SharedPreferences.Editor e = prefs(s).edit().putBoolean("hush_once", !again);
+        if (again) e.putLong("hush_bad", System.currentTimeMillis());
+        e.apply();
+        s.log("소리", "말로 끊기를 쉼 — " + why + (again ? " (또 그래서 일주일 쉼. 설정을 껐다 켜시면 다시 해 봄)" : ""));
+    }
+
+    /** 메인: 읽는 동안 듣기 시작. 못 하는 때면 null. */
+    static CoachHush hush(CoachHush.Ear ear) {
+        CoachService s = instance;
+        if (s == null || !hushOn(s)) return null;
+        long rest = System.currentTimeMillis() - prefs(s).getLong("hush_bad", 0);
+        if (rest >= 0 && rest < 7 * 86_400_000L) return null;
+        hushStop();
+        CoachHush h = new CoachHush(s, ear, new CoachHush.Out() {
+            @Override
+            public void off(String why, boolean bad) {
+                if (bad) hushBad(why);
+                else s.log("소리", "말로 끊기를 쉼 — " + why);
+            }
+
+            @Override
+            public String no() {
+                String b = s.money() ? "금융 앱" : s.pointBlock();
+                return !b.isEmpty() ? b + "에서는 듣지 않음" : s.onCall() ? "전화 중" : s.listening() ? "다른 듣기가 켜짐" : "";
+            }
+
+            @Override
+            public void started() {
+                s.log("소리", "말로 끊기 듣는 중 (폰 몸체 마이크 · 폰 안 인식)");
+            }
+        });
+        s.hushing = h.on() ? h : null;
+        return s.hushing;
+    }
+
+    /** 다른 듣기가 마이크를 쓰기 전에, 또는 읽기가 끝나면. */
+    static void hushStop() {
+        CoachService s = instance;
+        CoachHush h = s == null ? null : s.hushing;
+        if (h == null) return;
+        s.hushing = null;
+        h.stop();
+    }
+
+    /** 1.70 '알겠어 고마워'·'응 알겠어 그만'처럼 끊는 말뿐인지 (코치가 물어본 것의 답이 될 수 있는 때는 아니다. '알겠어'만이면 하던 일은 남긴다). */
+    static boolean justStop(String t) {
+        CoachService s = instance;
+        return s != null && !s.teaching && !s.planRunning && s.confirmQ == null && CoachHush.only(t) && !CoachPolicy.ack(t) && !waitingAnswer() && !pcWaitingAnswer()
+                && (s.task == null || !CoachTalk.asked(s.task) && !s.task.end.matches(".*(\\?|까요|하세요|주세요).*"));
     }
 
     private boolean insideVoice() {
@@ -14049,7 +14255,7 @@ public class CoachService extends AccessibilityService {
         try {
             tts.setLanguage(Locale.KOREAN);
             Map<String, android.speech.tts.Voice> byName = new HashMap<>();
-            TtsPick.Cand best = TtsPick.best(voices(byName), "ko-KR", true);
+            TtsPick.Cand best = TtsPick.steady(voices(byName), "ko-KR"); // 1.70 읽다가 바뀌지 않는 목소리 먼저
             if (best != null && byName.get(best.name) != null) tts.setVoice(byName.get(best.name));
         } catch (RuntimeException ignored) {
             // 엔진 기본 목소리

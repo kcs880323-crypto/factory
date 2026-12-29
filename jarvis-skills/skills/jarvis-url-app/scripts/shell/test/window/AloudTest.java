@@ -40,6 +40,7 @@ public class AloudTest {
         s = CoachService.instance = Robolectric.buildService(CoachService.class).get();
         WindowTest.field(CoachService.class, "wm").set(s, app.getSystemService(Context.WINDOW_SERVICE));
         CoachService.prefs(app).edit().putBoolean("on", true).apply();
+        CoachLog.clear(app);
         java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("showFace");
         m.setAccessible(true);
         m.invoke(s);
@@ -146,5 +147,111 @@ public class AloudTest {
         m.setAccessible(true);
         WindowTest.idle(9000);
         assertFalse((Boolean) m.invoke(s));
+    }
+
+    // ---------- 1.70 처음부터 끝까지 같은 목소리 · 말로 끊기 ----------
+
+    boolean heard(String t) throws Exception {
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("ownHeard", String.class);
+        m.setAccessible(true);
+        return (Boolean) m.invoke(s, t);
+    }
+
+    @Test
+    public void 폰_안에_또렷한_목소리가_있으면_인터넷_목소리로_시작하지_않는다() throws Exception {
+        voice("ko-kr-x-aaa-ism-network", true);
+        voice("ko-kr-x-kob-local", false);
+        s.sayAloud("날씨가 맑아요.", false);
+        ready();
+        assertEquals("ko-kr-x-kob-local", tts().getCurrentVoice().getName());
+        String l = String.join("\n", CoachLog.all(s));
+        assertTrue(l, l.contains("읽기 시작 — 폰 목소리 ko-kr-x-kob-local (폰 안)"));
+        assertFalse("읽는 글은 적지 않는다", l.contains("맑아요"));
+    }
+
+    @Test
+    public void 이어폰이_통화용_소리길에서_돌아온_뒤에_읽는다() throws Exception {
+        voice("ko-kr-x-kob-local", false);
+        android.media.AudioManager am = (android.media.AudioManager) s.getSystemService(Context.AUDIO_SERVICE);
+        s.sayAloud("첫 답", false);
+        ready();
+        tts().clearLastSpokenText();
+        am.setBluetoothScoOn(true);
+        s.sayAloud("날씨가 맑아요.", false);
+        WindowTest.idle(400);
+        assertNull(tts().getLastSpokenText());
+        am.setBluetoothScoOn(false);
+        WindowTest.idle(200);
+        assertEquals("날씨가 맑아요.", tts().getLastSpokenText());
+        tts().clearLastSpokenText();
+        am.setBluetoothScoOn(true);
+        s.sayAloud("비가 와요.", false);
+        WindowTest.idle(2000);
+        assertEquals("안 돌아와도 1.5초 뒤에는 읽는다", "비가 와요.", tts().getLastSpokenText());
+        s.sayAloud("닫으신 답", false);
+        s.hideBalloon();
+        java.lang.reflect.Method m = CoachService.class.getDeclaredMethod("hushAloud");
+        m.setAccessible(true);
+        m.invoke(s);
+        WindowTest.idle(3000);
+        assertEquals("기다리는 사이 닫으시면 읽지 않는다", "비가 와요.", tts().getLastSpokenText());
+    }
+
+    @Test
+    public void 초점은_말하기_전에_한_번_잡고_다_읽은_뒤_한_번_놓는다() throws Exception {
+        voice("ko-kr-x-kob-local", false);
+        org.robolectric.shadows.ShadowAudioManager am = shadowOf((android.media.AudioManager) s.getSystemService(Context.AUDIO_SERVICE));
+        s.sayAloud("날씨가 맑아요. 바람은 약해요.", false);
+        ready();
+        android.media.AudioFocusRequest r = am.getLastAudioFocusRequest().audioFocusRequest;
+        assertEquals(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, r.getFocusGain());
+        assertNull(am.getLastAbandonedAudioFocusRequest());
+        s.sayAloud("이어서 온 답", false);
+        WindowTest.idle(300);
+        assertTrue("읽는 동안 다시 잡지 않는다", r == am.getLastAudioFocusRequest().audioFocusRequest && am.getLastAbandonedAudioFocusRequest() == null);
+        ShadowTextToSpeech.getLastTextToSpeechInstance().stop();
+        WindowTest.idle(2000);
+        assertTrue("다 읽으면 놓는다", r == am.getLastAbandonedAudioFocusRequest());
+    }
+
+    @Test
+    public void 읽는_동안_끊는_말이_들리면_멈춘다() throws Exception {
+        voice("ko-kr-x-kob-local", false);
+        s.sayAloud("회의는 여기까지 정리했어요.", false);
+        ready();
+        assertFalse(heard("회의는"));
+        assertFalse("읽는 글을 다시 들은 것", heard("회의는 여기까지 정리"));
+        assertTrue(on() && !tts().isStopped());
+        assertTrue(heard("회의는 여기까지 응 알겠어 고마워"));
+        assertTrue(!on() && tts().isStopped());
+        assertTrue(String.join("\n", CoachLog.all(s)).contains("말씀으로 읽기를 멈춤 ('알겠어')"));
+        assertFalse("들은 말은 적지 않는다", String.join("\n", CoachLog.all(s)).contains("고마워"));
+        assertFalse("멈춘 뒤에는 아무 일 없음", heard("그만"));
+        assertTrue("폰 안 인식이 없는 폰에서는 까닭을 적고 쉰다", String.join("\n", CoachLog.all(s)).contains("말로 끊기를 쉼 — "));
+    }
+
+    @Test
+    public void 말로_끊기를_끄거나_이_폰에서_안_되면_듣지_않는다() throws Exception {
+        CoachService.setHushOn(s, false);
+        assertNull(CoachService.hush(t -> true));
+        assertFalse(String.join("\n", CoachLog.all(s)).contains("말로 끊기"));
+        CoachService.setHushOn(s, true);
+        CoachService.hushBad("시험");
+        assertEquals("한 번은 우연일 수 있다", 0, CoachService.prefs(s).getLong("hush_bad", 0));
+        CoachService.hushBad("시험");
+        String l = String.join("\n", CoachLog.all(s));
+        assertNull(CoachService.hush(t -> true));
+        assertEquals("쉬는 동안은 조용히", l, String.join("\n", CoachLog.all(s)));
+        CoachService.setHushOn(s, true);
+        assertNull(CoachService.hush(t -> true));
+        assertFalse("다시 켜시면 다시 해 본다", l.equals(String.join("\n", CoachLog.all(s))));
+    }
+
+    @Test
+    public void 다_듣고_하신_끊는_말은_새_일로_시키지_않는다() throws Exception {
+        assertTrue(CoachService.justStop("응 알겠어 그만") && CoachService.justStop("그만 여기까지"));
+        assertFalse(CoachService.justStop("다 됐어") || CoachService.justStop("그만큼 내려 줘") || CoachService.justStop("그만 듣고 음악 틀어 줘"));
+        WindowTest.field(CoachService.class, "task").set(s, new CoachTalk.Task("설정 열어 줘", "❓ 이대로 할까요?", System.currentTimeMillis(), true));
+        assertFalse("여쭤본 것의 답일 수 있다", CoachService.justStop("응 알겠어 그만") || CoachService.justStop("오케이 충분해"));
     }
 }

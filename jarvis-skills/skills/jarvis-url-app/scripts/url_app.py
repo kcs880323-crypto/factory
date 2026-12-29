@@ -4574,7 +4574,7 @@ def cmd_selftest(args):
                                                                                    "PhotoCleanActivity", "CoachLog", "CoachMemo", "CoachIdea", "CoachCancel",
                                                                                    "CoachEye", "CoachCam", "CoachPrivate", "CoachTurn", "CoachHand", "CoachBox", "CoachFind", "CoachRead",
                                                                                    "CoachJarvis", "CoachJarvisWeb", "CoachJarvisActivity", "CoachJarvisGo",
-                                                                                   "CoachFloat", "CoachFloatActivity", "CoachEar"))
+                                                                                   "CoachFloat", "CoachFloatActivity", "CoachEar", "CoachHush", "LivePreview"))
                   and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachFloatActivity")) is not None
                   and ".float\"" in block(mfco, "app.jarvis.urlapp.CoachFloatActivity")
                   and b"jarvis_bubble_float" in dexco and b"coachFloat" in dexco

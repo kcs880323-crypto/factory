@@ -467,12 +467,12 @@ public class FloatTest {
         assertFalse(web().real.getSettings().getMediaPlaybackRequiresUserGesture());
         assertEquals("다 들은 뒤에는 소리가 난다", 0, quiet());
         assertNull(shadowOf(am).getLastAudioFocusRequest());
-        post("{\"type\":\"sound\",\"on\":true}");
+        post("{\"type\":\"sound\",\"on\":true,\"own\":true}");
         android.media.AudioFocusRequest r = shadowOf(am).getLastAudioFocusRequest().audioFocusRequest;
         assertEquals("음악은 줄이기만", android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, r.getFocusGain());
         post("{\"type\":\"sound\",\"on\":false}");
         idle(200);
-        post("{\"type\":\"sound\",\"on\":true}");
+        post("{\"type\":\"sound\",\"on\":true,\"own\":true}");
         idle(2000);
         assertNull("문장 사이에는 그대로", shadowOf(am).getLastAbandonedAudioFocusRequest());
         post("{\"type\":\"mic\"}");
@@ -501,6 +501,54 @@ public class FloatTest {
         assertTrue(help());
         say("이어서 하나만");
         assertEquals(0, quiet());
+    }
+
+    @Test
+    public void 읽어_주는_소리는_화면이_초점을_잡으니_앱은_잡지_않는다() throws Exception { // 1.70 첫 문장만 작게 들리던 것
+        android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(android.content.Context.AUDIO_SERVICE);
+        talk();
+        post("{\"type\":\"sound\",\"on\":true,\"own\":false}");
+        idle(1000);
+        assertNull(shadowOf(am).getLastAudioFocusRequest());
+        int n = web().scripts.size();
+        am.setMode(android.media.AudioManager.MODE_RINGTONE);
+        idle(400);
+        assertTrue("벨이 울리면 멈춘다", web().scripts.subList(n, web().scripts.size()).contains(CoachJarvis.quietJs(true)));
+        assertEquals("그 뒤에는 다시 날 수 있게", 0, quiet());
+        n = web().scripts.size();
+        idle(2000);
+        assertEquals(n, web().scripts.size());
+        am.setMode(android.media.AudioManager.MODE_NORMAL);
+        post("{\"type\":\"sound\",\"on\":true,\"own\":false}");
+        post("{\"type\":\"sound\",\"on\":false,\"own\":false}");
+        n = web().scripts.size();
+        am.setMode(android.media.AudioManager.MODE_RINGTONE);
+        idle(2000);
+        assertEquals("소리가 끝나면 살피지 않는다", n, web().scripts.size());
+    }
+
+    @Test
+    public void 말풍선이_읽는_동안_소리길을_적고_바뀌면_몇_초인지_적는다() throws Exception {
+        android.media.AudioManager am = (android.media.AudioManager) app.getSystemService(android.content.Context.AUDIO_SERVICE);
+        talk();
+        post("{\"type\":\"state\",\"value\":\"thinking\"}");
+        assertFalse(String.join("\n", CoachLog.all(app)).contains("읽기 시작"));
+        post("{\"type\":\"state\",\"value\":\"speaking\"}");
+        post("{\"type\":\"state\",\"value\":\"speaking\"}");
+        String l = String.join("\n", CoachLog.all(app));
+        assertEquals(l, 2, l.split("읽기 시작 — 말풍선", -1).length);
+        assertTrue(l, l.contains("보통 소리길"));
+        assertTrue("화면에 그 함수가 있는지 먼저 묻는다", web().scripts.contains("typeof window.coachHeard"));
+        am.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
+        idle(900);
+        assertTrue(String.join("\n", CoachLog.all(app)), String.join("\n", CoachLog.all(app)).contains("초에 소리길이 바뀜: "));
+        post("{\"type\":\"state\",\"value\":\"idle\"}");
+        l = String.join("\n", CoachLog.all(app));
+        am.setMode(android.media.AudioManager.MODE_NORMAL);
+        idle(2000);
+        assertEquals("다 읽은 뒤에는 살피지 않는다", l, String.join("\n", CoachLog.all(app)));
+        post("{\"type\":\"hushed\",\"word\":\"알겠어\"}");
+        assertTrue(String.join("\n", CoachLog.all(app)).contains("말씀으로 읽기를 멈춤 ('알겠어')"));
     }
 
     // ---------- 다시 묻기 · 닫기 ----------

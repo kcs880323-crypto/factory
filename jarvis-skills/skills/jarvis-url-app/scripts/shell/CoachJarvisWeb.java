@@ -103,7 +103,8 @@ final class CoachJarvisWeb {
         live = null;
         if (w == null) return;
         w.cancelBox();
-        w.sound(false);
+        w.state("");
+        w.sound(false, false);
         w.page = null;
         w.act = null;
         w.detachView();
@@ -149,27 +150,32 @@ final class CoachJarvisWeb {
         if (quiet == on) return;
         quiet = on;
         js(CoachJarvis.quietJs(on), null);
-        if (on) sound(false);
+        if (!on) return;
+        state("");
+        sound(false, false);
     }
 
     private final Runnable unfocus = this::dropFocus;
 
-    /** 화면에서 소리가 나기 시작함·끝남: 다른 앱의 음악을 잠깐 줄였다가 돌려놓는다. */
-    private void sound(boolean on) {
+    /**
+     * 화면에서 소리가 나기 시작함·끝남.
+     * 1.70 (찰스님 "처음에는 연하게 얘기하다가 몇 초 지나면 톤이 바뀌어"): 읽어 주는 소리(audio)는 웹 화면이 스스로 소리 초점을 잡는다.
+     * 그런데 앱도 따로 잡아서, 앱이 나중에 잡힌 때에는 웹 화면이 '양보하라'는 뜻으로 알고 첫 문장만 제 소리를 줄였다.
+     * 그래서 웹 화면이 잡지 않는 소리(own)일 때만 앱이 잡는다. 전화가 오면 멈추는 것은 그대로 (소리가 나는 동안 살핀다).
+     */
+    private void sound(boolean on, boolean own) {
         MAIN.removeCallbacks(unfocus);
-        if (!on) {
+        MAIN.removeCallbacks(calls);
+        if (on && !quiet) MAIN.postDelayed(calls, 300);
+        if (!on || !own) {
             if (focus != null) MAIN.postDelayed(unfocus, 700); // 문장 사이의 짧은 틈에 음악이 들썩이지 않게
             return;
         }
         if (focus != null || quiet) return;
         android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am == null) return;
-        // 웹 화면이 스스로 초점을 가져가는 것은 그대로 두고, 전화(벨·통화)일 때만 멈춘다
         android.media.AudioManager.OnAudioFocusChangeListener l = change -> {
-            if (change < 0 && CallAudio.phoneCall(am.getMode())) {
-                js(CoachJarvis.quietJs(true), null);
-                js(CoachJarvis.quietJs(quiet), null);
-            }
+            if (change < 0) callStop();
         };
         try {
             if (android.os.Build.VERSION.SDK_INT >= 26) {
@@ -186,6 +192,71 @@ final class CoachJarvisWeb {
         } catch (RuntimeException ignored) {
             // 초점 없이도 소리는 난다
         }
+    }
+
+    private final Runnable calls = new Runnable() {
+        @Override
+        public void run() {
+            if (live != CoachJarvisWeb.this || quiet || callStop()) return;
+            MAIN.postDelayed(this, 300);
+        }
+    };
+
+    /** 전화(벨·통화)일 때만 화면의 소리를 멈춘다. */
+    private boolean callStop() {
+        android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null || !CallAudio.phoneCall(am.getMode())) return false;
+        js(CoachJarvis.quietJs(true), null);
+        js(CoachJarvis.quietJs(quiet), null);
+        return true;
+    }
+
+    // ---------- 1.70 읽는 동안 말로 끊기 (CoachHush) ----------
+
+    private CoachHush hush;
+    private boolean speaking;
+
+    /** 화면이 읽는 중(state=speaking)이면 듣고, 다른 상태가 오면 그만 듣는다. */
+    private void state(String now) {
+        boolean s = now.equals("speaking") && !quiet;
+        if (s == speaking) return;
+        speaking = s;
+        if (s) {
+            CoachService.readingStarts("말풍선 · PC 자비스 목소리");
+            hear();
+        } else {
+            hushOff();
+            CoachService.readingEnds();
+        }
+    }
+
+    private void hear() {
+        js("typeof window.coachHeard", r -> { // 화면에 그 함수가 있을 때만
+            if (!speaking || quiet || hush != null || live != this || r == null || !r.contains("function")) return;
+            hush = CoachService.hush(text -> {
+                js(CoachJarvis.heardJs(text), v -> {
+                    if (v != null && v.contains("true")) hushOff();
+                });
+                return false;
+            });
+        });
+    }
+
+    private void hushOff() {
+        CoachHush h = hush;
+        hush = null;
+        if (h != null) h.stop();
+    }
+
+    /** 읽던 소리가 갑자기 멈췄는데 화면은 아직 읽는 중이라고 한다: 폰 안 인식이 소리를 가로챈 것이면 이 기능을 쉰다 (읽는 소리가 먼저다). */
+    private void cut() {
+        CoachHush h = hush;
+        if (h == null || !h.fresh()) return;
+        MAIN.postDelayed(() -> {
+            if (hush != h || !speaking || quiet) return;
+            hushOff();
+            CoachService.hushBad("폰 안 인식이 켜질 때 읽는 소리가 멈춤");
+        }, 500);
     }
 
     @SuppressWarnings("deprecation") // 안드로이드 7 의 방식
@@ -250,7 +321,17 @@ final class CoachJarvisWeb {
             if (m != null) MAIN.post(() -> {
                 if (live != CoachJarvisWeb.this) return;
                 if (m.type.equals("sound")) {
-                    sound(m.on);
+                    sound(m.on, m.own);
+                    return;
+                }
+                if (m.type.equals("cut")) {
+                    cut();
+                    return;
+                }
+                if (m.type.equals("state")) state(m.value);
+                if (m.type.equals("hushed")) {
+                    hushOff();
+                    CoachService.hushed(m.value);
                     return;
                 }
                 if (m.type.equals("size")) size = m;

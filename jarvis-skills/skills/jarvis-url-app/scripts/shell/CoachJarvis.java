@@ -229,12 +229,13 @@ final class CoachJarvis {
     static String soundJs(String origin, String token) {
         return "(function(){try{if(window.top!==window)return;}catch(e){return;}"
                 + "if(location.origin!==" + quote(bare(origin)) + "||window.__urlappSound)return;"
-                + "var r=window." + RAW + ",k=" + quote(token) + ",q=false,on=false,live=[],P=window.HTMLMediaElement&&HTMLMediaElement.prototype,S=window.AudioBufferSourceNode&&AudioBufferSourceNode.prototype;"
-                + "function tell(){var n=live.length>0;if(n===on)return;on=n;try{r.post(k,JSON.stringify({type:'sound',on:n}));}catch(e){}}"
+                + "var r=window." + RAW + ",k=" + quote(token) + ",q=false,on='',live=[],P=window.HTMLMediaElement&&HTMLMediaElement.prototype,S=window.AudioBufferSourceNode&&AudioBufferSourceNode.prototype;"
+                + "function tell(){var n=live.length>0,o=!!S&&live.some(function(x){return x instanceof AudioBufferSourceNode;}),s=n+' '+o;if(s===on||!n&&!on)return;on=n?s:'';try{r.post(k,JSON.stringify({type:'sound',on:n,own:o}));}catch(e){}}"
                 + "function add(x){if(live.indexOf(x)<0)live.push(x);tell();}"
                 + "function del(x){var i=live.indexOf(x);if(i>=0)live.splice(i,1);tell();}"
                 + "function hush(x){try{if(x.pause)x.pause();else x.stop();}catch(e){}}"
                 + "function see(e){var x=e.target;if(!P||!(x instanceof HTMLMediaElement))return;"
+                + "if(e.type==='pause'&&!x.ended&&!q&&live.indexOf(x)>=0)try{r.post(k,JSON.stringify({type:'cut'}));}catch(z){}"
                 + "if(e.type==='playing'||e.type==='volumechange'){if(x.paused||x.ended||x.muted)del(x);else if(q)hush(x);else add(x);}else del(x);}"
                 + "var E=['playing','volumechange','pause','ended','error','emptied'];"
                 + "E.forEach(function(t){document.addEventListener(t,see,true);});"
@@ -247,6 +248,12 @@ final class CoachJarvis {
 
     static String quietJs(boolean quiet) {
         return "(function(){try{if(window.__urlappSound)window.__urlappSound(" + quiet + ");}catch(e){}})()";
+    }
+
+    /** 1.70 읽는 동안 폰 안에서 들은 말을 화면에 넘긴다 (끊는 말인지는 화면이 정한다). "true" = 화면이 읽기를 멈춤, "none" = 화면에 그 함수가 없음. */
+    static String heardJs(String text) {
+        String t = text.length() > 300 ? text.substring(text.length() - 300) : text;
+        return "(function(){try{if(typeof window.coachHeard!=='function')return 'none';return window.coachHeard({text:" + quote(t) + "})===true?'true':'';}catch(e){return '';}})()";
     }
 
     // ---------- 1.59 말풍선이 부탁하는 '누르는 일' (mission) ----------
@@ -273,6 +280,7 @@ final class CoachJarvis {
         String app = "", pkg = "";    // 1.58 url: 그 앱의 주소와 이름 (없을 수 있다)
         float height, grip;           // 1.58 size: 카드 높이 · 끌 수 있는 윗줄 (CSS px)
         boolean mini, on;             // 1.58 size: 접힘 · typing: 글 쓰는 중
+        boolean own;                  // 1.70 sound: 소리 초점을 앱이 잡아 줘야 하는 소리 (웹 화면이 스스로 잡지 않는 것)
     }
 
     static Msg read(String json) {
@@ -302,6 +310,7 @@ final class CoachJarvis {
                     m.pkg = o.optString("package", "").trim();
                     return m.value.isEmpty() || m.value.length() > CoachPolicy.GOAL_MAX ? null : m; // 잘린 주소로 보내지 않게
                 case "sound": // 1.59 소리가 나기 시작함·끝남 (soundJs)
+                    m.own = o.optBoolean("own", false);
                 case "typing":
                     m.on = o.optBoolean("on", false);
                     return m;
@@ -311,6 +320,10 @@ final class CoachJarvis {
                 case "done":
                     m.value = m.ok ? "" : o.optString("error", "");
                     return m;
+                case "hushed": // 1.70 들은 말로 화면이 읽기를 멈춤
+                    m.value = CoachPolicy.cut(o.optString("word", ""), 20);
+                    return m;
+                case "cut": // 1.70 읽던 소리가 중간에 멈춤 (soundJs)
                 case "ready":
                 case "asked":
                 case "mic":

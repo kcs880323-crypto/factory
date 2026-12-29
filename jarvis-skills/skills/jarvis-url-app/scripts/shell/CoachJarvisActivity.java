@@ -489,6 +489,7 @@ public class CoachJarvisActivity extends Activity implements CoachJarvisWeb.Page
         if (fresh) killMic();
         try {
             if (sr == null) {
+                CoachService.hushStop(); // 1.70 읽는 동안 듣던 마이크를 먼저 놓는다
                 sr = SpeechRecognizer.createSpeechRecognizer(this);
                 sr.setRecognitionListener(new Listener(no));
             }
