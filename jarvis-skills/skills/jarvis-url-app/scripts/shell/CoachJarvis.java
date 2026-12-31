@@ -71,6 +71,15 @@ final class CoachJarvis {
         return (h < 0 ? u : u.substring(0, h)) + "&max=" + max + (h < 0 ? "" : u.substring(h));
     }
 
+    static final long RESUME_MS = 180_000;
+
+    /** 1.71 새로 여는 화면인데 답 창을 닫은 지 3분 안이면 앞의 대화를 이어서 (연락 창구 994f). left = 닫은 때 (0 = 모름). */
+    static String resume(String url, long left, long now) {
+        if (left <= 0 || now < left || now - left > RESUME_MS || url.contains("resume=")) return url;
+        int h = url.indexOf('#');
+        return (h < 0 ? url : url.substring(0, h)) + (url.contains("?") ? "&" : "?") + "resume=1" + (h < 0 ? "" : url.substring(h));
+    }
+
     private static String origin(String url) {
         try {
             URI u = new URI(url.trim());

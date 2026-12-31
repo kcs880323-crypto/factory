@@ -71,11 +71,37 @@ public class WatchAskJob extends JobService {
         PersistableBundle b = p.getExtras();
         final String node = b.getString("node", ""), id = b.getString("id", ""), q = b.getString("q", "");
         final Context ctx = getApplicationContext();
-        ask(ctx, q, TIMEOUT_MS, (ok, text) -> {
+        Done done = (ok, text) -> {
             WatchBridge.send(ctx, node, "/urlapp/answer", reply(id, ok, text));
             jobFinished(p, false);
-        });
+        };
+        new Thread(() -> { // 1.52 앱을 여는 일이면 폰의 자비스 코치가 바로 한다 (코치가 없거나 꺼져 있으면 바로 예전 길)
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            String a = null;
+            try {
+                a = phone(ctx, q);
+            } catch (Throwable ignored) {
+                // 예전 길로
+            }
+            final String said = a;
+            final long left = Math.max(20_000, TIMEOUT_MS - (android.os.SystemClock.elapsedRealtime() - t0));
+            MAIN.post(() -> {
+                if (said != null) done.answer(true, said);
+                else ask(ctx, q, left, done);
+            });
+        }, "watch-phone").start();
         return true;
+    }
+
+    /** 1.52 (연락 창구 994f): 앱 제어로 알아들은 말이면 코치에 넘기고 할 답. 아니면 null. */
+    static String phone(Context ctx, String q) throws Exception {
+        if (q == null || q.trim().isEmpty() || q.length() > MAX_QUESTION) return null;
+        String st = CoachLink.state(ctx);
+        if (!CoachLink.can(st)) return null;
+        CallService.Resp r = CallService.post(ctx, "/api/mobile_coach/command", new JSONObject().put("text", q.trim()).toString(), 4000, 6000);
+        if (r.code != 200) return null;
+        JSONObject o = new JSONObject(r.body), cmd = o.optBoolean("matched") ? o.optJSONObject("command") : null;
+        return cmd == null || CoachLink.talk(st, q, cmd) ? null : CoachLink.give(ctx, cmd, "");
     }
 
     @Override

@@ -136,7 +136,13 @@ public class GoalMain {
             for (int i = 0; i < n.length(); i++) if (n.getJSONObject(i).optString("text").equals(word) && !n.getJSONObject(i).optBoolean("editable")) c.put("target_id", n.getJSONObject(i).optString("id"));
             a.put(c);
         }
-        else if (t.contains("YouTube 검색")) a.put(act("type_text", "YouTube 검색", word));
+        else if (t.contains("YouTube 검색")) {
+            JSONObject c = act("type_text", "YouTube 검색", word); // 1.71 typeask 확인이 필요한 글 넣기 · typeauto 몇 초 안내 뒤
+            if (mode0.contains("typea")) c.put("confirm_required", true).put("confirm_reason", mode0.contains("typeask") ? "이 칸은 한 번 여쭐게요." : "");
+            if (mode0.contains("typeauto")) c.put("auto_after", 3);
+            if (!String.valueOf(b.opt("can")).contains("type_confirm")) phone.ev.add("⚠ can 에 type_confirm 이 없음");
+            a.put(c);
+        }
         else if (t.contains("최근 본 검색어")) a.put(act("type_text", "", word)); // 앞에 넣은 글이 남아 있음
         else {
             a.put(act("click", "검색", "").put("target_id", "menu_item_view"));
@@ -393,6 +399,7 @@ public class GoalMain {
                     } else {
                         Thread.sleep(think);
                         JSONObject q = new JSONObject(new String(in, StandardCharsets.UTF_8));
+                        if (mode.contains("n90") && q.optJSONArray("nodes") != null) f.ev.add("칸 " + q.optJSONArray("nodes").length());
                         if (q.optBoolean("no_external_ai")) f.ev.add("PC: 바깥 AI 금지 표시");
                         out = plan(q).put("source", mode.contains("leak") ? "nvidia" : "claude").toString();
                     }
@@ -419,9 +426,21 @@ public class GoalMain {
                     JSONObject g = new JSONObject().put("name", d.equals("집") ? "우리 집" : d.equals("가온커피") ? "가온커피 부산서면점" : d.contains("엉뚱") ? "무지개주유소" : d).put("address", "서울 가상구 가상로 1").put("lat", 37.497942).put("lng", 127.027621);
                     JSONObject rt = new JSONObject().put("mode", "car").put("start", new JSONObject().put("name", "서울역").put("lat", 37.55).put("lng", 126.97)).put("goal", g).put("duration_min", 25);
                     if (mode.contains("many")) rt.put("candidates", new JSONArray().put(new JSONObject(g.toString()).put("name", "가온커피 문정점").put("lat", 37.48)).put(new JSONObject(g.toString()).put("name", "가온커피 장지점").put("lat", 37.47)));
+                    if (d.contains("들러서") || d.contains("거쳐서")) { // 1.71 들를 곳 (연락 창구 5d4b): via·legs·kakao_app, 못 찾으면 여쭙는 말
+                        String[] w = d.split(" (들러서|거쳐서) ");
+                        g.put("name", w[w.length - 1].equals("집") ? "우리 집" : w[w.length - 1]);
+                        JSONArray via = new JSONArray();
+                        for (int i = 0; i < w.length - 1; i++) via.put(new JSONObject().put("name", w[i]).put("address", "서울 강남구 가상로 " + (i + 1)).put("lat", 37.51 + i / 100.0).put("lng", 127.05));
+                        if (!mode.contains("oldpc")) rt.put("via", via).put("kakao_app", mode.contains("noapp") ? "" : "kakaomap://route?sp=37.55,126.97&vp=37.51,127.05&ep=37.5,127.1&by=CAR");
+                        if (w[0].equals("어린이집")) {
+                            out = "{\"error\":\"어느 ‘어린이집’에 들를까요? 이름이나 동네를 같이 말씀해 주세요.\"}";
+                            code[0] = 404;
+                        } else out = new JSONObject().put("route", rt).toString();
+                    } else {
                     boolean no = d.contains("없는") || d.equals("집") && !q.contains("origin=");
                     out = no ? "{\"error\":\"자동차 경로를 찾지 못했어요.\"}" : new JSONObject().put("route", rt).toString();
                     if (no) code[0] = 404;
+                    }
                 } else if (p.endsWith("/status")) out = "{\"mobile_coach\":{\"enabled\":true" + (mode.contains("safe") ? ",\"chat_no_external_ai\":true" : "") + "}}";
             } catch (Exception e) {
                 if (mode.contains("broken")) code[0] = 500;
@@ -479,6 +498,7 @@ public class GoalMain {
             ((android.content.Context) svc).getSharedPreferences("urlapp_coach", 0).edit().putString("learn_recipes", new JSONArray().put(new JSONObject().put("way", way).put("goal", way ? "팔로우하기" : ig ? "팔로우 자동" : "편지 보기 자동")
                     .put("pkg", pk).put("label", "앱").put("at", System.currentTimeMillis()).put("steps", st)).toString()).apply();
         }
+        if (mode.contains("n90")) ((android.content.Context) svc).getSharedPreferences("urlapp_coach", 0).edit().putInt("nodes_max", 90).apply(); // 1.71
         if (mode.contains("noeyes")) {
             Method m = cs.getDeclaredMethod("setEyes", android.content.Context.class, boolean.class);
             m.setAccessible(true);

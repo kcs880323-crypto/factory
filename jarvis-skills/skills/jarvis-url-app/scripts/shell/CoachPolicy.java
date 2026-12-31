@@ -23,6 +23,28 @@ final class CoachPolicy {
     }
 
     static final int MAX_NODES = 60;       // 한 화면에서 보내는 노드 수
+    static final int TOP_NODES = 90;       // 1.71 시키신 일에서, PC 자비스가 받을 수 있다고 알린 때만 (찰스님 승인 2026-12-31)
+
+    /** 1.71 PC 자비스가 알린 칸 수 (/status 의 nodes_max). 없거나 이상하면 60 — 더 보내면 서버가 뒤(화면 아래쪽 단추)를 잘라 버린다. */
+    static int nodesMax(JSONObject status) {
+        JSONObject m = status == null ? null : status.optJSONObject("mobile_coach");
+        Object v = status == null ? null : status.opt("nodes_max");
+        if (v == null && m != null) v = m.opt("nodes_max");
+        return v instanceof Integer ? Math.max(MAX_NODES, Math.min(TOP_NODES, (Integer) v)) : MAX_NODES;
+    }
+
+    /** 1.71 type_text 확인 카드의 글. field = 칸 이름 (모르면 빈 글). */
+    static String typeAsk(String field, String text, String reason) {
+        String f = cut(field == null ? "" : field.replaceAll("\\s+", " ").trim(), 40), t = text.length() > 200 ? text.substring(0, 200) + "…" : text;
+        return (reason == null || reason.isEmpty() ? "" : reason + "\n\n") + (f.isEmpty() ? "이 칸에 " : "'" + f + "' 칸에 ") + "이 글을 넣을까요?\n“" + t + "”";
+    }
+
+    /** 1.71 서버가 자동으로 넣어도 된다고 했어도(auto_after) 확인 카드로 여쭐 까닭 (빈 글 = 몇 초 안내 뒤). marks = 칸 이름·설명. */
+    static String typeNo(Action a, String pkg, String app, String marks) {
+        if (a == null || a.autoAfter <= 0) return "표시 없음";
+        if (lower(pkg).isEmpty() || sensitive(pkg, app) || talkApp(pkg, app)) return "대화·메일·전화·금융 앱";
+        return handOnly(marks) || GUARDED.matcher(marks == null ? "" : marks).find() ? "손으로만 하실 칸" : "";
+    }
     static final int TEXT_MAX = 80;        // 노드 글자 길이
     static final int MAX_STEPS = 20;       // 시키기 한 번에 서버에 묻는 횟수 (1.26: 10 → 20, 제자리면 전처럼 먼저 멈춤)
     static final int MAX_ACTIONS = 5;      // 한 번의 답에서 실행하는 동작 수

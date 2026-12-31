@@ -41,9 +41,63 @@ final class CoachRoute {
         boolean maybe;        // 1.49 '골목 안채 안내해 줘' — 그런 곳이 정말 있을 때만 길안내
         Place to, start;
         final List<Place> asked = new ArrayList<>();
+        final List<Place> via = new ArrayList<>(); // 1.71 들를 곳 (PC 가 찾아 준 차례대로)
+        String app = "";      // 1.71 들를 곳까지 든 카카오맵 주소 (PC 가 만든 것)
+        String fill = "";     // 1.71 어딘지 여쭌 말 ('어린이집') — 다음 말씀으로 그 자리만 바꾼다
+        String say = "";      // 1.71 PC 가 여쭌 말
     }
 
     private CoachRoute() {
+    }
+
+    // ---------- 1.71 들를 곳 ('코엑스 들러서 집까지 길안내해 줘', 연락 창구 5d4b) ----------
+
+    private static final String STOP = "(?:들러서?|들렀다가?|들렸다가?|들르고|들렸?러서|거쳐서?|경유해서?|경유하고|찍고|갔다가)";
+    private static final Pattern VIA = Pattern.compile("(?<=\\S) ?" + STOP + "(?=\\s+\\S)");
+    /** '집에 가는 길에 코엑스 들러서 안내해 줘'·'집까지 코엑스 들러서 길안내해 줘' = 도착지를 먼저 말씀하신 것. */
+    private static final Pattern GOAL_FIRST = Pattern.compile("^(.{1,30}?)(?:(?:까지|으로|로|에)? ?가는 ?길에|까지|으로|로) (.{1,40} ?" + STOP + ") ((?:길 ?안내|길 ?찾|안내|경로|내비|네비|가 ?줘|가자|데려).*)$");
+
+    static boolean stops(String dest) {
+        return dest != null && VIA.matcher(dest).find();
+    }
+
+    /** 마지막으로 가실 곳 ('코엑스 들러서 집' → '집'). */
+    static String goalOf(String dest) {
+        Matcher m = VIA.matcher(dest);
+        int at = 0;
+        while (m.find()) at = m.end();
+        return dest.substring(at).trim();
+    }
+
+    /** PC 가 아는 말로 (들렀다가·거쳐·경유 → 들러서·거쳐서·경유해서). */
+    private static String stopWords(String dest) {
+        return dest.replaceAll("(?<=\\S) ?(?:들러|들렀다가?|들렸다가?|들르고|들렸?러서)(?=\\s+\\S)", " 들러서").replaceAll("(?<=\\S) ?거쳐(?=\\s+\\S)", " 거쳐서")
+                .replaceAll("(?<=\\S) ?(?:경유|경유하고)(?=\\s+\\S)", " 경유해서").replaceAll("\\s+", " ").trim();
+    }
+
+    private static final Pattern APP_URL = Pattern.compile("kakaomap://route\\?[\\w.,=&-]{5,600}");
+
+    /** PC 가 준 카카오맵 주소. 모양이 다르거나 들를 곳이 없으면 빈 글. 출발지를 말씀하지 않으셨으면 떼어 내 지금 계신 곳에서 출발한다 (PC 는 폰이 어디 있는지 몰라 집으로 볼 수 있다). */
+    static String appUrl(String s, boolean from) {
+        String u = s == null ? "" : s.trim();
+        if (!APP_URL.matcher(u).matches() || !u.contains("vp=")) return "";
+        return from ? u : u.replaceFirst("([?&])sp=[^&]*(&|$)", "$1").replaceAll("[?&]$", "");
+    }
+
+    /** '코엑스·약국 들러 ' (없으면 빈 글). */
+    static String stopLine(Nav n) {
+        StringBuilder b = new StringBuilder();
+        for (Place p : n.via) b.append(b.length() == 0 ? "" : " → ").append(p.name);
+        return b.length() == 0 ? "" : b.append(" 들러 ").toString();
+    }
+
+    private static final Pattern QUOTED = Pattern.compile("[‘'\"“]([^’'\"”]{1,30})[’'\"”]");
+
+    /** PC 가 "어느 ‘어린이집’에 들를까요?" 하고 되물었으면 말씀하신 글에 든 그 이름. */
+    static String unsure(String dest, String error) {
+        Matcher m = QUOTED.matcher(error == null ? "" : error);
+        while (m.find()) if (!m.group(1).trim().isEmpty() && dest.contains(m.group(1).trim())) return m.group(1).trim();
+        return "";
     }
 
     // ---------- 말 읽기 ----------
@@ -95,6 +149,8 @@ final class CoachRoute {
     /** 길안내를 시키신 말이면 어디로·어디서·무엇을 타고, 아니면 null (있던 길로). */
     static Nav parse(String text) {
         String t = tidy(text == null ? "" : text);
+        Matcher first = GOAL_FIRST.matcher(t);
+        if (first.matches()) t = first.group(2) + " " + first.group(1) + "까지 " + first.group(3);
         if (t.isEmpty() || t.length() > 80 || !WANT.matcher(t).find()) return null;
         boolean booked = BOOKED.matcher(t).find();
         if (booked) t = tidy(BOOKED.matcher(t).replaceAll(" 거기"));
@@ -117,10 +173,12 @@ final class CoachRoute {
         String d = place(head, n);
         boolean placey = head.matches(".*\\S까지( 좀| 한번| 빨리| 지금)?$") || to && (PLACEY.matcher(d).find() || HERE.matcher(d).matches() || THERE.matcher(d).matches())
                 || word.matches("가는.*|어떻게.*") && PLACEY.matcher(d).find();
-        n.maybe = plain && !strong && !kakao && !placey && d.length() >= 2 && d.length() <= 20 && d.split(" ").length <= 4 && !NOT_PLACE.matcher(d).find();
+        boolean stops = stops(d);
+        if (stops) d = stopWords(d);
+        n.maybe = plain && !strong && !kakao && !placey && d.length() >= 2 && (stops || d.length() <= 20 && d.split(" ").length <= 4) && !NOT_PLACE.matcher(d).find();
         if (!strong && !kakao && !(drive && !d.isEmpty()) && !placey && !n.maybe) return null; // '설정 안내해 줘'·'이 일을 어떻게 가야 해'
         if (d.isEmpty() && !strong) return null; // '내비 켜 줘' 는 앱 열기
-        if (d.length() > 40) return null;
+        if (d.length() > (stops ? 78 : 40)) return null;
         n.go = plain || drive || t.contains("안내") || word.startsWith("데려");
         n.dest = d;
         settle(n);
@@ -169,6 +227,10 @@ final class CoachRoute {
         if (THERE.matcher(n.dest).matches()) n.point = "there";
         else if (HERE.matcher(n.dest).matches()) n.point = "here";
         if (!n.point.isEmpty()) n.dest = "";
+        if (stops(n.dest)) { // '근처 주유소 들러서 집' 은 근처 찾기가 아니다
+            n.open = false;
+            return;
+        }
         Matcher m = NEAR.matcher(n.dest);
         if (m.find()) {
             String left = tidy(m.replaceFirst(" "));
@@ -216,6 +278,11 @@ final class CoachRoute {
         n.go = p.go;
         n.from = p.from;
         String d = place(s, n);
+        if (!p.fill.isEmpty() && !d.isEmpty() && d.length() <= 30 && !stops(d) && !d.matches("응|어|네|예|그래|좋아|됐어|아니|아냐|싫어|몰라|취소|그냥|고마워|알겠어|오케이")) { // 1.71 여쭌 그 자리만 바꾼다
+            n.dest = p.dest.replace(p.fill, d.contains(p.fill) || !d.matches(".*(점|역|동|구|쪽|근처)") ? d : d + " " + p.fill);
+            n.from = p.from;
+            return n;
+        }
         if (d.isEmpty() || d.length() > 30 || d.matches("응|어|네|예|그래|좋아|됐어|아니|아냐|싫어|몰라|취소|그냥|고마워|알겠어|오케이")) return null;
         n.dest = !p.brand.isEmpty() && !flat(d).contains(flat(p.brand)) && d.matches(fix ? ".*점" : ".*(점|역|동|구|쪽|근처)") ? p.brand + " " + d : d;
         settle(n);
@@ -231,6 +298,8 @@ final class CoachRoute {
         n.near = p.near;
         n.to = p.to;
         n.start = p.start;
+        n.via.addAll(p.via);
+        n.app = p.app;
         return n;
     }
 
@@ -266,7 +335,7 @@ final class CoachRoute {
         return "/api/route/lookup?destination=" + enc(dest) + (from.isEmpty() ? "" : "&origin=" + enc(from)) + "&mode=car&candidates=1";
     }
 
-    private static final Pattern LOOKUP = Pattern.compile("/api/route/lookup\\?destination=[0-9A-Za-z%._-]{1,600}(&origin=[0-9A-Za-z%._-]{1,600})?&mode=car&candidates=1");
+    private static final Pattern LOOKUP = Pattern.compile("/api/route/lookup\\?destination=[0-9A-Za-z%._-]{1,760}(&origin=[0-9A-Za-z%._-]{1,600})?&mode=car&candidates=1");
 
     static boolean allowed(String path) {
         return LOOKUP.matcher(path).matches();

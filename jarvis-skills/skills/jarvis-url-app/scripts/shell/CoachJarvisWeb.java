@@ -90,8 +90,13 @@ final class CoachJarvisWeb {
         w.ctx.setBaseContext(a);
         w.detachView();
         w.web.onResume();
-        if (fresh) w.web.loadUrl(url);
+        if (fresh) w.web.loadUrl(CoachJarvis.resume(url, CoachService.prefs(a).getLong("jarvis_left", 0), System.currentTimeMillis()));
         return w;
+    }
+
+    /** 1.71 보시던 답 창이 닫힌 때 (앱이 새로 켜져도 3분 안이면 이어지게). */
+    private void left() {
+        if (loaded && failed.isEmpty()) CoachService.prefs(ctx).edit().putLong("jarvis_left", System.currentTimeMillis()).apply();
     }
 
     static boolean alive() {
@@ -105,6 +110,7 @@ final class CoachJarvisWeb {
         w.cancelBox();
         w.state("");
         w.sound(false, false);
+        if (w.page != null) w.left();
         w.page = null;
         w.act = null;
         w.detachView();
@@ -120,6 +126,7 @@ final class CoachJarvisWeb {
         if (page != p) return; // 새 창이 이미 가져감
         cancelBox();
         quiet(true); // 1.59 닫으면 소리도 멈춘다
+        left();
         page = null;
         act = null;
         detachView();

@@ -1381,6 +1381,26 @@ final class CallAudio {
         return askBody(text, session, null);
     }
 
+    /** 1.52: phone = 폰의 자비스 코치가 앱 제어를 받을 수 있음 (서버가 mobile_command 로 답할 수 있다). */
+    static String askBody(String text, String session, JSONObject geo, boolean phone) {
+        String b = askBody(text, session, geo);
+        try {
+            return phone ? new JSONObject(b).put("mobile_control_capable", true).toString() : b;
+        } catch (Exception e) {
+            return b;
+        }
+    }
+
+    /** 1.52: 답에 든 앱 제어 일 (없으면 null). */
+    static JSONObject askCommand(String json) {
+        try {
+            JSONObject o = new JSONObject(json == null ? "" : json);
+            return o.has("ok") && !o.optBoolean("ok", true) ? null : o.optJSONObject("mobile_command");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 1.49: geo {lat, lon, accuracy} 가 있으면 같이 (길찾기·위치 단서가 있는 질문 — LocationOnce.forQuestion). */
     static String askBody(String text, String session, JSONObject geo) {
         JSONObject o = new JSONObject();

@@ -2063,7 +2063,14 @@ public class CallService extends Service {
     static Ask askServer(Context ctx, String text, String session) {
         JSONObject g = locationBuilt(ctx) ? LocationOnce.forQuestion(ctx, text) : null; // 1.49: 길찾기·위치 질문만
         lastGeo = g == null ? "" : LocationOnce.note(g);
-        Resp r = post(ctx, "/api/urlapp/ask", CallAudio.askBody(text, session, LocationOnce.geoOf(g)), ASK_CONNECT_MS, ASK_READ_MS);
+        String phone = CoachLink.state(ctx); // 1.52 폰의 자비스 코치가 켜져 있으면 앱 제어도 (연락 창구 994f)
+        Resp r = post(ctx, "/api/urlapp/ask", CallAudio.askBody(text, session, LocationOnce.geoOf(g), CoachLink.can(phone)), ASK_CONNECT_MS, ASK_READ_MS);
+        JSONObject cmd = r.code == 200 ? CallAudio.askCommand(r.body) : null;
+        if (cmd != null) {
+            String a = CoachLink.talk(phone, text, cmd) ? null : CoachLink.give(ctx, cmd, CallAudio.askText(r.body));
+            if (a != null) return new Ask(true, 200, a);
+            r = post(ctx, "/api/urlapp/ask", CallAudio.askBody(text, session, LocationOnce.geoOf(g)), ASK_CONNECT_MS, ASK_READ_MS); // 못 넘기면 예전처럼 대화로
+        }
         if (r.code == 200) {
             String a = CallAudio.askText(r.body);
             if (!a.isEmpty()) return new Ask(true, 200, a);

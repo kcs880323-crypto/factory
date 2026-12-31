@@ -3040,6 +3040,67 @@ public class CoachTests {
     }
 
     /** 1.69 (연락 창구 d769·8fe3) 답을 소리로 · 손가락 튕기기 · 끝난 일에 붙이지 않기 · 대화 표시 풀기 */
+    /** 1.71 들를 곳 · 90칸 · 입력 전 확인 · 답 창 이어 열기 · 워치와 이어폰에서 넘기기. */
+    private static void v171() throws Exception {
+        System.out.println("1.71 들를 곳 · 90칸 · 입력 전 확인 · 이어 열기 · 넘기기");
+        String[][] w = {{"코엑스 들러서 집까지 길안내해 줘", "코엑스 들러서 집", ""}, {"스타벅스 거쳐서 회사로 길안내해 줘", "스타벅스 거쳐서 회사", ""},
+                {"근처 주유소 들러서 집까지 안내해 줘", "근처 주유소 들러서 집", ""}, {"약국 찍고 집까지 길안내", "약국 찍고 집", ""}, {"코엑스 경유해서 집 가는 길 안내해 줘", "코엑스 경유해서 집", ""},
+                {"집에 가는 길에 코엑스 들러서 안내해 줘", "코엑스 들러서 집", ""}, {"집까지 코엑스 들렀다가 길안내해 줘", "코엑스 들러서 집", ""},
+                {"회사에서 코엑스 들러 집까지 카카오맵으로 안내해 줘", "코엑스 들러서 집", "회사"}, {"코엑스 들렀다 약국 거쳐 집까지 길안내", "코엑스 들러서 약국 거쳐서 집", ""},
+                {"강남역까지 길안내해 줘", "강남역", ""}, {"집까지 길안내해 줘", "집", ""}};
+        for (String[] x : w) {
+            CoachRoute.Nav n = CoachRoute.parse(x[0]);
+            check("들를 곳 '" + x[0] + "'", n != null && n.dest.equals(x[1]) && n.from.equals(x[2]) && !n.near, n == null ? "null" : n.dest + " / " + n.from + " / " + n.near);
+            String at = CoachRoute.lookup(n.dest, n.from);
+            check("PC 에 물을 수 있는 주소", CoachRoute.allowed(at), at);
+        }
+        for (String t : new String[]{"학교 들러서 서류 떼는 방법 안내해 줘", "배달앱 들러서 쿠폰 확인해 줘", "코엑스 들러서 집에 가자고 카톡 보내 줘"}) check("길안내 아님 '" + t + "'", CoachRoute.parse(t) == null, "");
+        check("마지막 곳", CoachRoute.goalOf("코엑스 들러서 약국 거쳐서 집").equals("집") && CoachRoute.goalOf("집").equals("집") && !CoachRoute.stops("집"), "");
+        String u = "kakaomap://route?sp=37.1,127.1&vp=37.2,127.2&ep=37.3,127.3&by=CAR";
+        check("출발지를 말씀 안 하셨으면 지금 계신 곳에서", CoachRoute.appUrl(u, false).equals("kakaomap://route?vp=37.2,127.2&ep=37.3,127.3&by=CAR") && CoachRoute.appUrl(u, true).equals(u), CoachRoute.appUrl(u, false));
+        for (String s : new String[]{"", null, "intent://route?vp=1,2", "kakaomap://open?vp=1,2", "kakaomap://route?ep=1,2&by=CAR", u + "#x", u + " y", "https://a.b/?vp=1"}) check("다른 모양의 주소는 안 연다", CoachRoute.appUrl(s, true).isEmpty(), String.valueOf(s));
+        CoachRoute.Nav p = CoachRoute.parse("어린이집 들러서 집까지 길안내해 줘");
+        p.fill = CoachRoute.unsure(p.dest, "어느 ‘어린이집’에 들를까요? 이름을 말씀해 주세요.");
+        p.open = true;
+        check("여쭌 곳", p.fill.equals("어린이집") && CoachRoute.unsure(p.dest, "어느 ‘약국’요?").isEmpty() && CoachRoute.unsure(p.dest, null).isEmpty(), p.fill);
+        check("그 자리만 바꿈", CoachRoute.follow("햇살어린이집", p).dest.equals("햇살어린이집 들러서 집") && CoachRoute.follow("문정동", p).dest.equals("문정동 어린이집 들러서 집"), "");
+        for (String s : new String[]{"취소", "아니", "고마워"}) check("답이 아닌 말 " + s, CoachRoute.follow(s, p) == null || !CoachRoute.follow(s, p).dest.contains(s), "");
+
+        check("칸 수: 알리지 않으면 60", CoachPolicy.nodesMax(null) == 60 && CoachPolicy.nodesMax(new JSONObject()) == 60 && CoachPolicy.nodesMax(new JSONObject("{\"mobile_coach\":{\"enabled\":true}}")) == 60, "");
+        check("칸 수: 90까지만", CoachPolicy.nodesMax(new JSONObject("{\"nodes_max\":90}")) == 90 && CoachPolicy.nodesMax(new JSONObject("{\"mobile_coach\":{\"nodes_max\":80}}")) == 80
+                && CoachPolicy.nodesMax(new JSONObject("{\"nodes_max\":500}")) == 90 && CoachPolicy.nodesMax(new JSONObject("{\"nodes_max\":10}")) == 60 && CoachPolicy.nodesMax(new JSONObject("{\"nodes_max\":\"90\"}")) == 60, "");
+        JSONArray many = new JSONArray();
+        List<String[]> raw = new ArrayList<>();
+        StringBuilder big = new StringBuilder();
+        while (big.length() < 500) big.append("가나다 라마바 사아자 ");
+        for (int i = 0; i < 90; i++) {
+            many.put(CoachPolicy.node("n" + i, i + " " + big, i + " 설명 " + big, "android.widget.TextView", false, false, false, 0, i, 9, i + 1));
+            raw.add(new String[]{i + " " + big, i + " 설명 " + big});
+        }
+        int sum = 0;
+        JSONArray ml = CoachPolicy.longer(many, raw, true);
+        for (int i = 0; i < ml.length(); i++) sum += ml.optJSONObject(i).optString("text").length() + ml.optJSONObject(i).optString("desc").length();
+        check("90칸이어도 화면 전체 8,000자 안", ml.length() == 90 && sum <= 8000, sum + "자");
+
+        CoachPolicy.Action a = CoachPolicy.action(new JSONObject("{\"type\":\"type_text\",\"text\":\"안녕\",\"confirm_required\":true,\"auto_after\":3}"));
+        check("입력 전 확인", a.confirmRequired && a.autoAfter == 3 && CoachPolicy.typeAsk("검색", "안녕", "").equals("'검색' 칸에 이 글을 넣을까요?\n“안녕”") && CoachPolicy.typeAsk("", "안녕", "까닭").startsWith("까닭\n\n이 칸에"), "");
+        check("몇 초 안내 뒤 입력", CoachPolicy.typeNo(a, "com.example.shop", "가게", "검색어 입력").isEmpty(), "");
+        for (String[] x : new String[][]{{"com.kakao.talk", "카카오톡", "메시지"}, {"com.google.android.gm", "Gmail", "제목"}, {"com.samsung.android.dialer", "전화", "번호"}, {"viva.republica.toss", "토스", "금액"}, {"com.example.shop", "가게", "비밀번호 확인"}, {"com.example.shop", "가게", "결제 금액"}})
+            check("자동으로 넣지 않음 " + x[1] + " " + x[2], !CoachPolicy.typeNo(a, x[0], x[1], x[2]).isEmpty(), "");
+
+        String o = "https://pc.example/coach?theme=dark&can=mission,speak";
+        check("3분 안에 다시 열면 이어서", CoachJarvis.resume(o, 1000, 60_000).equals(o + "&resume=1") && CoachJarvis.resume(o + "#x", 1000, 181_000).equals(o + "&resume=1#x"), "");
+        check("3분이 지났거나 처음이면 그대로", CoachJarvis.resume(o, 1000, 181_001).equals(o) && CoachJarvis.resume(o, 0, 5).equals(o) && CoachJarvis.resume(o, 9, 5).equals(o), "");
+
+        check("통화: 코치가 있을 때만 앱 제어 표시", CallAudio.askBody("ㄱ", "s", null, false).equals(CallAudio.askBody("ㄱ", "s", null)) && new JSONObject(CallAudio.askBody("ㄱ", "s", null, true)).optBoolean("mobile_control_capable"), "");
+        check("답에 든 일", CallAudio.askCommand("{\"ok\":true,\"text\":\"열게요\",\"mobile_command\":{\"kind\":\"app_control\"}}") != null && CallAudio.askCommand("{\"ok\":true,\"text\":\"맑아요\"}") == null && CallAudio.askCommand("x") == null, "");
+        JSONObject app = new JSONObject("{\"kind\":\"app_control\",\"goal\":\"유튜브 열어 줘\"}"), kt = new JSONObject("{\"kind\":\"kakao_send\"}");
+        check("잠겨 있을 때 알아보는 일은 말로", CoachLink.talk("locked", "네이버에서 환율 검색해 줘", app) && !CoachLink.talk("ok", "네이버에서 환율 검색해 줘", app) && !CoachLink.talk("locked", "유튜브 열어 줘", app) && !CoachLink.talk("locked", "카톡으로 확인했어 보내 줘", kt), "");
+        check("넘긴 뒤 할 말", CoachLink.reply("ok", "열게요").equals("열게요") && CoachLink.reply("locked", "x").contains("잠금") && CoachLink.reply("busy", "x").contains("다른 일") && CoachLink.reply("off", "x") == null && CoachLink.reply("no", "x") == null, "");
+        check("짝인 앱만", CoachLink.pair("a.b.coach", "a.b") && !CoachLink.pair("a.b.coach", "a.c") && !CoachLink.pair("a.b.coach", null) && !CoachLink.pair("a.b.coach", "a.b.coach") && !CoachLink.pair("a.b", "a.b"), "");
+        check("못 받는 코치면 예전대로", !CoachLink.can("off") && !CoachLink.can("no") && CoachLink.can("ok") && CoachLink.can("locked") && CoachLink.can("busy"), "");
+    }
+
     private static void v170() {
         System.out.println("1.70 처음부터 끝까지 같은 목소리 · 말로 끊기");
         String[][] w = {{"응 알겠어 고마워", "날씨가 맑아요", "알겠어"}, {"그 만", "날씨", "그만"}, {"됐어요", "날씨", "됐어요"}, {"오케이 오케이", "날씨", "오케이"}, {"감사합니다", "날씨", "감사합니다"}, {"멈춰 봐", "날씨", "멈춰"},
@@ -5027,6 +5088,7 @@ public class CoachTests {
         v168();
         v169();
         v170();
+        v171();
         v128();
         v129();
         v132();

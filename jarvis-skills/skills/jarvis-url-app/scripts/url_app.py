@@ -1192,6 +1192,20 @@ def manifest_xml(app_id, cleartext, orientation, widget=False, cards=None, widge
                       '\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />')
         queries = (queries.replace("\n    </queries>", launcher_q + "\n    </queries>") if queries
                    else "\n    <queries>" + launcher_q + "\n    </queries>")
+    # 1.71/1.52 (연락 창구 994f): 워치·이어폰 통화에서 시킨 앱 제어를 짝인 코치 앱(<앱 id>.coach)에 넘긴다. 코치 쪽 제공자는 이름과 서명이 맞는 짝만 받는다.
+    if coach and app_id.endswith(".coach"):
+        mate = app_id[:-len(".coach")]
+        card_parts += f"""
+        <provider
+            android:name="app.jarvis.urlapp.CoachLink"
+            android:authorities="{app_id}.link"
+            android:exported="true" />"""
+    else:
+        mate = f"{app_id}.coach" if (watch or call_mode) and not coach else ""
+    if mate:
+        mate_q = f'\n        <package android:name="{mate}" />'
+        queries = (queries.replace("\n    </queries>", mate_q + "\n    </queries>") if queries
+                   else "\n    <queries>" + mate_q + "\n    </queries>")
     # 호출어 앱의 네이티브 라이브러리(Vosk·JNA)는 설치할 때 풀어 둔다 (APK 안에 압축해 넣으므로)
     native_attr = '\n        android:extractNativeLibs="true"' if hotword else ""
     # --coach (1.2, 찰스님 "자비스 코치 앱 여니까 자비스만 열리는데?"): 앱 아이콘은 코치 화면(CoachSettingsActivity)을 바로 연다.
@@ -4574,7 +4588,7 @@ def cmd_selftest(args):
                                                                                    "PhotoCleanActivity", "CoachLog", "CoachMemo", "CoachIdea", "CoachCancel",
                                                                                    "CoachEye", "CoachCam", "CoachPrivate", "CoachTurn", "CoachHand", "CoachBox", "CoachFind", "CoachRead",
                                                                                    "CoachJarvis", "CoachJarvisWeb", "CoachJarvisActivity", "CoachJarvisGo",
-                                                                                   "CoachFloat", "CoachFloatActivity", "CoachEar", "CoachHush", "LivePreview"))
+                                                                                   "CoachFloat", "CoachFloatActivity", "CoachEar", "CoachHush", "CoachLink", "LivePreview"))
                   and re.search(no_exp_co, block(mfco, "app.jarvis.urlapp.CoachFloatActivity")) is not None
                   and ".float\"" in block(mfco, "app.jarvis.urlapp.CoachFloatActivity")
                   and b"jarvis_bubble_float" in dexco and b"coachFloat" in dexco
