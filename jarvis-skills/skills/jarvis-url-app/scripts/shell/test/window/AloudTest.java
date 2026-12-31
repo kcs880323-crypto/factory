@@ -233,18 +233,31 @@ public class AloudTest {
     @Test
     public void 말로_끊기를_끄거나_이_폰에서_안_되면_듣지_않는다() throws Exception {
         CoachService.setHushOn(s, false);
-        assertNull(CoachService.hush(t -> true));
+        java.util.List<String> off = new java.util.ArrayList<>();
+        assertNull(CoachService.hush(t -> true, off::add));
+        assertEquals("[off]", off.toString());
+        assertEquals("", CoachService.hushNote(s));
         assertFalse(String.join("\n", CoachLog.all(s)).contains("말로 끊기"));
         CoachService.setHushOn(s, true);
         CoachService.hushBad("시험");
         assertEquals("한 번은 우연일 수 있다", 0, CoachService.prefs(s).getLong("hush_bad", 0));
         CoachService.hushBad("시험");
+        java.util.List<String> told = new java.util.ArrayList<>();
+        assertNull(CoachService.hush(t -> true, told::add));
         String l = String.join("\n", CoachLog.all(s));
+        assertTrue("1.72 말없이 쉬지 않는다", l.contains("말로 끊기는 쉬는 중 — 시험") && told.toString().equals("[resting]"));
         assertNull(CoachService.hush(t -> true));
-        assertEquals("쉬는 동안은 조용히", l, String.join("\n", CoachLog.all(s)));
+        assertEquals("같은 말을 되풀이해 적지는 않는다", l, String.join("\n", CoachLog.all(s)));
+        String note = CoachService.hushNote(s);
+        assertTrue(note, note.contains("쉬는 중") && note.contains("시험") && note.contains("껐다 켜시면"));
+        CoachService.prefs(s).edit().putInt("hush_ver", -1).apply();
+        assertEquals("1.72 업데이트하신 뒤에는 다시 해 본다", 0, CoachService.hushRest(s));
+        CoachService.hushBad("새 판");
+        assertTrue("새 판의 첫 번째는 우연일 수 있다", CoachService.prefs(s).getBoolean("hush_once", false));
         CoachService.setHushOn(s, true);
         assertNull(CoachService.hush(t -> true));
         assertFalse("다시 켜시면 다시 해 본다", l.equals(String.join("\n", CoachLog.all(s))));
+        assertTrue("폰 안 인식이 없는 까닭이 설정에 보인다", CoachService.hushNote(s).contains("듣지 못했어요 — "));
     }
 
     @Test

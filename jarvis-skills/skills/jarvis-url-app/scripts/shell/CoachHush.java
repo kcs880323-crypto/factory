@@ -30,6 +30,18 @@ final class CoachHush {
         /** 메인: 듣지 못하게 됨 (까닭은 우리말). rest = 이 폰의 인식 성질이라 며칠 쉬는 것이 나음. */
         void off(String why, boolean rest);
 
+        /** 메인: off 바로 앞에, 화면에 알릴 짧은 까닭 (1.72: no_model·mic_busy·screen·off·error). */
+        default void code(String code) {
+        }
+
+        /** 메인 (1.72): 소리는 들어오는데 글이 한 번도 안 나옴 (계속 듣기는 한다). */
+        default void deaf(int secs) {
+        }
+
+        /** 메인 (1.72): 그만 들음. 들은 시간·말소리가 난 시간(초)과 글이 나온 횟수만 (들은 말은 아니다). */
+        default void ended(int secs, int loud, int texts) {
+        }
+
         /** 듣는 스레드: 지금 들으면 안 되는 까닭 (금융·비밀번호·잠금 화면, 전화, 다른 듣기). 없으면 "". */
         String no();
 
@@ -84,6 +96,24 @@ final class CoachHush {
         }
     }
 
+    /** 폰 안 한국어 인식 상태 (LivePreview.check 의 답) → 보여 드릴 말. 준비됐거나 모르면 "". */
+    static String korean(String k) {
+        switch (k) {
+            case "supported":
+                return "📥 폰 안 한국어 인식이 아직 없어서 말로 끊기가 안 돼요. 아래 '받기'를 누르시면 돼요 (와이파이 권해요).";
+            case "pending":
+                return "⏳ 폰이 한국어 인식을 받는 중이에요. 다 받으면 말로 끊기가 돼요.";
+            case "none":
+                return "⚠ 이 폰의 폰 안 인식에는 한국어가 없어서 말로 끊기가 안 돼요.";
+            case "sdk":
+                return "⚠ 안드로이드 13부터 돼요.";
+            case "unavailable":
+                return "⚠ 이 폰에는 폰 안 음성 인식이 없어서 말로 끊기가 안 돼요.";
+            default:
+                return "";
+        }
+    }
+
     // ---------- 듣기 ----------
 
     private static final int RATE = CallAudio.RATE, FRAME = CallAudio.FRAME;
@@ -94,6 +124,8 @@ final class CoachHush {
     private volatile long startAt = android.os.SystemClock.elapsedRealtime(); // 인식이나 마이크를 켠 때
     private volatile boolean on = true;
     private volatile AudioRecord rec;
+    private volatile int texts;      // 1.72 글이 나온 횟수
+    static final int DEAF_S = 6;     // 말소리가 이만큼(초) 났는데 글이 하나도 없으면 알린다
 
     /** 메인에서 만들면 바로 듣기를 준비한다 (처음 한 번은 점검하느라 1~3초). 못 하면 off 를 한 번 부른다. */
     CoachHush(Context c, Ear ear, Out out) {
@@ -104,18 +136,20 @@ final class CoachHush {
                 : Build.VERSION.SDK_INT < 33 ? "안드로이드 13부터 됨" : !LivePreview.possible(c) ? "폰 안 음성 인식이 없음" : "";
         if (!no.isEmpty()) {
             on = false;
+            out.code(no.startsWith("마이크") ? "off" : "no_model");
             out.off(no, false);
             return;
         }
         pv = new LivePreview(c, new LivePreview.Sink() {
             @Override
             public void text(int id, String text, int pieces, String lengths) {
+                if (!text.isEmpty()) texts++; // 메인에서만
                 if (on && !text.isEmpty() && CoachHush.this.ear.heard(text)) stop();
             }
 
             @Override
             public void failed(String why) {
-                fail(reason(why), why != null && why.matches("(mic-taken|not-reading|audio).*"));
+                fail(code(why), reason(why), why != null && why.matches("(mic-taken|not-reading|audio).*"));
             }
 
             @Override
@@ -145,6 +179,12 @@ final class CoachHush {
         }
     }
 
+    /** 1.72 화면(window.coachEar)에 알릴 짧은 까닭. */
+    static String code(String why) {
+        String w = why == null ? "" : why;
+        return w.matches("(no-korean|sdk|unavailable).*") ? "no_model" : w.startsWith("mic-taken") ? "mic_busy" : "error";
+    }
+
     boolean on() {
         return on;
     }
@@ -169,14 +209,19 @@ final class CoachHush {
         pv = null;
     }
 
-    private void fail(String why, boolean rest) {
+    private void fail(String code, String why, boolean rest) {
         if (!on) return;
         stop();
+        out.code(code);
         out.off(why, rest);
     }
 
-    private void later(String why) {
-        post(() -> fail(why, false));
+    private void later(String code, String why) {
+        post(() -> fail(code, why, false));
+    }
+
+    private static String noCode(String no) {
+        return no.startsWith("전화") || no.startsWith("다른 듣기") ? "mic_busy" : "screen";
     }
 
     private static void post(Runnable r) {
@@ -194,15 +239,17 @@ final class CoachHush {
         AcousticEchoCanceler aec = null;
         LivePreview.Pipe pipe = null;
         LivePreview p = pv;
+        int frames = 0, loud = 0;
+        boolean deaf = false;
         try {
             AudioDeviceInfo mic = body(c);
             if (mic == null) {
-                later("폰 몸체 마이크를 못 찾음");
+                later("error", "폰 몸체 마이크를 못 찾음");
                 return;
             }
             String no = out.no();
             if (!no.isEmpty()) {
-                later(no);
+                later(noCode(no), no);
                 return;
             }
             while (on && p != null && !p.ready()) Thread.sleep(50); // 인식이 준비된 뒤에 마이크를 연다 (안 되는 폰이면 마이크 표시도 켜지지 않는다)
@@ -210,7 +257,7 @@ final class CoachHush {
             int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             r = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, CallAudio.recordBufferBytes(min));
             if (r.getState() != AudioRecord.STATE_INITIALIZED || !r.setPreferredDevice(mic)) {
-                later("마이크를 열지 못함");
+                later("mic_busy", "마이크를 열지 못함");
                 return;
             }
             try {
@@ -226,9 +273,11 @@ final class CoachHush {
             LivePreview.ownChanged();
             rec = r;
             if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                later("마이크가 켜지지 않음");
+                later("mic_busy", "마이크가 켜지지 않음");
                 return;
             }
+            // 1.72: 폰의 '지금 녹음' 목록에 우리 녹음이 오른 뒤에 인식을 켠다. 목록이 조금 늦게 바뀌면 우리 마이크를 인식이 따로 연 마이크로 잘못 세어 쉬어 버린다
+            for (int i = 0; i < 25 && on && r.getActiveRecordingConfiguration() == null; i++) Thread.sleep(20);
             pipe = p.begin(1, null);
             post(() -> {
                 if (on) out.started();
@@ -237,22 +286,22 @@ final class CoachHush {
             for (int n = 0; on; n++) {
                 int got = r.read(b, 0, FRAME);
                 if (got <= 0) {
-                    if (on) later("마이크가 끊김");
+                    if (on) later("mic_busy", "마이크가 끊김");
                     return;
                 }
                 if (n == 10) { // 소리가 들어오기 시작한 뒤에야 어느 마이크인지 안다
                     AudioDeviceInfo d = r.getRoutedDevice();
                     if (d != null && d.getType() != AudioDeviceInfo.TYPE_BUILTIN_MIC) {
-                        later("폰 몸체 마이크가 아닌 것이 잡힘");
+                        later("mic_busy", "폰 몸체 마이크가 아닌 것이 잡힘");
                         return;
                     }
                     if (Build.VERSION.SDK_INT >= 29 && r.getActiveRecordingConfiguration() != null && r.getActiveRecordingConfiguration().isClientSilenced()) {
-                        later("폰이 뒤에서 듣는 것을 막음");
+                        later("mic_busy", "폰이 뒤에서 듣는 것을 막음");
                         return;
                     }
                 }
                 if (n % 50 == 49 && !(no = out.no()).isEmpty()) { // 1초마다: 금융 앱으로 옮기셨거나 전화가 왔으면 바로 끈다
-                    later(no);
+                    later(noCode(no), no);
                     return;
                 }
                 if (pipe == null) return;
@@ -263,12 +312,22 @@ final class CoachHush {
                     o[i * 2] = (byte) b[i];
                     o[i * 2 + 1] = (byte) (b[i] >> 8);
                 }
-                pipe.put(o, sum / got > 250L * 250L);
+                boolean voice = sum / got > 250L * 250L;
+                pipe.put(o, voice);
+                frames++;
+                if (voice) loud++;
+                if (!deaf && texts == 0 && loud >= DEAF_S * 50) {
+                    deaf = true;
+                    int secs = loud / 50;
+                    post(() -> {
+                        if (on) out.deaf(secs);
+                    });
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
-            later("마이크 오류 (" + e.getClass().getSimpleName() + ")");
+            later("error", "마이크 오류 (" + e.getClass().getSimpleName() + ")");
         } finally {
             rec = null;
             if (pipe != null) pipe.close();
@@ -277,6 +336,8 @@ final class CoachHush {
                 r.release();
                 LivePreview.ownChanged();
             }
+            int secs = frames / 50, talk = loud / 50;
+            if (frames > 0) post(() -> out.ended(secs, talk, texts));
         }
     }
 }

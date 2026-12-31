@@ -3128,6 +3128,16 @@ public class CoachTests {
         check("까닭 말", CoachHush.reason("mic-taken[2]").contains("마이크") && CoachHush.reason("no-korean").contains("한국어") && CoachHush.reason(null) != null, "");
     }
 
+    private static void v172() {
+        System.out.println("1.72 말로 끊기가 안 되는 까닭을 드러내기");
+        check("화면에 알릴 까닭", CoachHush.code("no-korean").equals("no_model") && CoachHush.code("unavailable").equals("no_model") && CoachHush.code("mic-taken[2]").equals("mic_busy")
+                && CoachHush.code("not-reading").equals("error") && CoachHush.code(null).equals("error"), "");
+        check("듣기 시작", CoachJarvis.earJs("").contains("window.coachEar({on:true})"), CoachJarvis.earJs(""));
+        check("못 들음", CoachJarvis.earJs("resting").contains("{on:false,why:\"resting\"}") && CoachJarvis.earJs("resting").contains("typeof window.coachEar==='function'"), "");
+        check("받을 수 있을 때만 받기 안내", CoachHush.korean("supported").contains("받기") && !CoachHush.korean("none").contains("'받기'")
+                && CoachHush.korean("installed").isEmpty() && CoachHush.korean("unknown").isEmpty(), "");
+    }
+
     private static void v169() {
         System.out.println("1.69 답을 소리로 · 손가락 튕기기 · 옛 일에 붙이지 않기 · 대화 표시");
         CoachTalk.Task open = told("웹툰 내려 줘", "■ 멈췄어요."), done = told("유튜브에서 아이유 노래 틀어 줘", "✅ 재생했어요."), ask = told("설정에서 글자 크기 키워 줘", "❓ 어느 메뉴인가요?");
@@ -5089,6 +5099,7 @@ public class CoachTests {
         v169();
         v170();
         v171();
+        v172();
         v128();
         v129();
         v132();

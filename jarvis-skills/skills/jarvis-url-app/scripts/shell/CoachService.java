@@ -14142,7 +14142,7 @@ public class CoachService extends AccessibilityService {
     }
 
     static void setHushOn(Context c, boolean on) {
-        prefs(c).edit().putBoolean("hush_on", on).remove("hush_bad").remove("hush_once").apply();
+        prefs(c).edit().putBoolean("hush_on", on).remove("hush_bad").remove("hush_once").remove("hush_why").apply();
         if (!on) hushStop();
     }
 
@@ -14246,25 +14246,94 @@ public class CoachService extends AccessibilityService {
     static void hushBad(String why) {
         CoachService s = instance;
         if (s == null) return;
-        boolean again = prefs(s).getBoolean("hush_once", false);
-        android.content.SharedPreferences.Editor e = prefs(s).edit().putBoolean("hush_once", !again);
+        int v = version(s);
+        boolean again = prefs(s).getBoolean("hush_once", false) && prefs(s).getInt("hush_ver", 0) == v;
+        android.content.SharedPreferences.Editor e = prefs(s).edit().putBoolean("hush_once", !again).putInt("hush_ver", v).putString("hush_why", why);
         if (again) e.putLong("hush_bad", System.currentTimeMillis());
         e.apply();
         s.log("소리", "말로 끊기를 쉼 — " + why + (again ? " (또 그래서 일주일 쉼. 설정을 껐다 켜시면 다시 해 봄)" : ""));
     }
 
+    private static int version(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    /** 1.72 말로 끊기를 쉬는 중이면 언제까지인지, 아니면 0. 업데이트하신 뒤에는 한 번 다시 해 본다. */
+    static long hushRest(Context c) {
+        long bad = prefs(c).getLong("hush_bad", 0), now = System.currentTimeMillis();
+        return bad == 0 || now < bad || now - bad >= HUSH_REST || prefs(c).getInt("hush_ver", 0) != version(c) ? 0 : bad + HUSH_REST;
+    }
+
+    private static final long HUSH_REST = 7 * 86_400_000L;
+    private long hushSaid; // 쉬는 중이라고 적은 때
+
+    /** 1.72 설정에 보여 드릴 한 줄 ("" = 드릴 말씀 없음). */
+    static String hushNote(Context c) {
+        String why = prefs(c).getString("hush_why", "");
+        long to = hushRest(c);
+        if (!hushOn(c)) return "";
+        if (to > 0) return "⚠ 지금은 쉬는 중이에요 — " + why + ". " + new java.text.SimpleDateFormat("M월 d일", Locale.KOREA).format(new java.util.Date(to)) + "까지 쉬어요. 위 스위치를 껐다 켜시면 바로 다시 해 봐요.";
+        return why.isEmpty() ? "" : why.equals("ok") ? "✅ 지난번 읽을 때 말씀을 잘 알아들었어요." : "⚠ 지난번에는 듣지 못했어요 — " + why + ".";
+    }
+
     /** 메인: 읽는 동안 듣기 시작. 못 하는 때면 null. */
     static CoachHush hush(CoachHush.Ear ear) {
+        return hush(ear, why -> {
+        });
+    }
+
+    /** told (1.72): 듣기 시작하면 "", 못 들으면 짧은 까닭 (no_model·resting·mic_busy·screen·off·error). */
+    static CoachHush hush(CoachHush.Ear ear, java.util.function.Consumer<String> told) {
         CoachService s = instance;
-        if (s == null || !hushOn(s)) return null;
-        long rest = System.currentTimeMillis() - prefs(s).getLong("hush_bad", 0);
-        if (rest >= 0 && rest < 7 * 86_400_000L) return null;
+        if (s == null) return null;
+        if (!hushOn(s)) {
+            told.accept("off");
+            return null;
+        }
+        if (hushRest(s) > 0) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (s.hushSaid == 0 || now - s.hushSaid > 600_000) { // 말없이 쉬지 않는다
+                s.hushSaid = now;
+                s.log("소리", "말로 끊기는 쉬는 중 — " + prefs(s).getString("hush_why", "") + " (설정을 껐다 켜시면 다시 해 봄)");
+            }
+            told.accept("resting");
+            return null;
+        }
         hushStop();
         CoachHush h = new CoachHush(s, ear, new CoachHush.Out() {
             @Override
             public void off(String why, boolean bad) {
                 if (bad) hushBad(why);
-                else s.log("소리", "말로 끊기를 쉼 — " + why);
+                else {
+                    s.log("소리", "말로 끊기를 쉼 — " + why);
+                    if (!passing) prefs(s).edit().putString("hush_why", why).apply();
+                }
+            }
+
+            private boolean passing; // 그때 화면이나 전화 때문일 뿐 고칠 것이 아님
+
+            @Override
+            public void code(String code) {
+                passing = code.equals("screen");
+                told.accept(code);
+            }
+
+            @Override
+            public void deaf(int secs) {
+                String e = LivePreview.liveErrs;
+                s.log("소리", "말로 끊기: 소리가 " + secs + "초 들어왔는데 글이 한 번도 안 나옴" + (e.isEmpty() ? "" : " (인식 " + e + ")"));
+                prefs(s).edit().putString("hush_why", "마이크는 켜졌는데 폰 안 인식이 글을 주지 않음").apply();
+                told.accept("error");
+            }
+
+            @Override
+            public void ended(int secs, int loud, int texts) {
+                s.log("소리", "말로 끊기 듣기 끝 — " + secs + "초 들음 · 소리 난 시간 " + loud + "초 · 글 나온 횟수 " + texts);
+                if (texts > 0 && secs >= 3) prefs(s).edit().putString("hush_why", "ok").remove("hush_once").apply(); // 이 폰에서 된다
             }
 
             @Override
@@ -14276,6 +14345,7 @@ public class CoachService extends AccessibilityService {
             @Override
             public void started() {
                 s.log("소리", "말로 끊기 듣는 중 (폰 몸체 마이크 · 폰 안 인식)");
+                told.accept("");
             }
         });
         s.hushing = h.on() ? h : null;

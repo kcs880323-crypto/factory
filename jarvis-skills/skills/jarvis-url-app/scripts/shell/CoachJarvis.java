@@ -244,8 +244,10 @@ final class CoachJarvis {
                 + "function del(x){var i=live.indexOf(x);if(i>=0)live.splice(i,1);tell();}"
                 + "function hush(x){try{if(x.pause)x.pause();else x.stop();}catch(e){}}"
                 + "function see(e){var x=e.target;if(!P||!(x instanceof HTMLMediaElement))return;"
-                + "if(e.type==='pause'&&!x.ended&&!q&&live.indexOf(x)>=0)try{r.post(k,JSON.stringify({type:'cut'}));}catch(z){}"
+                + "var z0=x.__urlappPz;if(e.type==='pause'||e.type==='playing')x.__urlappPz=0;" // 1.72 화면이 스스로 멈춘 것은 끊김이 아니다
+                + "if(e.type==='pause'&&!z0&&!x.ended&&!q&&live.indexOf(x)>=0)try{r.post(k,JSON.stringify({type:'cut'}));}catch(z){}"
                 + "if(e.type==='playing'||e.type==='volumechange'){if(x.paused||x.ended||x.muted)del(x);else if(q)hush(x);else add(x);}else del(x);}"
+                + "if(P){var pz=P.pause;P.pause=function(){this.__urlappPz=1;return pz.apply(this,arguments);};}"
                 + "var E=['playing','volumechange','pause','ended','error','emptied'];"
                 + "E.forEach(function(t){document.addEventListener(t,see,true);});"
                 + "if(P){var play=P.play;P.play=function(){if(q&&!this.muted)return Promise.reject(new DOMException('quiet','NotAllowedError'));"
@@ -263,6 +265,11 @@ final class CoachJarvis {
     static String heardJs(String text) {
         String t = text.length() > 300 ? text.substring(text.length() - 300) : text;
         return "(function(){try{if(typeof window.coachHeard!=='function')return 'none';return window.coachHeard({text:" + quote(t) + "})===true?'true':'';}catch(e){return '';}})()";
+    }
+
+    /** 1.72 읽는 동안 듣고 있는지 화면에 알린다 (연락 창구 1bfb). why 가 비면 듣기 시작. 들은 말은 넣지 않는다. */
+    static String earJs(String why) {
+        return "(function(){try{if(typeof window.coachEar==='function')window.coachEar(" + (why.isEmpty() ? "{on:true}" : "{on:false,why:" + quote(why) + "}") + ");}catch(e){}})()";
     }
 
     // ---------- 1.59 말풍선이 부탁하는 '누르는 일' (mission) ----------

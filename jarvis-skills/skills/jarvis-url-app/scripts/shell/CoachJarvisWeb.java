@@ -245,7 +245,7 @@ final class CoachJarvisWeb {
                     if (v != null && v.contains("true")) hushOff();
                 });
                 return false;
-            });
+            }, why -> js(CoachJarvis.earJs(why), null));
         });
     }
 
@@ -263,6 +263,7 @@ final class CoachJarvisWeb {
             if (hush != h || !speaking || quiet) return;
             hushOff();
             CoachService.hushBad("폰 안 인식이 켜질 때 읽는 소리가 멈춤");
+            js(CoachJarvis.earJs("error"), null);
         }, 500);
     }
 

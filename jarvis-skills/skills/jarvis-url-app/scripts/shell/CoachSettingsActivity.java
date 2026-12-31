@@ -114,6 +114,26 @@ public class CoachSettingsActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    /** 1.72 ✋ 말로 끊기 아래: 지난번에 됐는지, 못 들었으면 까닭, 한국어 인식이 폰에 없으면 받는 단추 (받는 것은 직접 누르신다). */
+    private void hushState(LinearLayout box) {
+        box.removeAllViews();
+        if (!CoachService.hushOn(this)) return;
+        String note = CoachService.hushNote(this);
+        if (!note.isEmpty()) box.addView(text(note, 12.5f, GRAY, false));
+        TextView ko = text("", 12.5f, GRAY, false);
+        ko.setVisibility(android.view.View.GONE);
+        box.addView(ko);
+        LivePreview.check(this, k -> {
+            if (isFinishing() || ko.getParent() != box) return;
+            String s = CoachHush.korean(k);
+            if (s.isEmpty()) return;
+            ko.setText(s);
+            ko.setVisibility(android.view.View.VISIBLE);
+            if (k.equals("supported")) box.addView(button("📥 폰 한국어 인식 받기", v -> Toast.makeText(this, LivePreview.download(this)
+                    ? "폰이 한국어 인식을 받기 시작해요 (화면이 뜨면 '받기'를 눌러 주세요)" : "이 폰에서는 받기를 시작하지 못했어요", Toast.LENGTH_LONG).show()));
+        });
+    }
+
     private TextView text(String s, float size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -234,8 +254,15 @@ public class CoachSettingsActivity extends Activity {
         hush.setTextSize(13.5f);
         hush.setTextColor(INK);
         hush.setChecked(CoachService.hushOn(this));
-        hush.setOnCheckedChangeListener((v, checked) -> CoachService.setHushOn(this, checked));
+        LinearLayout hushBox = new LinearLayout(this); // 1.72 못 듣는 까닭과 받는 방법
+        hushBox.setOrientation(LinearLayout.VERTICAL);
+        hush.setOnCheckedChangeListener((v, checked) -> {
+            CoachService.setHushOn(this, checked);
+            hushState(hushBox);
+        });
         panel.addView(hush);
+        panel.addView(hushBox);
+        hushState(hushBox);
 
         CheckBox eyes = new CheckBox(this); // 1.38
         eyes.setText("📷 화면 사진 같이 보기 — 글자만으로 모자랄 때(지도·그림, 이름 없는 그림 단추, '빨간 버튼'처럼 눈으로 봐야 아는 말, 예약하다 막힌 화면) 🎙 시키기·✨ 지금 봐줘 때만 화면 사진 한 장을 자비스 PC로 보내요. "
@@ -356,7 +383,7 @@ public class CoachSettingsActivity extends Activity {
             StringBuilder b = new StringBuilder();
             for (int j = 0; j < r.steps.size() && j < 6; j++) b.append(j == 0 ? "" : " → ").append(CoachPolicy.stepLabel(r.steps.get(j)));
             if (r.steps.size() > 6) b.append(" …");
-            text("👀 " + r.goal + (r.label.isEmpty() ? "" : " · " + r.label) + "\n" + b, 12.5f, INK, false);
+            text("👀 " + r.goal + (r.label.isEmpty() ? "" : " · " + r.label) + "\n" + b, 12.5f, GRAY, false);
             button("   ✕ 이 방법 지우기", v -> {
                 CoachService.removeRecipe(this, k);
                 render();

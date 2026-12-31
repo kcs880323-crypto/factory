@@ -41,7 +41,7 @@ const {chromium}=require('playwright'),http=require('http'),{execSync}=require('
  await q.addInitScript(()=>{window.UrlAppCoachHost={post:(k,t)=>window.rawPost(k,t)}});await q.addInitScript(J.host+'\n'+J.sound);await q.goto('http://127.0.0.1:8731/coach');
  const on=()=>calls.map(x=>JSON.parse(x[1])).filter(x=>x.type==='sound').map(x=>x.on);
  await q.evaluate(()=>{const n=9600,v=new DataView(new ArrayBuffer(44+n*2)),w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);for(let i=0;i<n;i++)v.setInt16(44+i*2,3000*Math.sin(i/3),true);
-  window.beep=()=>{const a=new Audio(URL.createObjectURL(new Blob([v.buffer],{type:'audio/wav'})));window.last=a;return a.play().then(()=>'됨',e=>e.name)}});
+  window.v0=()=>v.buffer;window.beep=()=>{const a=new Audio(URL.createObjectURL(new Blob([v.buffer],{type:'audio/wav'})));window.last=a;return a.play().then(()=>'됨',e=>e.name)}});
  ok('화면 밖의 소리(new Audio)도 시작·끝을 안다',await q.evaluate(()=>beep())==='됨'&&(await q.waitForFunction(()=>last.ended),await q.waitForTimeout(80),JSON.stringify(on())==='[true,false]'),on());
  calls=[];await q.evaluate(()=>beep());await q.evaluate(J.quiet);await q.waitForTimeout(80);
  ok('조용히: 나던 소리가 바로 멈춤',await q.evaluate(()=>last.paused&&last.currentTime<1)&&JSON.stringify(on())==='[true,false]',on());
@@ -53,8 +53,11 @@ const {chromium}=require('playwright'),http=require('http'),{execSync}=require('
  const own=()=>calls.map(x=>JSON.parse(x[1])).filter(x=>x.type==='sound'&&x.on).map(x=>x.own),cut=()=>calls.filter(x=>JSON.parse(x[1]).type==='cut').length;
  ok('1.70 WebAudio 만 앱이 초점을 잡는 소리',JSON.stringify(own())==='[true]',own());
  calls=[];await q.evaluate(J.loud);await q.evaluate(()=>beep());await q.waitForFunction(()=>last.ended);await q.waitForTimeout(80);ok('1.70 읽어 주는 소리는 화면이 초점을 잡음, 다 읽은 것은 끊김이 아님',JSON.stringify(own())==='[false]'&&cut()===0,calls);
- calls=[];await q.evaluate(()=>beep());await q.evaluate(()=>last.pause());await q.waitForTimeout(80);ok('1.70 중간에 멈추면 알린다',cut()===1,calls);
+ calls=[];await q.evaluate(()=>beep());await q.evaluate(()=>last.pause());await q.waitForTimeout(80);ok('1.72 화면이 스스로 멈춘 것은 끊김이 아님',cut()===0,calls);
+ calls=[];await q.evaluate(()=>beep());await q.evaluate(()=>last.dispatchEvent(new Event('pause')));await q.waitForTimeout(80);ok('1.70 밖에서 멈추면 알린다',cut()===1,calls);
+ calls=[];await q.evaluate(()=>{const a=window.last=new Audio(URL.createObjectURL(new Blob([v0()],{type:'audio/wav'})));a.loop=true;return a.play()});await q.evaluate(()=>{last.loop=false;last.pause()});await q.waitForTimeout(80);ok('1.72 읽기 전에 튼 소리 없는 소리를 끈 것도 끊김이 아님',cut()===0,calls);
  calls=[];await q.evaluate(()=>beep());await q.evaluate(J.quiet);await q.waitForTimeout(80);ok('1.70 앱이 멈춘 것은 끊김이 아님',cut()===0,calls);await q.evaluate(J.loud);
+ await q.evaluate(J.ear);await q.evaluate(()=>{window.coachEar=o=>{window.ear=JSON.stringify(o)}});await q.evaluate(J.ear);ok('1.72 듣는지 알린다 (함수가 없어도 괜찮음)',await q.evaluate(()=>ear)==='{"on":false,"why":"resting"}');
  ok('1.70 들은 말: 함수가 없으면 none',await q.evaluate(J.heard)==='none');
  await q.evaluate(()=>{window.coachHeard=o=>{window.got=o.text;return /알겠/.test(o.text)}});ok('1.70 들은 말을 넘기고 멈췄는지 안다',await q.evaluate(J.heard)==='true'&&await q.evaluate(()=>got)==='응 "알겠어" 고마워');
  for(const f of q.frames().slice(1)) ok('소리 다리가 안쪽 창에는 없음 '+new URL(f.url()).pathname,await f.evaluate(()=>typeof window.__urlappSound==='undefined'));
