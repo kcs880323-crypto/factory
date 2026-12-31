@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis.coach",
- "version_code": 70,
- "version_name": "1.70",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v70.bin",
- "sha256": "c3e7a0e298764ee18f3be23c5cbc477f9b735109a5b7832e91f178207918f5dd",
- "size": 1001112,
- "notes": "읽어 주는 소리가 처음부터 끝까지 같은 크기로 나와요. 읽는 중에 '알겠어 고마워', '응 그만'이라고 하시면 멈춰요 (설정에서 끌 수 있어요).",
- "published_at": "2026-12-29 10:00",
+ "version_code": 71,
+ "version_name": "1.71",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis.coach-v71.bin",
+ "sha256": "50fd95e3044c4aeaf44f63289aede2a5e42b9d703062680417cffb278a6ce0b3",
+ "size": 1005208,
+ "notes": "들를 곳이 있는 길안내, 글 넣기 전 확인, 답 창 이어 열기, 한 화면 더 많이 읽기, 워치·이어폰에서 시킨 일 받기",
+ "published_at": "2026-12-31 05:57",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "c6b8af1ad65eef2aa21f461b9ed80feabbeaf0159f4dd284d1ec4f7d1a077263"
+ "apk_sha256": "bd99f45a743074268414f4c49d8f939270397a2fbe8ba41ddc99b96f728c89dd"
 }

@@ -1,12 +1,12 @@
 {
  "package": "app.jarvis.web.myjarvis",
- "version_code": 51,
- "version_name": "1.51",
- "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v51.bin",
- "sha256": "9d97a72026d4e255f7486e511dbfa18f58e8fce0d12b83bc26edd91ac6863273",
- "size": 2207595,
- "notes": "1.51: 버스 위젯 크기 4종, 누르면 다음 정류장",
- "published_at": "2026-12-21 23:57",
+ "version_code": 52,
+ "version_name": "1.52",
+ "apk": "https://raw.githubusercontent.com/kcs880323-crypto/factory/app-releases/app.jarvis.web.myjarvis-v52.bin",
+ "sha256": "c097d0d60a298b81081df09c89b372129fba326a6ebb9069944b83bdaebdad1f",
+ "size": 2731883,
+ "notes": "워치·이어폰 통화에서 시킨 앱 제어를 자비스 코치가 바로 하기",
+ "published_at": "2026-12-31 05:57",
  "encrypted": "aes-256-gcm",
- "apk_sha256": "c046117bb2f0ec18294ff3293da1924f2e0e1dc792cd0a661619af727bf681f1"
+ "apk_sha256": "7df10329974fe9e72af062c5409f84bfa97f8a52a759109053244c01eb483e70"
 }
