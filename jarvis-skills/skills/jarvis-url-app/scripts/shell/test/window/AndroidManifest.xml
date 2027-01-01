@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.test.site.coach">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <application>
+        <activity android:name="app.jarvis.urlapp.CoachJarvisActivity" android:launchMode="singleTask" />
+        <activity android:name="app.jarvis.urlapp.CoachFloatActivity" android:launchMode="singleTask" />
+        <activity android:name="app.jarvis.urlapp.CoachCamActivity" />
+        <activity android:name="app.jarvis.urlapp.UpdateActivity" />
+        <activity android:name="app.jarvis.urlapp.MainActivity" />
+    </application>
+</manifest>
